@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NSE-QUANT // INTRADAY PAIR LADDER — 3D NEURAL COCKPIT</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Full-viewport 2D overlay canvas for live Bezier neural threads connecting LIVE TRADES -> 3D NEURAL SHELL -->
+  <canvas id="neural-links-canvas"></canvas>
+
+  <div class="cockpit">
+    <!-- ═══════════════ TOP HEADER BAR ═══════════════ -->
+    <header class="top-bar">
+      <div class="brand-cluster">
+        <div class="brand-badge">NSE</div>
+        <div class="brand-title-wrap">
+          <div class="brand-title">
+            <span class="brand-name">NSE-QUANT</span>
+            <span class="brand-sep">//</span>
+            <span class="brand-sub">INTRADAY PAIR LADDER BOT</span>
+          </div>
+          <div class="brand-tags">
+            PAIR LADDER &lt; CAP · ORB + VWAP + SUPERTREND · BAYESIAN SHRINKAGE
+          </div>
+        </div>
+      </div>
+
+      <div class="view-tabs" id="view-tabs">
+        <button class="view-btn active" data-view="cockpit">🧠 3D COCKPIT</button>
+        <button class="view-btn" data-view="desk">📈 ORDERS · STOCKS · NEWS</button>
+      </div>
+
+      <div class="index-switcher" id="index-switcher">
+        <button class="idx-btn active" data-idx="NIFTY">NIFTY</button>
+        <button class="idx-btn" data-idx="BANKNIFTY">BANKNIFTY</button>
+        <button class="idx-btn" data-idx="SENSEX">SENSEX</button>
+        <button class="idx-btn" data-idx="FINNIFTY">FINNIFTY</button>
+      </div>
+
+      <div class="top-kpis">
+        <div class="kpi-item">
+          <span class="kpi-val" id="hdr-spot">24,520.00</span>
+          <span class="kpi-lbl" id="hdr-spot-chg">SPOT 0.00%</span>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-val cyan" id="hdr-ratio">1.43x</span>
+          <span class="kpi-lbl">PAIR RATIO</span>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-val green" id="hdr-gap">₹4.85</span>
+          <span class="kpi-lbl">PAIR GAP</span>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-val amber" id="hdr-avg-pair">₹45.00</span>
+          <span class="kpi-lbl">AVG PAIR</span>
+        </div>
+        <div class="kpi-item">
+          <span class="kpi-val" id="hdr-winrate">68.4%</span>
+          <span class="kpi-lbl">WIN RATE</span>
+        </div>
+      </div>
+
+      <div class="top-controls">
+        <button id="btn-quick-order" class="ctrl-btn cyan-btn" title="Open Intraday Order Desk">🛒 ORDER</button>
+        <button id="btn-force" class="ctrl-btn accent" title="Trigger an immediate Pair Ladder cycle">⚡ FORCE PAIR</button>
+        <button id="btn-pause" class="ctrl-btn" title="Pause / Resume simulation ticks">⏸ PAUSE</button>
+        <div class="clock-box">
+          <span id="hdr-clock">00:00:00 IST</span>
+          <span class="live-pill" id="live-pill"><span class="pulse-dot"></span> LIVE</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- ═══════════════ LIVE EVENT TICKER STRIP ═══════════════ -->
+    <div class="ticker-strip">
+      <div class="ticker-badge">LIVE FEED</div>
+      <div class="ticker-track">
+        <div class="ticker-content" id="ticker-content">
+          INITIALIZING NSE INTRADAY QUANT STREAM · WAITING FOR FIRST LADDER SWEEP...
+        </div>
+      </div>
+      <div class="ticker-tune">
+        <label>CAP ₹<input type="number" id="input-cap" value="50" min="15" max="300" step="1" /></label>
+        <label>SHRINK k<input type="number" id="input-k" value="15" min="1" max="60" step="1" /></label>
+      </div>
+    </div>
+
+    <!-- ═══════════════ MAIN BENTO COCKPIT GRID (VIEW 1: 3D COCKPIT) ═══════════════ -->
+    <main class="grid-cockpit" id="view-cockpit">
+      <!-- ROW 1: WALLET | EDGE OSCILLATOR | WHERE A BUY LANDS -->
+      <section class="card card-wallet">
+        <div class="card-head">
+          <span class="card-title">CAPITAL / WALLET</span>
+          <span class="mono-id">0xNSE...0DTE</span>
+          <span class="badge badge-green" id="wallet-status">ACTIVE</span>
+        </div>
+        <div class="wallet-pnl-row">
+          <div class="pnl-label">SESSION PNL</div>
+          <div class="pnl-value" id="wallet-pnl">+₹14,820.50</div>
+        </div>
+        <div class="wallet-subgrid">
+          <div><span class="sub-k">AVG FILL</span><span class="sub-v" id="w-avg-fill">₹6,250</span></div>
+          <div><span class="sub-k">MED FILL</span><span class="sub-v" id="w-med-fill">₹5,400</span></div>
+          <div><span class="sub-k">TRADES / HR</span><span class="sub-v cyan" id="w-trades-hr">242.5</span></div>
+          <div><span class="sub-k">WIN RATE</span><span class="sub-v green" id="w-winrate">72.2%</span></div>
+          <div><span class="sub-k">2ND LEG LAG</span><span class="sub-v amber" id="w-lag">+5.4s</span></div>
+          <div><span class="sub-k">INDIA VIX</span><span class="sub-v" id="w-vix">14.50</span></div>
+        </div>
+      </section>
+
+      <section class="card card-oscillator">
+        <div class="card-head">
+          <span class="card-title">EDGE OSCILLATOR</span>
+          <span class="badge badge-amber">TEMPORAL SPREAD</span>
+        </div>
+        <div class="chart-split">
+          <canvas id="canvas-edge-osc"></canvas>
+          <div class="side-readouts">
+            <div class="sr-row green"><span class="sr-k">LOCKED</span><span class="sr-v" id="osc-locked">+₹5.00</span></div>
+            <div class="sr-row cyan"><span class="sr-k">AVG GAP</span><span class="sr-v" id="osc-gap">₹4.85</span></div>
+            <div class="sr-row amber"><span class="sr-k">EV EDGE</span><span class="sr-v" id="osc-ev">+₹3.92</span></div>
+            <div class="sr-row green"><span class="sr-k">SET PNL</span><span class="sr-v" id="osc-pnl">+₹1,000</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card card-ladder-walk">
+        <div class="card-head">
+          <span class="card-title">WHERE A BUY LANDS</span>
+          <span class="badge badge-cyan">LADDER WALK</span>
+        </div>
+        <div class="ladder-top-row">
+          <span class="ladder-sym" id="lw-sym">NIFTY 0DTE PE</span>
+          <span class="ladder-px" id="lw-px">₹45.00</span>
+        </div>
+        <canvas id="canvas-ladder-walk"></canvas>
+        <div class="ladder-tiers" id="ladder-tiers">
+          <div class="tier-row"><span>RUNG 01</span><span class="green">MATCHED</span></div>
+          <div class="tier-row"><span>RUNG 02</span><span class="green">MATCHED</span></div>
+          <div class="tier-row"><span>RUNG 03</span><span class="red">SKIPPED</span></div>
+          <div class="tier-row"><span>RESIDUAL</span><span class="amber">2 LOTS</span></div>
+        </div>
+      </section>
+
+      <!-- MIDDLE LEFT STACK + HUGE CENTER-RIGHT 3D NEURAL SHELL -->
+      <div class="mid-left-col">
+        <div class="mid-left-top">
+          <section class="card card-liq">
+            <div class="card-head">
+              <span class="card-title">LIQUIDITY CAPTURE</span>
+              <span class="badge badge-green">DEPTH CHECK</span>
+            </div>
+            <div class="chart-split compact">
+              <canvas id="canvas-liq-cap"></canvas>
+              <div class="side-readouts narrow">
+                <div class="sr-row green"><span class="sr-k">CE/PE</span><span class="sr-v" id="liq-ratio">0.94x</span></div>
+                <div class="sr-row cyan"><span class="sr-k">FILL%</span><span class="sr-v">96.4%</span></div>
+                <div class="sr-row amber"><span class="sr-k">ATR</span><span class="sr-v" id="liq-atr">16.2</span></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card card-late">
+            <div class="card-head">
+              <span class="card-title">LATE ENTRY</span>
+              <span class="badge badge-violet">PAIR PRICING</span>
+            </div>
+            <div class="chart-split compact">
+              <canvas id="canvas-late-entry"></canvas>
+              <div class="side-readouts narrow">
+                <div class="sr-row cyan"><span class="sr-k">VWAP</span><span class="sr-v" id="late-vwap">24,512</span></div>
+                <div class="sr-row green"><span class="sr-k">RSI14</span><span class="sr-v" id="late-rsi">61.4</span></div>
+                <div class="sr-row amber"><span class="sr-k">SHRINK</span><span class="sr-v" id="late-shrink">56.7%</span></div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- LIVE TRADES (linked by Bezier threads to 3D NEURAL SHELL) -->
+        <section class="card card-live-trades" id="card-live-trades">
+          <div class="card-head">
+            <span class="card-title">LIVE TRADES</span>
+            <span class="mono-id" id="lt-count">10 EVENTS</span>
+            <span class="badge badge-red">EXECUTING</span>
+          </div>
+          <div class="trades-list" id="live-trades-list"></div>
+        </section>
+
+        <!-- QUANT METRICS / MODELING (with Monte Carlo rainbow fan-out) -->
+        <section class="card card-quant-metrics">
+          <div class="card-head">
+            <span class="card-title">QUANT METRICS</span>
+            <span class="badge badge-cyan">MONTE CARLO + WEIGHTS</span>
+          </div>
+          <div class="qm-grid">
+            <div class="qm-cell">
+              <div class="qm-sub">VWAP / ST DEVIATION</div>
+              <canvas id="canvas-qm-bands"></canvas>
+            </div>
+            <div class="qm-cell">
+              <div class="qm-sub">SIGNAL FACTOR WEIGHTS</div>
+              <canvas id="canvas-qm-bars"></canvas>
+            </div>
+            <div class="qm-cell qm-wide">
+              <div class="qm-sub">MONTE CARLO GAMMA TRAJECTORY FAN-OUT</div>
+              <canvas id="canvas-mc-fan"></canvas>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ═══════════════ THE HERO 3D NEURAL SHELL ("THE BALL THING") ═══════════════ -->
+      <section class="card card-neural-shell" id="card-neural-shell">
+        <div class="card-head overlay-head">
+          <span class="card-title">NEURAL SHELL</span>
+          <span class="mono-id">3D ORDERBOOK TOPOLOGY · DRAG TO ORBIT · SCROLL TO ZOOM</span>
+          <span class="badge badge-cyan" id="ns-regime">PAIR LADDER ACTIVE</span>
+        </div>
+
+        <!-- Three.js WebGL 3D Sphere Mount -->
+        <div id="neural-shell-mount" class="neural-mount"></div>
+
+        <!-- Concentric Radar HUD Overlays around the 3D sphere -->
+        <div class="hud-corner top-left">
+          <span class="hud-lbl">ACTIVE LEG</span>
+          <span class="hud-val cyan" id="hud-active-leg">10L NIFTY 24500 CE</span>
+        </div>
+        <div class="hud-corner top-right">
+          <span class="hud-lbl">BAYESIAN SHRINKAGE</span>
+          <span class="hud-val green" id="hud-bayes">p = 56.7% · HOLD</span>
+        </div>
+        <div class="hud-bottom-panel" id="hud-bottom-panel">
+          <div class="hud-stat"><span class="hk">MATCHED PAIRS</span><span class="hv green" id="hud-matched">8 LOTS</span></div>
+          <div class="hud-stat"><span class="hk">AVG PAIR COST</span><span class="hv" id="hud-paircost">₹45.00</span></div>
+          <div class="hud-stat"><span class="hk">LOCKED ARBITRAGE</span><span class="hv green" id="hud-locked">+₹1,000.00</span></div>
+          <div class="hud-stat"><span class="hk">RESIDUAL EV</span><span class="hv amber" id="hud-resev">₹29.12 (HOLD)</span></div>
+        </div>
+      </section>
+
+      <!-- ROW 4: FILL ARRIVAL | DECISION TRACE | EDGE SIGNIFICANCE -->
+      <section class="card card-fill-arrival">
+        <div class="card-head">
+          <span class="card-title">FILL ARRIVAL</span>
+          <span class="badge badge-amber">FILL FLOW</span>
+        </div>
+        <canvas id="canvas-fill-heatmap"></canvas>
+        <div class="fill-footer">
+          <div><span class="sub-k">ARRIVAL</span><span class="sub-v amber" id="fa-rate">5.8/MIN</span></div>
+          <div><span class="sub-k">THROUGHPUT</span><span class="sub-v cyan" id="fa-hr">348/HR</span></div>
+          <div><span class="sub-k">LOT SIZE</span><span class="sub-v" id="fa-lot">25</span></div>
+        </div>
+      </section>
+
+      <section class="card card-decision-trace">
+        <div class="card-head">
+          <span class="card-title">DECISION TRACE</span>
+          <span class="badge badge-violet">BAYESIAN LOG</span>
+        </div>
+        <div class="trace-list" id="decision-trace-list"></div>
+      </section>
+
+      <section class="card card-edge-sig">
+        <div class="card-head">
+          <span class="card-title">EDGE SIGNIFICANCE</span>
+          <span class="badge badge-green">CORRELATION &amp; PDF</span>
+        </div>
+        <div class="es-grid">
+          <div class="es-cell">
+            <div class="qm-sub">SIGNAL CORR MATRIX</div>
+            <canvas id="canvas-corr-matrix"></canvas>
+          </div>
+          <div class="es-cell">
+            <div class="qm-sub">PAYOFF PROBABILITY DENSITY</div>
+            <canvas id="canvas-pdf-curve"></canvas>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ═══════════════ VIEW 2: INTRADAY DESK (SCANNER · ORDERS · LIVE NEWS) ═══════════════ -->
+    <main class="grid-desk hidden" id="view-desk">
+      <!-- LEFT COLUMN: TRENDING LOW-PRICE HIGH-CHANGE STOCKS + UPCOMING BREAKOUT RADAR -->
+      <div class="desk-col desk-left">
+        <section class="card desk-scanner-card">
+          <div class="card-head">
+            <span class="card-title">🔥 TODAY'S TRENDING INTRADAY STOCKS (LOW PRICE · HIGH % CHG PRIORITY)</span>
+            <div class="desk-head-actions">
+              <span class="mono-id" id="scanner-ts">SYNCING...</span>
+              <button class="mini-btn" id="btn-refresh-scanner">↻ REFRESH</button>
+            </div>
+          </div>
+
+          <div class="scanner-toolbar">
+            <div class="filter-pills" id="scanner-filters">
+              <button class="f-pill active" data-filter="ALL">PRIORITY</button>
+              <button class="f-pill" data-filter="UNDER100">UNDER ₹100</button>
+              <button class="f-pill" data-filter="UNDER300">UNDER ₹300</button>
+              <button class="f-pill" data-filter="UPCOMING">UPCOMING</button>
+              <button class="f-pill" data-filter="GAINERS">GAINERS ▲</button>
+            </div>
+            <div class="lookup-box">
+              <input type="text" id="input-lookup-sym" placeholder="NSE Symbol (e.g. TATASTEEL)" />
+              <button class="mini-btn cyan-btn" id="btn-lookup-sym">LOOKUP</button>
+            </div>
+          </div>
+
+          <div class="scanner-table-wrap">
+            <table class="scanner-table">
+              <thead>
+                <tr>
+                  <th>STOCK</th>
+                  <th class="num">LTP ₹</th>
+                  <th class="num">% CHG</th>
+                  <th class="num">VOL x</th>
+                  <th class="num">EXP HIGH</th>
+                  <th class="num">SL ₹</th>
+                  <th>SETUP</th>
+                  <th class="act">TRADE</th>
+                </tr>
+              </thead>
+              <tbody id="scanner-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card desk-upcoming-card">
+          <div class="card-head">
+            <span class="card-title">🚀 UPCOMING GROWING &amp; BREAKOUT WATCHLIST</span>
+            <span class="badge badge-amber">VOL SURGE + UPSIDE ROOM</span>
+          </div>
+          <div class="upcoming-grid" id="upcoming-grid"></div>
+        </section>
+      </div>
+
+      <!-- CENTER COLUMN: SELECTED STOCK CHEATSHEET + ORDER PLACEMENT DESK + OPEN POSITIONS -->
+      <div class="desk-col desk-center">
+        <section class="card desk-stock-hud">
+          <div class="card-head">
+            <span class="card-title" id="ord-hud-sym">SUZLON · SUZLON ENERGY</span>
+            <span class="badge badge-green" id="ord-hud-setup">BREAKOUT ▲</span>
+          </div>
+          <div class="stock-hud-top">
+            <div class="sh-price-blk">
+              <span class="sh-ltp" id="ord-hud-ltp">₹36.65</span>
+              <span class="sh-chg green" id="ord-hud-chg">+2.75 (+8.11%)</span>
+            </div>
+            <div class="sh-range-blk">
+              <div class="sh-range-labels">
+                <span id="ord-hud-low">LOW ₹35.40</span>
+                <span class="amber" id="ord-hud-exphi">EXP HIGH ₹38.10</span>
+              </div>
+              <div class="range-bar-track">
+                <div class="range-bar-fill" id="ord-hud-rangebar" style="width: 72%"></div>
+              </div>
+            </div>
+          </div>
+          <div class="stock-hud-metrics">
+            <div><span class="sub-k">OPEN</span><span class="sub-v" id="ord-hud-open">₹35.90</span></div>
+            <div><span class="sub-k">PIVOT / R1</span><span class="sub-v cyan" id="ord-hud-r1">₹37.20</span></div>
+            <div><span class="sub-k">SUPPORT S1</span><span class="sub-v" id="ord-hud-s1">₹35.10</span></div>
+            <div><span class="sub-k">ATR (14)</span><span class="sub-v amber" id="ord-hud-atr">1.45</span></div>
+            <div><span class="sub-k">RSI (14)</span><span class="sub-v green" id="ord-hud-rsi">64.2</span></div>
+            <div><span class="sub-k">VOL SURGE</span><span class="sub-v cyan" id="ord-hud-vol">2.28x</span></div>
+          </div>
+        </section>
+
+        <section class="card desk-order-ticket">
+          <div class="card-head">
+            <span class="card-title">🛒 ORDER PLACEMENT TERMINAL</span>
+            <span class="mono-id" id="ord-avail-margin">AVAIL MARGIN: ₹2,00,000</span>
+          </div>
+
+          <div class="side-toggle">
+            <button class="side-btn buy active" id="btn-side-buy">BUY (LONG)</button>
+            <button class="side-btn sell" id="btn-side-sell">SELL (SHORT)</button>
+          </div>
+
+          <div class="order-form-grid">
+            <div class="form-field">
+              <label>SYMBOL</label>
+              <input type="text" id="ord-symbol" value="NHPC" />
+            </div>
+            <div class="form-field">
+              <label>PRODUCT</label>
+              <select id="ord-product">
+                <option value="MIS" selected>MIS (5x Intraday)</option>
+                <option value="CNC">CNC (1x Delivery)</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label>ORDER TYPE</label>
+              <select id="ord-type">
+                <option value="MARKET" selected>MARKET</option>
+                <option value="LIMIT">LIMIT</option>
+                <option value="SL-LMT">SL-LMT</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label>QUANTITY</label>
+              <input type="number" id="ord-qty" value="100" min="1" step="1" />
+            </div>
+            <div class="form-field">
+              <label>PRICE ₹</label>
+              <input type="number" id="ord-price" value="79.47" step="0.05" />
+            </div>
+            <div class="form-field">
+              <label>STOP LOSS ₹</label>
+              <input type="number" id="ord-sl" value="77.50" step="0.05" />
+            </div>
+            <div class="form-field">
+              <label>TARGET (EXP HI) ₹</label>
+              <input type="number" id="ord-tgt" value="81.50" step="0.05" />
+            </div>
+            <div class="form-field">
+              <label>QUICK SIZE</label>
+              <div class="qty-chips">
+                <button type="button" class="q-chip" data-amt="5000">₹5K</button>
+                <button type="button" class="q-chip" data-amt="15000">₹15K</button>
+                <button type="button" class="q-chip" data-amt="30000">₹30K</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="order-preview-bar">
+            <span>MARGIN: <strong id="ord-req-margin" class="cyan">₹1,589</strong></span>
+            <span>FEES: <strong id="ord-est-fees">₹4.0</strong></span>
+            <span>MAX RISK: <strong id="ord-max-risk" class="red">₹197</strong></span>
+            <span>R:R <strong id="ord-rr" class="green">1:1.0</strong></span>
+          </div>
+
+          <button class="place-order-btn buy" id="btn-submit-order">⚡ PLACE BUY ORDER (MIS 5x)</button>
+          <div class="order-toast" id="order-toast"></div>
+        </section>
+
+        <section class="card desk-positions-card">
+          <div class="card-head">
+            <span class="card-title">📊 OPEN POSITIONS &amp; MTM</span>
+            <div class="desk-head-actions">
+              <span class="mono-id" id="pos-total-mtm">MTM: ₹0.00</span>
+              <button class="mini-btn red-btn" id="btn-squareoff-all">SQUARE OFF ALL</button>
+            </div>
+          </div>
+          <div class="positions-list" id="positions-list"></div>
+        </section>
+      </div>
+
+      <!-- RIGHT COLUMN: REAL-TIME INDIAN MARKET NEWS DIRECT FROM INTERNET -->
+      <div class="desk-col desk-right">
+        <section class="card desk-news-card">
+          <div class="card-head">
+            <span class="card-title">📰 LIVE INDIAN MARKET NEWS (INTERNET RSS)</span>
+            <span class="badge badge-cyan">ET · LIVEMINT</span>
+          </div>
+          <div class="news-filters" id="news-filters">
+            <button class="f-pill active" data-news="ALL">ALL</button>
+            <button class="f-pill" data-news="BULLISH">BULLISH ▲</button>
+            <button class="f-pill" data-news="BEARISH">BEARISH ▼</button>
+            <button class="f-pill" data-news="MACRO">MACRO</button>
+          </div>
+          <div class="news-list" id="live-news-list"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ═══════════════ BOTTOM TICKER FOOTER ═══════════════ -->
+    <footer class="bottom-bar">
+      <span>TWO-SIDED SPREAD CAPTURE · DIRECTIONAL TILT · NSE 0DTE PAIR LADDER</span>
+      <span id="ftr-pnl" class="green">SESSION PNL +₹14,820.50</span>
+      <span>PAPER SIMULATION MODE — EDUCATIONAL QUANT COCKPIT</span>
+    </footer>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

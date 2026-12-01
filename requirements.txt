@@ -1,0 +1,16 @@
+# NSE Intraday Quant Pair Ladder Bot — Web & Strategy Dependencies
+# Install with: pip install -r requirements.txt
+
+# Data & Math
+pandas>=2.0.0
+numpy>=1.26.0
+
+# Terminal UI (used by main.py / demo.py)
+rich>=13.7.0
+
+# Runtime & Async
+python-dotenv>=1.0.0
+aiohttp>=3.9.0
+websockets>=12.0
+schedule>=1.2.0
+loguru>=0.7.0

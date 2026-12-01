@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEURAL VORTEX // LIVE CHARGING BULL vs BEAR 3D STUDIO</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/vendor/three.module.min.js",
+      "three/addons/": "/vendor/three-jsm/"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #02050b;
+      --panel: #030812;
+      --border: rgba(56, 189, 248, 0.24);
+      --text: #e2e8f0;
+      --dim: #7388a5;
+      --green: #10f59d;
+      --red: #ff3b5c;
+      --amber: #ffb830;
+      --cyan: #22d3ee;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background:
+        radial-gradient(circle at 50% 35%, rgba(14, 42, 82, 0.28) 0%, transparent 65%),
+        linear-gradient(rgba(34, 211, 238, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(34, 211, 238, 0.03) 1px, transparent 1px),
+        var(--bg);
+      background-size: 100% 100%, 44px 44px, 44px 44px, 100% 100%;
+      color: var(--text);
+      font-family: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+      font-size: 11px;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 8px 10px;
+      gap: 8px;
+      overflow: hidden;
+    }
+    .studio-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: rgba(4, 9, 18, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 7px 11px;
+      flex-shrink: 0;
+    }
+    .title { font-size: 12px; font-weight: 800; letter-spacing: 0.08em; color: #f8fafc; }
+    .title span { color: var(--green); }
+    .sub { font-size: 9px; color: var(--dim); margin-top: 2px; }
+    .regime-bar { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+    .r-btn {
+      background: #07101f;
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 9.5px;
+      font-weight: 800;
+      padding: 5px 9px;
+      border-radius: 3px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .r-btn:hover { border-color: var(--cyan); }
+    .r-btn.bull.active { background: rgba(16, 245, 157, 0.16); border-color: var(--green); color: var(--green); box-shadow: 0 0 12px rgba(16, 245, 157, 0.28); }
+    .r-btn.fight.active { background: rgba(255, 184, 48, 0.18); border-color: var(--amber); color: var(--amber); box-shadow: 0 0 12px rgba(255, 184, 48, 0.35); }
+    .r-btn.bear.active { background: rgba(255, 59, 92, 0.16); border-color: var(--red); color: var(--red); box-shadow: 0 0 12px rgba(255, 59, 92, 0.28); }
+    .r-btn.auto.active { background: rgba(34, 211, 238, 0.16); border-color: var(--cyan); color: var(--cyan); }
+    .back-link {
+      color: var(--cyan);
+      text-decoration: none;
+      border: 1px solid rgba(34, 211, 238, 0.38);
+      padding: 5px 9px;
+      border-radius: 3px;
+      font-weight: 700;
+      font-size: 9.5px;
+      white-space: nowrap;
+    }
+    .back-link:hover { background: rgba(34, 211, 238, 0.14); }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      flex: 1;
+      min-height: 0;
+    }
+    .grid-3.solo { grid-template-columns: 1fr; }
+    .grid-3.solo .model-card:not(.expanded) { display: none; }
+    .model-card {
+      background:
+        radial-gradient(circle at 54% 50%, rgba(10, 32, 66, 0.42) 0%, rgba(2, 5, 11, 0.96) 74%),
+        var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+      min-height: 0;
+    }
+    .corner { position: absolute; width: 14px; height: 14px; pointer-events: none; z-index: 6; }
+    .corner.tl { top: 6px; left: 6px; border-top: 1.5px solid var(--cyan); border-left: 1.5px solid var(--cyan); }
+    .corner.tr { top: 6px; right: 6px; border-top: 1.5px solid var(--cyan); border-right: 1.5px solid var(--cyan); }
+    .corner.bl { bottom: 6px; left: 6px; border-bottom: 1.5px solid var(--cyan); border-left: 1.5px solid var(--cyan); }
+    .corner.br { bottom: 6px; right: 6px; border-bottom: 1.5px solid var(--cyan); border-right: 1.5px solid var(--cyan); }
+
+    .model-head {
+      position: absolute;
+      top: 10px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      z-index: 7;
+      pointer-events: none;
+    }
+    .m-name { font-size: 10.5px; font-weight: 800; color: var(--cyan); letter-spacing: 0.08em; text-shadow: 0 0 8px rgba(34, 211, 238, 0.35); }
+    .m-desc { font-size: 8.5px; color: #94a3b8; margin-top: 2px; line-height: 1.3; max-width: 92%; }
+    .expand-btn {
+      pointer-events: auto;
+      background: rgba(4, 10, 20, 0.88);
+      border: 1px solid rgba(34, 211, 238, 0.45);
+      color: var(--cyan);
+      font-family: inherit;
+      font-size: 8.5px;
+      font-weight: 800;
+      padding: 3px 7px;
+      border-radius: 2px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .expand-btn:hover { background: rgba(34, 211, 238, 0.2); }
+    .mount {
+      width: 100%;
+      height: 100%;
+      flex: 1;
+      cursor: grab;
+      position: relative;
+      z-index: 2;
+    }
+    .mount:active { cursor: grabbing; }
+    .bezier-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 4;
+    }
+    .model-foot {
+      position: absolute;
+      bottom: 10px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 8.5px;
+      color: #94a3b8;
+      background: rgba(3, 8, 17, 0.78);
+      border: 1px solid rgba(56, 189, 248, 0.16);
+      border-radius: 3px;
+      padding: 4px 8px;
+      pointer-events: none;
+      z-index: 7;
+    }
+    .regime-readout { font-weight: 800; color: var(--green); }
+    .regime-readout.bear { color: var(--red); }
+    .regime-readout.fight { color: var(--amber); }
+    @media (max-width: 1050px) {
+      body { height: auto; overflow: auto; }
+      .grid-3 { grid-template-columns: 1fr; }
+      .model-card { min-height: 430px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="studio-top">
+    <div>
+      <div class="title">🐂 <span>360° MUSCULAR HOLOGRAM BULL STUDIO</span> // QUANT NEURAL MATRIX</div>
+      <div class="sub">360° continuous rotation · Heavy muscular fighting-bull anatomy · Color-matched energy conduits · Growing: Furious Charge · Weak: Sad Bull + Grizzly Bear.</div>
+    </div>
+    <div class="regime-bar">
+      <button class="r-btn auto active" id="btn-auto" title="Auto-cycles Growing <-> Weak Market">🔁 AUTO CYCLE: ON</button>
+      <button class="r-btn bull active" data-regime="BULL">🐂 GROWING MARKET (CHARGING BULL)</button>
+      <button class="r-btn bear" data-regime="BEAR">🐻 WEAK MARKET (SAD BULL + BEAR)</button>
+      <a class="back-link" href="/">← COCKPIT</a>
+    </div>
+  </header>
+
+  <main class="grid-3" id="studio-grid">
+    <section class="model-card" id="card-1">
+      <span class="corner tl"></span><span class="corner tr"></span>
+      <span class="corner bl"></span><span class="corner br"></span>
+      <div class="model-head">
+        <div>
+          <div class="m-name">CONCEPT 01 // 360° NEURAL VORTEX · MUSCULAR CHARGING BULL</div>
+          <div class="m-desc">Heavy-shouldered holographic Charging Bull with skull-swept gold horns &amp; color-matched emerald-gold energy conduits.</div>
+        </div>
+        <button class="expand-btn" data-card="card-1">⛶ EXPAND</button>
+      </div>
+      <div id="mount-1" class="mount"></div>
+      <canvas id="overlay-1" class="bezier-canvas"></canvas>
+      <div class="model-foot">
+        <span id="foot-1" class="regime-readout">360° ROTATING // GROWING: MUSCULAR CHARGING BULL (GALLOP)</span>
+        <span>DRAG 360° · SCROLL ZOOM</span>
+      </div>
+    </section>
+
+    <section class="model-card" id="card-2">
+      <span class="corner tl"></span><span class="corner tr"></span>
+      <span class="corner bl"></span><span class="corner br"></span>
+      <div class="model-head">
+        <div>
+          <div class="m-name">CONCEPT 02 // 360° WALL STREET MUSCULAR HOLOGRAM SCULPT</div>
+          <div class="m-desc">Arturo Di Modica muscular Wall Street Charging Bull in emerald-gold hologram, synced with glowing trajectory conduits.</div>
+        </div>
+        <button class="expand-btn" data-card="card-2">⛶ EXPAND</button>
+      </div>
+      <div id="mount-2" class="mount"></div>
+      <canvas id="overlay-2" class="bezier-canvas"></canvas>
+      <div class="model-foot">
+        <span id="foot-2" class="regime-readout">360° ROTATING // GROWING: WALL STREET POWER BULL</span>
+        <span>DRAG 360° · SCROLL ZOOM</span>
+      </div>
+    </section>
+
+    <section class="model-card" id="card-3">
+      <span class="corner tl"></span><span class="corner tr"></span>
+      <span class="corner bl"></span><span class="corner br"></span>
+      <div class="model-head">
+        <div>
+          <div class="m-name">CONCEPT 03 // 360° 24K GOLD CHAKRA &amp; MUSCULAR TITAN</div>
+          <div class="m-desc">Muscular Charging Bull orbiting the 24K Gold Bullion &amp; ₹ Vault, fed by harmonized gold-emerald plasma streams.</div>
+        </div>
+        <button class="expand-btn" data-card="card-3">⛶ EXPAND</button>
+      </div>
+      <div id="mount-3" class="mount"></div>
+      <canvas id="overlay-3" class="bezier-canvas"></canvas>
+      <div class="model-foot">
+        <span id="foot-3" class="regime-readout">360° ROTATING // GROWING: TITAN BULL ORBITING VAULT</span>
+        <span>DRAG 360° · SCROLL ZOOM</span>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/preview.js"></script>
+</body>
+</html>
