@@ -163,7 +163,7 @@ class ConfluenceAgent(BaseAgent):
             reasons.append(f"Awaiting confluence: only {agreeing}/6 agree (requires >= {settings.trading.MIN_AGREEING_FACTORS}/6).")
 
         conf = min(96, max(15, int(weighted_score * 0.65 + (tech_res.confidence + smc_res.confidence + pat_res.confidence) / 3 * 0.35)))
-        if not signal_active:
+        if not factors_ok:
             conf = min(conf, 58)
 
         agent_scores = {

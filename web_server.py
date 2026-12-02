@@ -137,10 +137,27 @@ def get_agents_directory():
 
 
 @app.get("/api/analyze/{symbol}")
-def analyze_symbol(symbol: str, timeframe: str = Query("5m", pattern="^(5m|15m)$")):
-    res = ORCH.analyze_symbol(symbol, timeframe=timeframe, enforce_time_rules=False)
+def analyze_symbol(symbol: str, timeframe: str = Query("5m", pattern="^(5m|15m)$"), fresh: str = Query("0")):
+    res = ORCH.analyze_symbol(
+        symbol,
+        timeframe=timeframe,
+        enforce_time_rules=False,
+        set_active=True,
+        prefer_cache=(fresh != "1"),
+    )
     ORCH.broadcast_state()
     return {"ok": res.get("error") is None, "analysis": res, "state": ORCH.get_dashboard_state()}
+
+
+@app.get("/api/trending")
+def get_trending_picks():
+    picks = ORCH.trending_picks or ORCH._build_trending_picks_snapshot(max_picks=6)
+    return {"ok": True, "updated_ist": ORCH.scanner_updated_ist, "trending_picks": picks}
+
+
+@app.get("/ping")
+def keepalive_ping():
+    return {"ok": True, "service": "nse-quant", "active_symbol": ORCH.active_symbol}
 
 
 @app.get("/api/scanner")

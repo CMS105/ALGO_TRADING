@@ -850,7 +850,7 @@ html, body {
 
 .signal-metrics-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--sp-3);
 }
 .signal-metrics-grid > div {
@@ -1581,13 +1581,23 @@ html, body {
   .brand-sep { display: none; }
   .top-controls { width: auto; flex: 0 0 auto; gap: var(--sp-2); }
   .top-bar:not(.mob-tools-open) .brand-tags,
-  .top-bar:not(.mob-tools-open) .symbol-switcher-wrap,
+  .top-bar:not(.mob-tools-open) #hdr-symbol-form,
   .top-bar:not(.mob-tools-open) .top-kpis,
   .top-bar:not(.mob-tools-open) #hdr-clock,
   .top-bar:not(.mob-tools-open) #btn-quick-order,
   .top-bar:not(.mob-tools-open) #btn-run-planner-top,
   .top-bar:not(.mob-tools-open) #btn-sync-news-top {
     display: none;
+  }
+  .top-bar:not(.mob-tools-open) .symbol-switcher-wrap {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .top-bar:not(.mob-tools-open) .index-switcher {
+    flex-wrap: nowrap;
+    max-width: max-content;
   }
   .top-bar.mob-tools-open .brand-cluster { width: 100%; }
   .top-bar.mob-tools-open .brand-tags { white-space: normal; }
@@ -1603,7 +1613,7 @@ html, body {
   .ticker-strip { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); }
   .ticker-health { display: none; }
 
-  .card-neural-shell { order: -1; min-height: 360px; height: 52vh; }
+  .card-neural-shell { order: -1; min-height: 360px; height: 46vh; }
   .mob-hide-sub { display: none; }
   .hud-corner.top-left, .hud-corner.top-right { padding: var(--sp-2) var(--sp-4); top: 32px; }
   .hud-bottom-panel {

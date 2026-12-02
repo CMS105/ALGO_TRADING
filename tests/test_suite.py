@@ -361,6 +361,15 @@ def test_fastapi_endpoints():
     assert len(r_ag.json()["agents"]) == 9
     assert "assistant_agent" in {a["agent_name"] for a in r_ag.json()["agents"]}
 
+    r_tr = client.get("/api/trending")
+    assert r_tr.status_code == 200
+    assert r_tr.json()["ok"] is True
+    assert isinstance(r_tr.json()["trending_picks"], list)
+
+    r_ping = client.get("/ping")
+    assert r_ping.status_code == 200
+    assert r_ping.json()["ok"] is True
+
     # Simulated derivatives & paper order routes are completely removed
     assert client.get("/api/derivatives/state").status_code == 404
     assert client.post("/api/order", json={"symbol": "RELIANCE", "side": "BUY"}).status_code in (404, 405)
@@ -472,3 +481,9 @@ def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):
     # 15:10 IST hard exit alert catches remaining ACTIVE picks once
     sent_exit = orch.monitor_active_picks_for_termination(datetime.datetime(2026, 12, 2, 15, 11, tzinfo=IST))
     assert any("TERMINATE ALL / HARD EXIT (15:10 IST)" in m for m in sent_exit)
+
+    # Continuous trending selector ranks up to 6 candidates with complete entry/sl/t1/t2/rr/confidence
+    orch.scanner_stocks = sample_stocks
+    trending = orch._build_trending_picks_snapshot(max_picks=6)
+    assert len(trending) == 4
+    assert all(p["entry"] > 0 and p["sl"] > 0 and p["t1"] > 0 and p["rr"] >= 2.0 and p["confidence"] > 0 for p in trending)

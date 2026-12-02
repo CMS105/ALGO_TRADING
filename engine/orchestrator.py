@@ -75,6 +75,8 @@ class MultiAgentOrchestrator:
         self.active_symbol = "RELIANCE"
         self.active_timeframe = "5m"
         self.latest_analysis: Dict[str, Any] = {}
+        self.analysis_cache: Dict[str, Dict[str, Any]] = {}
+        self.trending_picks: List[Dict[str, Any]] = []
         self.scanner_stocks: List[Dict[str, Any]] = []
         self.scanner_updated_ist: Optional[str] = None
         self.scanner_error: Optional[str] = None
@@ -153,6 +155,7 @@ class MultiAgentOrchestrator:
         try:
             self.refresh_news_tracked()
             self.refresh_cash_scanner(force=True)
+            self.refresh_trending_picks(max_picks=6, deep_analyze_count=6)
             self.analyze_symbol(self.active_symbol, timeframe=self.active_timeframe, enforce_time_rules=False)
             wl = self.storage.get_latest_watchlist()
             if not wl.get("items"):
@@ -438,7 +441,8 @@ class MultiAgentOrchestrator:
                     )
 
                 self.refresh_cash_scanner(force=True)
-                self.analyze_symbol(self.active_symbol, timeframe=self.active_timeframe, enforce_time_rules=True)
+                self.refresh_trending_picks(max_picks=6, deep_analyze_count=3)
+                self.analyze_symbol(self.active_symbol, timeframe=self.active_timeframe, enforce_time_rules=True, prefer_cache=False)
                 self.monitor_active_picks_for_termination(now_ist=now_ist)
                 self.broadcast_state()
             except Exception as exc:
@@ -449,19 +453,132 @@ class MultiAgentOrchestrator:
                     return
                 time.sleep(1.0)
 
+    def _score_trending_candidates(self, stocks: List[Dict[str, Any]], max_picks: int = 6) -> List[Dict[str, Any]]:
+        news_rows = self.storage.get_recent_news(limit=40)
+        news_counts: Dict[str, int] = {}
+        news_headline: Dict[str, str] = {}
+        for item in news_rows:
+            for tkr in (item.get("tickers") or []):
+                tk = str(tkr).upper().strip()
+                news_counts[tk] = news_counts.get(tk, 0) + 1
+                news_headline.setdefault(tk, str(item.get("title") or ""))
+
+        ranked: List[Dict[str, Any]] = []
+        for s in stocks:
+            sym = s["symbol"]
+            n_hits = news_counts.get(sym, 0)
+            upcoming_bonus = 14.0 if (s.get("is_upcoming") or (float(s.get("vol_surge") or 0) >= 1.2 and abs(float(s.get("pct_change") or 0)) >= 0.7)) else 0.0
+            trend_score = float(s.get("priority_score") or 0.0) + upcoming_bonus + min(30.0, n_hits * 10.0)
+            ranked.append({**s, "_trend_score": trend_score, "_news_hits": n_hits, "_catalyst": news_headline.get(sym, "")})
+        ranked.sort(key=lambda x: x["_trend_score"], reverse=True)
+        return ranked[:max(1, max_picks)]
+
+    def _build_trending_picks_snapshot(self, max_picks: int = 6) -> List[Dict[str, Any]]:
+        candidates = self._score_trending_candidates(self.scanner_stocks, max_picks=max_picks)
+        picks: List[Dict[str, Any]] = []
+        for idx, s in enumerate(candidates, 1):
+            sym = s["symbol"]
+            cached = self.analysis_cache.get(sym)
+            dec = (cached or {}).get("decision") or {}
+            ind = (cached or {}).get("indicators") or {}
+            ltp = float(ind.get("ltp") or s.get("ltp") or 0.0)
+            atr = max(0.5, float(ind.get("atr") or s.get("atr_14") or (ltp * 0.015)))
+            direction = dec.get("candidate_direction") or ("LONG" if s.get("bias") != "BEARISH" else "SHORT")
+            entry = float(dec.get("entry") or round(ltp, 2))
+            if dec.get("sl"):
+                sl = float(dec["sl"])
+                t1 = float(dec.get("t1") or entry)
+                t2 = float(dec.get("t2") or t1)
+                rr = float(dec.get("rr") or 2.0)
+            else:
+                r_dist = max(0.3, 0.85 * atr)
+                sl = round(max(0.5, entry - r_dist) if direction == "LONG" else entry + r_dist, 2)
+                t1 = round(entry + 2.15 * r_dist if direction == "LONG" else max(0.5, entry - 2.15 * r_dist), 2)
+                t2 = round(entry + 3.2 * r_dist if direction == "LONG" else max(0.5, entry - 3.2 * r_dist), 2)
+                rr = round(abs(t1 - entry) / max(0.05, abs(entry - sl)), 2)
+
+            conf = int((cached or {}).get("confidence") or min(88, max(50, int(45 + float(s.get("priority_score") or 20) * 0.45))))
+            picks.append({
+                "rank": idx,
+                "symbol": sym,
+                "name": s.get("name", sym),
+                "sector": s.get("sector", "NSE"),
+                "ltp": round(ltp, 2),
+                "pct_change": round(float(s.get("pct_change") or 0.0), 2),
+                "vol_surge": round(float(s.get("vol_surge") or 1.0), 2),
+                "atr_14": round(atr, 2),
+                "setup": s.get("setup", "TRENDING"),
+                "direction": direction,
+                "entry": round(entry, 2),
+                "sl": round(sl, 2),
+                "t1": round(t1, 2),
+                "t2": round(t2, 2),
+                "rr": rr,
+                "confidence": conf,
+                "agreeing_factors": int(dec.get("agreeing_factors") or 0),
+                "qty_shares": int(dec.get("qty_shares") or max(1, int(settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR // max(1.0, entry)))),
+                "news_hits": int(s.get("_news_hits") or 0),
+                "catalyst": s.get("_catalyst") or "",
+                "analyzed": bool(cached),
+                "updated_ist": (cached or {}).get("updated_ist") or self.scanner_updated_ist or now_ist_str(),
+            })
+        return picks
+
+    def refresh_trending_picks(self, max_picks: int = 6, deep_analyze_count: int = 3) -> List[Dict[str, Any]]:
+        if not self.scanner_stocks:
+            self.refresh_cash_scanner(force=True)
+        candidates = self._score_trending_candidates(self.scanner_stocks, max_picks=max_picks)
+        # Stagger continuous deep 8-agent chart/pattern/SMC/confluence analysis on top trending candidates
+        analyzed_now = 0
+        now_ts = time.time()
+        # First fill uncached candidates, then refresh oldest cached entries
+        ordered = sorted(
+            candidates,
+            key=lambda s: float((self.analysis_cache.get(s["symbol"]) or {}).get("_cached_ts", 0.0)),
+        )
+        for cand in ordered:
+            if analyzed_now >= deep_analyze_count:
+                break
+            sym = cand["symbol"]
+            prev_ts = float((self.analysis_cache.get(sym) or {}).get("_cached_ts", 0.0))
+            if now_ts - prev_ts < 55.0 and prev_ts > 0:
+                continue
+            try:
+                self.analyze_symbol(sym, timeframe="5m", enforce_time_rules=False, set_active=False, prefer_cache=False)
+                analyzed_now += 1
+            except Exception as exc:
+                logger.warning(f"Background trending analysis error for {sym}: {exc}")
+
+        picks = self._build_trending_picks_snapshot(max_picks=max_picks)
+        with self.lock:
+            self.trending_picks = picks
+        return picks
+
     def analyze_symbol(
         self,
         symbol: str,
         timeframe: str = "5m",
         enforce_time_rules: bool = False,
+        set_active: bool = True,
+        prefer_cache: bool = False,
     ) -> Dict[str, Any]:
         sym = symbol.replace(".NS", "").strip().upper() or "RELIANCE"
         tf = "15m" if timeframe == "15m" else "5m"
-        self.active_symbol = sym
-        self.active_timeframe = tf
+        if set_active:
+            self.active_symbol = sym
+            self.active_timeframe = tf
 
-        for ag in ("technical_agent", "pattern_agent", "smc_agent", "risk_agent", "confluence_agent"):
-            self._set_agent_state(ag, "RUNNING", summary=f"Analyzing {sym} ({tf})...")
+        if prefer_cache:
+            with self.lock:
+                cached = self.analysis_cache.get(sym)
+                if cached and cached.get("timeframe") == tf and (time.time() - float(cached.get("_cached_ts", 0))) < 75.0:
+                    if set_active:
+                        self.latest_analysis = cached
+                    return cached
+
+        if set_active:
+            for ag in ("technical_agent", "pattern_agent", "smc_agent", "risk_agent", "confluence_agent"):
+                self._set_agent_state(ag, "RUNNING", summary=f"Analyzing {sym} ({tf})...")
 
         try:
             df_5m = self.market_adapter.get_ohlcv(sym, interval="5m", period="5d")
@@ -590,9 +707,12 @@ class MultiAgentOrchestrator:
                     for sw in smc_chart.data.get("swings", [])
                     if sw["idx"] >= start_pos
                 ],
+                "_cached_ts": time.time(),
             }
             with self.lock:
-                self.latest_analysis = analysis_bundle
+                self.analysis_cache[sym] = analysis_bundle
+                if set_active:
+                    self.latest_analysis = analysis_bundle
             return analysis_bundle
         except Exception as exc:
             for ag in ("technical_agent", "pattern_agent", "smc_agent", "risk_agent", "confluence_agent"):
@@ -855,6 +975,9 @@ class MultiAgentOrchestrator:
             quotes_snapshot = dict(self.latest_quotes)
             agent_status_list = list(self.agent_status.values())
             adapters_health = {k: dict(v) for k, v in self.adapters_health.items()}
+            trending_picks = list(self.trending_picks)
+        if not trending_picks and scanner:
+            trending_picks = self._build_trending_picks_snapshot(max_picks=6)
 
         # Enrich watchlist with real-time 09:15 IST gap validity check
         wl = self.storage.get_latest_watchlist()
@@ -922,6 +1045,7 @@ class MultiAgentOrchestrator:
                 "error": scanner_err,
             },
             "topology_3d": topology_3d,
+            "trending_picks": trending_picks,
             "daily_picks": daily_picks,
             "alert_channels": alert_channels,
             "gemini_enabled": bool((settings.ai.GEMINI_API_KEY or "").strip()),

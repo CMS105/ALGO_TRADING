@@ -89,6 +89,29 @@ class UnifiedCockpitApp {
     }, 30);
   }
 
+  _renderTrendingSwitcher(picks, activeSym) {
+    const box = $("cash-switcher");
+    if (!box) return;
+    const rows = Array.isArray(picks) ? picks.slice(0, 6) : [];
+    if (!rows.length) {
+      box.innerHTML = `<button type="button" class="idx-btn active" data-sym="${esc(activeSym)}">${esc(activeSym)}</button>`;
+      return;
+    }
+    box.innerHTML = rows
+      .map((p) => {
+        const isActive = p.symbol === activeSym;
+        const dir = String(p.direction || (p.bias === "BEARISH" ? "SHORT" : "LONG")).toUpperCase();
+        const arrow = dir === "SHORT" || dir === "SELL" ? "▼" : "▲";
+        const arrowCls = dir === "SHORT" || dir === "SELL" ? "red" : "green";
+        const confTxt = p.confidence !== undefined ? `${p.confidence}%` : "";
+        const tip = p.entry
+          ? `${p.symbol} ${dir} | Entry ₹${p.entry} | SL ₹${p.sl} | T1 ₹${p.t1} | T2 ₹${p.t2} | R:R 1:${p.rr} | Conf ${confTxt} — Click to open Chart & Full Setup`
+          : `Click to analyze ${p.symbol} Chart, Entry, SL & Targets`;
+        return `<button type="button" class="idx-btn ${isActive ? "active" : ""}" data-sym="${esc(p.symbol)}" title="${esc(tip)}">${esc(p.symbol)} <span class="${arrowCls}">${arrow}${confTxt ? ` ${confTxt}` : ""}</span></button>`;
+      })
+      .join("");
+  }
+
   _bindNavigation() {
     document.querySelectorAll(".view-btn, .mob-btn").forEach((btn) => {
       btn.addEventListener("click", () => this._switchView(btn.dataset.view));
@@ -106,8 +129,10 @@ class UnifiedCockpitApp {
   }
 
   _bindHeaderAndCharts() {
-    document.querySelectorAll("#cash-switcher .idx-btn").forEach((btn) => {
-      btn.addEventListener("click", () => this.analyzeSymbol(btn.dataset.sym));
+    $("cash-switcher").addEventListener("click", (e) => {
+      const btn = e.target.closest(".idx-btn");
+      if (!btn || !btn.dataset.sym) return;
+      this.analyzeSymbol(btn.dataset.sym, null, true);
     });
 
     $("hdr-symbol-form").addEventListener("submit", async (e) => {
@@ -115,7 +140,7 @@ class UnifiedCockpitApp {
       const sym = $("hdr-custom-sym").value.trim().toUpperCase().replace(".NS", "");
       if (!sym) return;
       $("hdr-custom-sym").value = "";
-      await this.analyzeSymbol(sym);
+      await this.analyzeSymbol(sym, null, true);
     });
 
     $("btn-run-planner-top").addEventListener("click", () => this._triggerPlanner());
@@ -308,18 +333,25 @@ class UnifiedCockpitApp {
     }
   }
 
-  async analyzeSymbol(symbol, tf = null) {
+  async analyzeSymbol(symbol, tf = null, openChart = false) {
+    const sym = String(symbol || "").replace(".NS", "").trim().toUpperCase();
+    if (!sym) return;
+    if (openChart && this.activeView !== "chart") {
+      this._switchView("chart");
+    }
     const activeTf = tf || document.querySelector(".tf-btn.active")?.dataset.tf || "5m";
-    $("chart-heading").textContent = `Loading ${symbol} (${activeTf})...`;
+    $("chart-heading").textContent = `Loading ${sym} (${activeTf}) — Chart, Entry, SL, Targets & R:R...`;
+    $("chart-error-box").classList.add("hidden");
     document.querySelectorAll("#cash-switcher .idx-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.sym === symbol);
+      b.classList.toggle("active", b.dataset.sym === sym);
     });
     try {
-      const res = await fetch(`/api/analyze/${encodeURIComponent(symbol)}?timeframe=${activeTf}`);
+      const res = await fetch(`/api/analyze/${encodeURIComponent(sym)}?timeframe=${activeTf}`);
       const json = await res.json();
       if (json.state) this.render(json.state);
+      if (this.activeView === "chart") this._drawFullChart();
     } catch (err) {
-      $("chart-error-box").textContent = `Failed to load ${symbol}: ${err.message}`;
+      $("chart-error-box").textContent = `Failed to load ${sym}: ${err.message}`;
       $("chart-error-box").classList.remove("hidden");
     }
   }
@@ -518,10 +550,8 @@ class UnifiedCockpitApp {
     const scanner = state.scanner || {};
     const activeSym = analysis.symbol || state.active_symbol || "RELIANCE";
 
-    // Highlight active cash symbol button if in switcher
-    document.querySelectorAll("#cash-switcher .idx-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.sym === activeSym);
-    });
+    // Auto-updating Top Trending/Upcoming Intraday Stocks Switcher
+    this._renderTrendingSwitcher(state.trending_picks || (scanner.stocks || []).slice(0, 6), activeSym);
 
     $("ord-live-note").textContent =
       "Live Risk Agent sizing & cost validation against real NSE prices. No auto-execution.";
@@ -698,8 +728,14 @@ class UnifiedCockpitApp {
     $("conf-card-title").textContent = `CONFLUENCE (${sym})`;
     const active = Boolean(d.signal_active);
     const hasVetoes = (d.risk_vetoes || []).length > 0;
-    const badgeTxt = active ? `${d.direction} SIGNAL` : hasVetoes ? "RISK VETOED" : "WAIT (<4/6)";
-    const badgeCls = active ? "badge-green" : hasVetoes ? "badge-red" : "badge-amber";
+    const badgeTxt = active
+      ? `${d.direction} SIGNAL`
+      : d.strategy_disabled
+      ? "BT DISABLED"
+      : hasVetoes
+      ? "RISK VETOED"
+      : "WAIT (<4/6)";
+    const badgeCls = active ? "badge-green" : hasVetoes || d.strategy_disabled ? "badge-red" : "badge-amber";
     $("conf-status-badge").textContent = badgeTxt;
     $("conf-status-badge").className = `badge ${badgeCls}`;
     $("sig-status-badge").textContent = badgeTxt;
@@ -730,8 +766,9 @@ class UnifiedCockpitApp {
     $("btn-cockpit-paper").disabled = false;
     $("btn-log-paper").disabled = !d.entry;
 
-    $("sig-dir").textContent = active ? d.direction : (d.candidate_direction ? `WAIT (${d.candidate_direction})` : "—");
+    $("sig-dir").textContent = active ? d.direction : (d.candidate_direction ? `${d.candidate_direction} (SETUP)` : "—");
     $("sig-dir").className = `sub-v ${d.candidate_direction === "LONG" ? "green" : d.candidate_direction === "SHORT" ? "red" : ""}`;
+    $("sig-conf").textContent = analysis.confidence !== undefined ? `${analysis.confidence}%` : "—";
     $("sig-entry").textContent = d.entry ? fmtINR(d.entry) : "—";
     $("sig-sl").textContent = d.sl ? fmtINR(d.sl) : "—";
     $("sig-t1").textContent = d.t1 ? fmtINR(d.t1) : "—";
@@ -816,7 +853,7 @@ class UnifiedCockpitApp {
       : `<div class="empty-msg">No watchlist generated yet.</div>`;
 
     $("mini-planner-list").querySelectorAll("[data-pick]").forEach((el) => {
-      el.addEventListener("click", () => this.analyzeSymbol(el.dataset.pick));
+      el.addEventListener("click", () => this.analyzeSymbol(el.dataset.pick, null, true));
     });
 
     // Desk Full Planner Table
@@ -1055,7 +1092,7 @@ class UnifiedCockpitApp {
       btn.addEventListener("click", () => {
         const sym = btn.dataset.tkr;
         if (sym && sym !== "MARKET") {
-          this.analyzeSymbol(sym);
+          this.analyzeSymbol(sym, null, true);
           const row = (this.state?.scanner?.stocks || []).find((x) => x.symbol === sym);
           if (row) this._selectStock(row);
         }
@@ -1310,7 +1347,8 @@ class UnifiedCockpitApp {
         if (!sym) return;
         const match = (this.state?.scanner?.stocks || []).find((x) => x.symbol === sym);
         if (match) this._selectStock(match, match.bias === "BEARISH" ? "SELL" : "BUY");
-        await this.analyzeSymbol(sym);
+        $("ai-drawer-overlay").classList.add("hidden");
+        await this.analyzeSymbol(sym, null, true);
       });
     });
   }

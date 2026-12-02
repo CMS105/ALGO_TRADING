@@ -380,6 +380,7 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
     drawTradeLvl(dec.entry, "#22d3ee", "ENTRY");
     drawTradeLvl(dec.sl, "#ff3b5c", "SL");
     drawTradeLvl(dec.t1, "#10f59d", "T1");
+    if (dec.t2) drawTradeLvl(dec.t2, "#10f59d", "T2");
   }
 
     // Crosshair

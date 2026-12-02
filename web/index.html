@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
   <title>NSE-QUANT // CASH EQUITY 3D NEURAL COCKPIT</title>
-  <link rel="stylesheet" href="/tokens.css?v=cyber6" />
-  <link rel="stylesheet" href="/styles.css?v=cyber6" />
+  <link rel="stylesheet" href="/tokens.css?v=cyber7" />
+  <link rel="stylesheet" href="/styles.css?v=cyber7" />
 </head>
 <body>
   <!-- Full-viewport 2D overlay canvas for live Bezier threads linking LIVE SIGNALS -> 3D WATCHLIST TOPOLOGY -->
@@ -39,13 +39,8 @@
       </nav>
 
       <div class="symbol-switcher-wrap">
-        <div class="index-switcher" id="cash-switcher" aria-label="Quick Cash Symbols">
-          <button type="button" class="idx-btn active" data-sym="RELIANCE">RELIANCE</button>
-          <button type="button" class="idx-btn" data-sym="TCS">TCS</button>
-          <button type="button" class="idx-btn" data-sym="HDFCBANK">HDFCBANK</button>
-          <button type="button" class="idx-btn" data-sym="BEL">BEL</button>
-          <button type="button" class="idx-btn" data-sym="HAL">HAL</button>
-          <button type="button" class="idx-btn" data-sym="TATASTEEL">TATASTEEL</button>
+        <div class="index-switcher" id="cash-switcher" aria-label="Live Auto-Updated Trending Intraday Stocks">
+          <button type="button" class="idx-btn active" data-sym="RELIANCE">SYNCING TRENDING...</button>
         </div>
         <form id="hdr-symbol-form" class="lookup-box compact-lookup">
           <input type="text" id="hdr-custom-sym" placeholder="NSE EQ..." maxlength="16" aria-label="Analyze Custom NSE Cash Symbol" />
@@ -365,7 +360,8 @@
 
         <div class="signal-metrics-grid">
           <div><span class="sub-k">DIRECTION</span><span class="sub-v" id="sig-dir">—</span></div>
-          <div><span class="sub-k">ENTRY</span><span class="sub-v cyan" id="sig-entry">—</span></div>
+          <div><span class="sub-k">CONFIDENCE</span><span class="sub-v cyan" id="sig-conf">—%</span></div>
+          <div><span class="sub-k">ENTRY POINT</span><span class="sub-v cyan" id="sig-entry">—</span></div>
           <div><span class="sub-k">STOP LOSS</span><span class="sub-v red" id="sig-sl">—</span></div>
           <div><span class="sub-k">TARGET 1</span><span class="sub-v green" id="sig-t1">—</span></div>
           <div><span class="sub-k">TARGET 2</span><span class="sub-v green" id="sig-t2">—</span></div>
@@ -848,6 +844,6 @@
     <button type="button" class="mob-btn" data-view="agents">AGENTS</button>
   </nav>
 
-  <script type="module" src="/app.js?v=cyber6"></script>
+  <script type="module" src="/app.js?v=cyber8"></script>
 </body>
 </html>
