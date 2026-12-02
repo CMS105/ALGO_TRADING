@@ -1,87 +1,99 @@
 /* ══════════════════════════════════════════════════════════════════════════
-   NSE-QUANT // EXTRACTED DESIGN SYSTEM TOKENS (SINGLE SOURCE OF TRUTH)
-   Extracted verbatim from the OLD hosted site: web/styles.css
-   NO new colors, fonts, or unapproved visual tokens permitted in the port.
+   NSE-QUANT // OBSIDIAN & BULLION GOLD DESIGN SYSTEM TOKENS
+   Zero-blue obsidian/carbon surface stack (#0B0B0B -> #262626) paired with
+   Brushed Bullion Gold (#D4AF37 / #FFD700) & institutional Emerald/Crimson.
    ══════════════════════════════════════════════════════════════════════════ */
 
 :root {
-  /* ─── Core Obsidian Surfaces & Ambient Backdrops ─── */
-  --bg-void: #03060c;
-  --bg-body-radial: radial-gradient(circle at 65% 48%, #0a1528 0%, #03060c 72%);
-  --bg-top-bar: linear-gradient(90deg, #07101f 0%, #050a14 55%, #07101f 100%);
-  --bg-ticker: #050911;
-  --bg-bottom-bar: #050911;
-  --bg-card: linear-gradient(180deg, rgba(8, 14, 26, 0.96) 0%, rgba(4, 8, 15, 0.98) 100%);
-  --bg-card-solid: #060b14;
-  --bg-card-inner: #08101d;
-  --bg-card-row: rgba(8, 15, 28, 0.92);
-  --bg-cell-dark: rgba(5, 10, 19, 0.75);
-  --bg-trace-row: rgba(7, 13, 24, 0.72);
-  --bg-table-head: #07101f;
-  --bg-control: #091322;
-  --bg-control-subtle: #060d18;
-  --bg-switcher: #040810;
-  --bg-input: #040912;
-  --bg-input-alt: #050a14;
-  --bg-input-tune: #0a1220;
-  --bg-hud: rgba(4, 9, 18, 0.78);
-  --bg-hud-bottom: rgba(4, 9, 18, 0.84);
-  --bg-neural-shell: radial-gradient(circle at 52% 48%, #09172e 0%, #040811 68%, #02050a 100%);
-  --bg-range-track: #0a1526;
-  --bg-heatmap-empty: #0b1424;
+  /* ─── Canonical Obsidian & Bullion Gold Variables ─── */
+  --background: #0B0B0B;
+  --sidebar: #121212;
+  --card: #1A1A1A;
+  --surface: #262626;
+  --primary: #D4AF37;
+  --gold-glow: #FFD700;
+  --text-primary: #F5F5F5;
+  --text-secondary: #A3A3A3;
+  --border: #383838;
 
-  /* ─── Borders & Hairlines ─── */
-  --border-dim: rgba(56, 189, 248, 0.14);
-  --border-glow: rgba(34, 211, 238, 0.35);
-  --border-subtle: rgba(56, 189, 248, 0.08);
-  --border-divider: rgba(56, 189, 248, 0.09);
-  --border-card-inner: rgba(56, 189, 248, 0.1);
-  --border-table-head: rgba(56, 189, 248, 0.18);
-  --border-row-hairline: rgba(56, 189, 248, 0.06);
-  --border-input: rgba(56, 189, 248, 0.22);
-  --border-hud-bottom: rgba(56, 189, 248, 0.24);
-  --border-tabs: rgba(34, 211, 238, 0.28);
-  --border-tab-active: rgba(34, 211, 238, 0.55);
+  /* ─── Core Obsidian Surfaces & Atmospheric Backdrops ─── */
+  --bg-void: var(--background);
+  --bg-body-radial: radial-gradient(circle at 62% 46%, #181510 0%, #0E0D0B 48%, #0B0B0B 82%);
+  --bg-top-bar: linear-gradient(90deg, #121212 0%, #171717 55%, #121212 100%);
+  --bg-ticker: #101010;
+  --bg-bottom-bar: #121212;
+  --bg-card: linear-gradient(180deg, rgba(26, 26, 26, 0.96) 0%, rgba(18, 18, 18, 0.99) 100%);
+  --bg-card-solid: var(--sidebar);
+  --bg-card-inner: #161616;
+  --bg-card-row: rgba(34, 34, 34, 0.9);
+  --bg-cell-dark: rgba(14, 14, 14, 0.88);
+  --bg-trace-row: rgba(24, 24, 24, 0.86);
+  --bg-table-head: var(--card);
+  --bg-control: #202020;
+  --bg-control-subtle: #161616;
+  --bg-switcher: #101010;
+  --bg-input: #0F0F0F;
+  --bg-input-alt: #141414;
+  --bg-input-tune: var(--surface);
+  --bg-hud: rgba(18, 18, 18, 0.86);
+  --bg-hud-bottom: rgba(18, 18, 18, 0.92);
+  --bg-neural-shell: radial-gradient(circle at 52% 48%, #1D180F 0%, #11100C 58%, #0B0B0B 100%);
+  --bg-range-track: var(--surface);
+  --bg-heatmap-empty: #1C1C1C;
+
+  /* ─── Borders & Precision Hairlines ─── */
+  --border-dim: rgba(56, 56, 56, 0.88);
+  --border-glow: rgba(212, 175, 55, 0.44);
+  --border-subtle: rgba(56, 56, 56, 0.56);
+  --border-divider: rgba(255, 255, 255, 0.07);
+  --border-card-inner: rgba(212, 175, 55, 0.16);
+  --border-table-head: rgba(212, 175, 55, 0.25);
+  --border-row-hairline: rgba(255, 255, 255, 0.05);
+  --border-input: var(--border);
+  --border-hud-bottom: rgba(212, 175, 55, 0.3);
+  --border-tabs: var(--border);
+  --border-tab-active: rgba(255, 215, 0, 0.62);
 
   /* ─── Typography & Ink Ramp ─── */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Fira Code', 'Consolas', monospace;
-  --text-main: #d8e6f8;
-  --text-bright: #f8fafc;
-  --text-heading: #f0f7ff;
-  --text-light: #f1f5f9;
-  --text-body-muted: #e2e8f0;
-  --text-trace: #cbd5e1;
-  --text-card-title: #7dd3fc;
-  --text-ticker: #93c5fd;
-  --text-dim: #5d7392;
-  --text-muted: #3d506b;
+  --text-main: var(--text-primary);
+  --text-bright: #FFFFFF;
+  --text-heading: #FAFAFA;
+  --text-light: var(--text-primary);
+  --text-body-muted: #D4D4D4;
+  --text-trace: #C4C4C4;
+  --text-card-title: var(--primary);
+  --text-ticker: #E5E5E5;
+  --text-dim: var(--text-secondary);
+  --text-muted: #6E6E6E;
 
   /* ─── Semantic & Chart Palette ─── */
-  --green: #10f59d;
-  --red: #ff3b5c;
-  --amber: #ffb830;
-  --cyan: #22d3ee;
-  --blue: #38bdf8;
-  --violet: #a78bfa;
+  --green: #10B981;
+  --red: #F43F5E;
+  --amber: #F59E0B;
+  --cyan: var(--primary);
+  --blue: #E5C158;
+  --violet: #C084FC;
 
-  /* ─── Gradients & Tints (Strictly from Old Site) ─── */
-  --grad-brand-badge: linear-gradient(135deg, #0ea5e9, #2563eb);
-  --grad-tab-active: linear-gradient(90deg, rgba(34, 211, 238, 0.22), rgba(16, 245, 157, 0.16));
-  --grad-range-bar: linear-gradient(90deg, var(--cyan), var(--green), var(--amber));
-  --grad-buy-btn: linear-gradient(90deg, #059669, #10f59d);
-  --grad-sell-btn: linear-gradient(90deg, #e11d48, #ff3b5c);
+  /* ─── Gradients & Tints ─── */
+  --grad-brand-badge: linear-gradient(135deg, #FFD700 0%, #D4AF37 55%, #9A7B2C 100%);
+  --grad-tab-active: linear-gradient(90deg, rgba(212, 175, 55, 0.24), rgba(255, 215, 0, 0.09));
+  --grad-range-bar: linear-gradient(90deg, #9A7B2C, #D4AF37, #10B981);
+  --grad-buy-btn: linear-gradient(90deg, #059669, #10B981);
+  --grad-sell-btn: linear-gradient(90deg, #E11D48, #F43F5E);
 
-  --tint-green-bg: rgba(16, 245, 157, 0.1);
-  --tint-green-border: rgba(16, 245, 157, 0.35);
-  --tint-red-bg: rgba(255, 59, 92, 0.12);
-  --tint-red-border: rgba(255, 59, 92, 0.4);
-  --tint-amber-bg: rgba(255, 184, 48, 0.1);
-  --tint-amber-border: rgba(255, 184, 48, 0.35);
-  --tint-cyan-bg: rgba(34, 211, 238, 0.1);
-  --tint-cyan-border: rgba(34, 211, 238, 0.35);
-  --tint-violet-bg: rgba(167, 139, 250, 0.1);
-  --tint-violet-border: rgba(167, 139, 250, 0.35);
-  --tint-hover-cyan: rgba(56, 189, 248, 0.1);
+  --tint-green-bg: rgba(16, 185, 129, 0.12);
+  --tint-green-border: rgba(16, 185, 129, 0.38);
+  --tint-red-bg: rgba(244, 63, 94, 0.12);
+  --tint-red-border: rgba(244, 63, 94, 0.42);
+  --tint-amber-bg: rgba(245, 158, 11, 0.12);
+  --tint-amber-border: rgba(245, 158, 11, 0.38);
+  --tint-cyan-bg: rgba(212, 175, 55, 0.12);
+  --tint-cyan-border: rgba(212, 175, 55, 0.4);
+  --tint-violet-bg: rgba(192, 132, 252, 0.12);
+  --tint-violet-border: rgba(192, 132, 252, 0.36);
+  --tint-hover-cyan: rgba(212, 175, 55, 0.1);
 
   /* ─── Typography Scale ─── */
   --fs-xs-2: 7.5px;
@@ -109,26 +121,26 @@
   --sp-10: 11px;
 
   /* ─── Radii ─── */
-  --r-2: 2px;
-  --r-3: 3px;
-  --r-4: 4px;
+  --r-2: 3px;
+  --r-3: 4px;
+  --r-4: 6px;
   --r-pill: 999px;
   --r-round: 50%;
 
   /* ─── Shadows, Glows & Backdrop Blur ─── */
-  --shadow-top-bar: inset 0 0 24px rgba(34, 211, 238, 0.04);
-  --shadow-card-inset: inset 0 1px 0 rgba(125, 211, 252, 0.06);
-  --shadow-brand-badge: 0 0 12px rgba(14, 165, 233, 0.45);
-  --shadow-pnl-green: 0 0 18px rgba(16, 245, 157, 0.32);
+  --shadow-top-bar: 0 4px 20px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 215, 0, 0.08);
+  --shadow-card-inset: 0 4px 16px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-brand-badge: 0 0 14px rgba(212, 175, 55, 0.38);
+  --shadow-pnl-green: 0 0 18px rgba(16, 185, 129, 0.28);
   --shadow-pulse-dot: 0 0 8px var(--red);
-  --shadow-neural: inset 0 0 60px rgba(34, 211, 238, 0.07), 0 0 28px rgba(14, 165, 233, 0.08);
-  --shadow-idx-active: inset 0 0 0 1px rgba(34, 211, 238, 0.4);
-  --shadow-view-active: inset 0 0 0 1px rgba(34, 211, 238, 0.55);
-  --blur-hud: blur(4px);
+  --shadow-neural: inset 0 0 70px rgba(212, 175, 55, 0.08), 0 0 32px rgba(212, 175, 55, 0.07);
+  --shadow-idx-active: inset 0 0 0 1px rgba(212, 175, 55, 0.45);
+  --shadow-view-active: inset 0 0 0 1px rgba(255, 215, 0, 0.52), 0 0 12px rgba(212, 175, 55, 0.16);
+  --blur-hud: blur(6px);
 
   /* ─── Animations & Transitions ─── */
   --tr-fast: all 0.15s ease;
-  --tr-bg: background 0.1s ease;
+  --tr-bg: background 0.12s ease;
   --tr-filter: filter 0.15s ease;
   --tr-bar: width 0.25s ease;
   --anim-pulse: pulseDot 1.1s infinite ease-in-out;
