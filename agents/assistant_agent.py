@@ -22,9 +22,48 @@ except Exception:
 
 KNOWN_SYMBOLS = {x["symbol"] for x in CASH_UNIVERSE}
 
+_TICKER_STOPWORDS = {
+    "AM", "PM", "IST", "NSE", "BSE", "RSS", "BUY", "SELL", "HOLD", "SHORT", "LONG",
+    "INR", "RS", "SL", "T1", "T2", "TP", "RR", "QTY", "ATR", "RSI", "EMA", "MACD",
+    "VWAP", "SMC", "BOS", "FVG", "ORB", "PDH", "PDL", "CPR", "AI", "BOT", "ALL",
+    "MORE", "INFO", "WHY", "HOW", "WHAT", "WHEN", "WHICH", "WHERE", "WHO", "NOW",
+    "TODAY", "FOR", "WITH", "AND", "THE", "YOU", "CAN", "STOCK", "STOCKS", "SHARE",
+    "SHARES", "INTRADAY", "MARKET", "OPEN", "CLOSE", "HIGH", "LOW", "TOP", "BEST",
+    "WORST", "UNDER", "BELOW", "LESS", "THAN", "ABOVE", "OVER", "NEWS", "LATEST",
+    "SECTOR", "SECTORS", "AGENT", "AGENTS", "RISK", "VETO", "BACKTEST", "PLANNER",
+    "TRENDING", "UPCOMING", "ENTRY", "TARGET", "PRICE", "CAPITAL", "COMPARE", "VS",
+    "BETWEEN", "ABOUT", "CHECK", "SHOW", "TELL", "ME", "GIVE", "EXPLAIN", "FULL",
+    "DETAILS", "DETAIL", "WILL", "IT", "IS", "ON", "IN", "AT", "TO", "OF", "FROM",
+    "GOOD", "BAD", "STRONG", "WEAK", "GAINERS", "LOSERS", "MOVERS", "IPHONE", "PUSH",
+}
+
+_EXTRA_ALIASES = {
+    "ZOMATO": "ETERNAL",
+    "TATAMOTORS": "TMPV",
+    "BAJAJ FINANCE": "BAJFINANCE",
+    "IRCTC": "IRCTC",
+    "DIXON": "DIXON",
+    "TRENT": "TRENT",
+    "JIOFIN": "JIOFIN",
+    "JIO FINANCIAL": "JIOFIN",
+    "CDSL": "CDSL",
+    "MRF": "MRF",
+    "PAYTM": "PAYTM",
+    "ADANIENT": "ADANIENT",
+    "ADANI ENTERPRISES": "ADANIENT",
+    "TITAN": "TITAN",
+    "MARUTI": "MARUTI",
+    "ASIANPAINT": "ASIANPAINT",
+    "ASIAN PAINTS": "ASIANPAINT",
+    "BAJAJ AUTO": "BAJAJ-AUTO",
+    "MAZDOCK": "MAZDOCK",
+    "PERSISTENT": "PERSISTENT",
+    "KPITTECH": "KPITTECH",
+}
+
 
 def parse_natural_query(question: str, default_capital: float = 10_000.0, default_max_price: float = 500.0) -> Dict[str, Any]:
-    """Extracts capital (e.g. '10k'), IST time (e.g. '9:24 am'), max price, tickers, and detail intent."""
+    """Extracts capital (e.g. '10k'), IST time (e.g. '9:24 am'), max price, ANY NSE tickers, and detail intent."""
     q = (question or "").strip()
     low = q.lower()
 
@@ -62,13 +101,25 @@ def parse_natural_query(question: str, default_capital: float = 10_000.0, defaul
         if 0 <= hr <= 23 and 0 <= mn <= 59:
             query_hhmm = f"{hr:02d}:{mn:02d}"
 
-    # Symbols mentioned
-    up = re.sub(r"[^A-Z0-9&\s]", " ", q.upper())
+    # Match known symbols + aliases + arbitrary NSE tickers mentioned after stock cues or in uppercase
+    up = re.sub(r"[^A-Z0-9&\-\s]", " ", q.upper())
     padded = f" {up} "
-    symbols = [s for s in KNOWN_SYMBOLS if f" {s} " in padded]
-    for alias, sym in SYMBOL_ALIASES.items():
-        if alias in up and sym not in symbols:
+    symbols: List[str] = [s for s in KNOWN_SYMBOLS if f" {s} " in padded]
+    for alias, sym in {**SYMBOL_ALIASES, **_EXTRA_ALIASES}.items():
+        if f" {alias} " in padded and sym not in symbols:
             symbols.append(sym)
+    # Any explicit ticker-style uppercase token (e.g. "IRCTC", "M&M", "BAJAJ-AUTO") or after buy/sell/check/about
+    for m_tok in re.finditer(r"(?:^|\s)([A-Z][A-Z0-9&-]{2,14})(?=\s|$)", q):
+        tok = m_tok.group(1).replace(".NS", "")
+        if tok not in _TICKER_STOPWORDS and tok not in symbols:
+            symbols.append(tok)
+    for m_cue in re.finditer(
+        r"\b(?:buy|sell|short|check|analy[sz]e|about|compare|vs|price\s+of|news\s+(?:on|for|about)|target\s+(?:of|for))\s+([A-Za-z][A-Za-z0-9&-]{2,14})\b",
+        low,
+    ):
+        tok = m_cue.group(1).upper().replace(".NS", "")
+        if tok not in _TICKER_STOPWORDS and tok not in symbols:
+            symbols.append(tok)
 
     # Progressive disclosure: minimal by default unless user asks for details
     more_info = any(
@@ -288,16 +339,243 @@ class AssistantAdvisorAgent(BaseAgent):
             logger.warning(f"Gemini interaction fallback to local quant response: {exc}")
         return None
 
+    def _detect_intent(self, question: str, symbols: List[str]) -> str:
+        low = (question or "").lower()
+        if any(k in low for k in ("news", "headline", "catalyst", "announcement", "filings", "why falling", "why rising")):
+            return "compare" if len(symbols) >= 2 else ("stock_news" if symbols else "news")
+        if len(symbols) >= 2 and any(k in low for k in ("compare", "vs", "or ", "better", "between")):
+            return "compare"
+        if symbols:
+            return "stock"
+        if any(k in low for k in ("sector", "gainer", "loser", "top mover", "volume", "trending", "upcoming", "strong", "weak")):
+            return "screener"
+        if any(k in low for k in ("agent", "what are they doing", "pipeline", "log")):
+            return "agents"
+        if any(k in low for k in ("risk", "veto", "block", "daily loss", "cap", "window", "market open", "market closed", "time")):
+            return "risk"
+        if any(k in low for k in ("planner", "watchlist", "09:15", "gap check", "tomorrow", "next day")):
+            return "planner"
+        if any(k in low for k in ("backtest", "win rate", "journal", "strategy")):
+            return "backtest"
+        if any(k in low for k in ("what is", "explain", "how does", "how to", "formula", "meaning", "iphone", "ntfy", "telegram", "render", "help")):
+            if not any(k in low for k in ("which stock", "pick", "buy", "sell", "intraday stock", "10k")):
+                return "concept"
+        if any(k in low for k in ("buy", "sell", "pick", "stock", "trade", "entry", "target", "sl", "more info", "intraday", "capital", "09:10", "9:24")):
+            return "picks"
+        return "general"
+
+    def _summarize_stock_analysis(self, sym: str, bundle: Dict[str, Any], cap: float, more_info: bool, live_news: List[Dict[str, Any]]) -> str:
+        ind = bundle.get("indicators") or {}
+        dec = bundle.get("decision") or {}
+        ltp = float(ind.get("ltp") or dec.get("entry") or 0.0)
+        direction = dec.get("direction") if dec.get("signal_active") else (dec.get("candidate_direction") or "NEUTRAL")
+        entry = float(dec.get("entry") or ltp)
+        sl = float(dec.get("sl") or 0.0)
+        t1 = float(dec.get("t1") or 0.0)
+        t2 = float(dec.get("t2") or 0.0)
+        rr = float(dec.get("rr") or 0.0)
+        risk_sh = max(0.05, abs(entry - sl)) if sl else max(0.5, entry * 0.01)
+        qty_cap = min(max(1, int((cap * (settings.trading.MAX_RISK_PER_TRADE_PCT / 100.0)) // risk_sh)), max(1, int(cap // max(1.0, entry))))
+        status_note = "SIGNAL ACTIVE" if dec.get("signal_active") else ("BT DISABLED" if dec.get("strategy_disabled") else ("RISK VETOED" if (dec.get("risk_vetoes") or []) else "WAIT (<4/6)"))
+        out = [
+            f"{sym} · LTP ₹{ltp:.2f} | {direction} [{status_note}] | Conf {bundle.get('confidence', 0)}% ({dec.get('agreeing_factors', 0)}/6)",
+            f"Entry ₹{entry:.2f} | SL ₹{sl:.2f} | T1 ₹{t1:.2f} | T2 ₹{t2:.2f} | R:R 1:{rr:.2f} | Qty {qty_cap} (for ₹{cap:,.0f}) | Exit 15:10 IST",
+        ]
+        if more_info:
+            pats = ", ".join(p.get("name", "") for p in (bundle.get("patterns") or [])[:4]) or "None"
+            smcs = ", ".join(
+                f"{z.get('kind')} {z.get('direction')} {float(z.get('low') or 0):.2f}-{float(z.get('high') or 0):.2f}"
+                for z in (bundle.get("smc_zones") or [])[:4]
+            ) or "Neutral"
+            chg = compute_nse_cash_intraday_charges(entry, t1 or entry, qty_cap)["total"]
+            out.append(f"Tech: VWAP ₹{ind.get('vwap', '—')} · EMA9/21/50 {ind.get('ema9', '—')}/{ind.get('ema21', '—')}/{ind.get('ema50', '—')} · RSI {ind.get('rsi', '—')} · ATR ₹{ind.get('atr', '—')} · RelVol {ind.get('rel_volume', '—')}x")
+            out.append(f"Patterns: {pats} | SMC: {smcs} | Est Charges: ₹{chg:.2f}")
+            for r in (bundle.get("reasons") or [])[:3]:
+                out.append(f" - {r}")
+        matching_news = [n for n in live_news if sym in (n.get("tickers") or []) or sym.lower() in str(n.get("title", "")).lower()]
+        if matching_news:
+            out.append(f"News: [{matching_news[0].get('sentiment', 'NEUTRAL')}] {matching_news[0].get('title', '')[:110]}")
+        return "\n".join(out)
+
+    def _answer_open_quant_query(
+        self,
+        question: str,
+        intent: str,
+        parsed: Dict[str, Any],
+        win_code: str,
+        win_note: str,
+        hhmm: str,
+        cap: float,
+        max_px: float,
+        more_info: bool,
+        picks: List[Dict[str, Any]],
+        analyzed_symbols: Dict[str, Dict[str, Any]],
+        state: Dict[str, Any],
+        compact_ctx: Dict[str, Any],
+    ) -> str:
+        live_news = state.get("news") or []
+        stocks = (state.get("scanner") or {}).get("stocks") or []
+        updated_stamp = state.get("updated_ist") or f"{hhmm} IST"
+        header = f"[LIVE SYNC {updated_stamp} · {win_code}]"
+
+        if intent in ("stock", "compare", "stock_news") and analyzed_symbols:
+            blocks = [header]
+            for sym, bundle in analyzed_symbols.items():
+                if bundle.get("error"):
+                    blocks.append(f"{sym}: {bundle['error']}")
+                else:
+                    blocks.append(self._summarize_stock_analysis(sym, bundle, cap, more_info or intent == "compare", live_news))
+            if not more_info and intent == "stock":
+                blocks.append(f"Ask 'more info {next(iter(analyzed_symbols))}' for VWAP/EMA/RSI/Patterns/SMC & charges.")
+            blocks.append("Decision-support only. Not financial advice.")
+            return "\n\n".join(blocks)
+
+        if intent == "news":
+            lines = [header, "Latest Live RSS & NSE Corporate Headlines:", ""]
+            if live_news:
+                for n in live_news[: (8 if more_info else 5)]:
+                    tkrs = ", ".join(n.get("tickers") or []) or "MARKET"
+                    lines.append(f"- [{n.get('sentiment', 'NEUTRAL')} {n.get('strength', 1)}/5] ({tkrs}) {n.get('title', '')}")
+            else:
+                lines.append("No live news items returned yet.")
+            lines.append("Decision-support only. Not financial advice.")
+            return "\n".join(lines)
+
+        if intent == "screener":
+            by_sec: Dict[str, List[float]] = {}
+            for s in stocks:
+                sec = s.get("sector") or "NSE"
+                by_sec.setdefault(sec, []).append(float(s.get("pct_change") or 0.0))
+            sec_rank = sorted(((sec, sum(v) / len(v)) for sec, v in by_sec.items()), key=lambda x: x[1], reverse=True)
+            gainers = sorted(stocks, key=lambda x: float(x.get("pct_change") or 0.0), reverse=True)[:4]
+            losers = sorted(stocks, key=lambda x: float(x.get("pct_change") or 0.0))[:4]
+            trending = (state.get("trending_picks") or [])[:5]
+            lines = [header, "Live Market Breadth & Trending Stocks:", ""]
+            if sec_rank:
+                lines.append("Strongest Sectors: " + " | ".join(f"{sec} {avg:+.2f}%" for sec, avg in sec_rank[:4]))
+            if trending:
+                lines.append("Top Trending Setups: " + " | ".join(f"{t['symbol']} {t['direction']} ₹{t['ltp']} ({t['confidence']}%)" for t in trending))
+            if gainers:
+                lines.append("Top Gainers: " + " | ".join(f"{g['symbol']} {g['pct_change']:+.2f}% (Vol {g['vol_surge']}x)" for g in gainers))
+            if losers:
+                lines.append("Top Weak/Short Candidates: " + " | ".join(f"{l['symbol']} {l['pct_change']:+.2f}% (Vol {l['vol_surge']}x)" for l in losers))
+            lines.append("Ask about any symbol name (e.g. 'check IRCTC' or 'should I buy SUZLON') for Entry/SL/Targets.")
+            return "\n".join(lines)
+
+        if intent == "agents":
+            dirs = state.get("agents_directory") or []
+            lines = [header, f"Live 9-Agent Pipeline ({len(dirs)} active modules):", ""]
+            for ag in dirs:
+                lines.append(f"- {ag['label']} [{ag['state']}]: {ag.get('currently_doing') or ag.get('summary')}")
+            return "\n".join(lines)
+
+        if intent == "risk":
+            rb = state.get("risk_banner") or {}
+            vetoes = rb.get("active_vetoes") or []
+            lines = [
+                header,
+                f"Window Status: {win_note}",
+                f"Rules: Max {rb.get('max_risk_per_trade_pct', 1.0)}% risk (₹{rb.get('risk_budget_per_trade_inr', 1000):,.0f}) | Max {rb.get('max_trades_per_day', 3)} signals/day | Daily Loss Cap ₹{rb.get('daily_loss_cap_inr', -2500)} | Exit Guard 15:10 IST",
+                f"Active Symbol Vetoes: {'; '.join(vetoes) if vetoes else 'None'}",
+            ]
+            return "\n".join(lines)
+
+        if intent == "planner":
+            wl_items = (state.get("watchlist") or {}).get("items") or []
+            lines = [header, f"Planner Top-5 Watchlist ({len(wl_items)} setups):", ""]
+            for w in wl_items[:5]:
+                lines.append(f"#{w['rank']} {w['symbol']} {w['bias']} | Entry ₹{w['entry_zone_low']}–{w['entry_zone_high']} | SL ₹{w['stop_loss']} | T1 ₹{w['target_1']} (1:{w['risk_reward']}) | Gap: {w.get('gap_status', 'PENDING_0915')}")
+            if not wl_items:
+                lines.append("No planner setups saved yet — click PLAN TOP 5 to run right now.")
+            return "\n".join(lines)
+
+        if intent == "backtest":
+            sb = state.get("scoreboard") or []
+            lines = [header, "6–12M Historical Strategy Scoreboard:", ""]
+            for st_row in sb:
+                status = "DISABLED" if st_row.get("auto_disabled") else "ACTIVE"
+                lines.append(f"- {st_row.get('strategy')}: Win {st_row.get('win_rate_pct')}% | AvgR {st_row.get('avg_r')}R | MaxDD {st_row.get('max_drawdown_pct')}% [{status}]")
+            if not sb:
+                lines.append("Backtest not run yet — click RUN BACKTEST in Journal tab.")
+            return "\n".join(lines)
+
+        if intent == "concept":
+            risk_1pct = cap * (settings.trading.MAX_RISK_PER_TRADE_PCT / 100.0)
+            return "\n".join([
+                header,
+                f"NSE-QUANT Intraday Guide (Capital ₹{cap:,.0f}):",
+                f"- Position Sizing Formula: Qty = min(floor(1% Risk ₹{risk_1pct:,.0f} / |Entry - SL|), floor(Capital ₹{cap:,.0f} / Entry)).",
+                "- Key Indicators: VWAP = intraday institutional fair price; SMC Order Block / FVG = institutional supply/demand imbalances; R:R >= 1:2 enforces reward >= 2x risk.",
+                "- Hard Timing Rules: Skip 09:15–09:20 opening noise, verify 09:15 gap, allow entries 09:20–14:45 IST, force square-off before 15:10 IST.",
+                "- iPhone Live Alerts: Set NTFY_TOPIC + GEMINI_API_KEY + TELEGRAM_BOT_TOKEN on Render for live push & unrestricted Gemini 4 chat.",
+            ])
+
+        if intent == "general":
+            top_t = (state.get("trending_picks") or picks)[:3]
+            snap = " | ".join(f"{t['symbol']} ₹{t['ltp']} ({t['direction']} {t['confidence']}%)" for t in top_t) or "Syncing"
+            lines = [
+                header,
+                f"Live Snapshot: {win_note}",
+                f"Top Trending Right Now: {snap}",
+                "",
+                "Ask me any live NSE question such as:",
+                "- 'should I buy IRCTC with 20k?' or 'compare SUZLON and IDEA'",
+                "- 'latest news' or 'news on TATASTEEL'",
+                "- 'which sector is strongest?' or 'what are the agents doing?'",
+                "- 'now 9:24 am 10k capital which stock to buy intraday entry target sl'",
+            ]
+            if not (settings.ai.GEMINI_API_KEY or "").strip():
+                lines.append("(Note: running live real-time Quant Engine; add GEMINI_API_KEY in .env/Render for Gemini 4 free-form answers.)")
+            return "\n".join(lines)
+
+        # Default "picks" flow (09:10 / 9:24am / <=500 ascending)
+        lines = [
+            f"[{hhmm} IST · {win_code}] {win_note}",
+            f"Capital: ₹{cap:,.0f} (1% Risk = ₹{compact_ctx['risk_per_trade_inr']:,.0f}) · Stocks <=₹{max_px:.0f} (Ascending Price) · Updated {updated_stamp}:",
+            "",
+        ]
+        if picks:
+            for p in picks:
+                lines.append(
+                    f"{p['rank']}. {p['symbol']} (₹{p['ltp']:.2f}) · {p['direction']} | "
+                    f"Entry ₹{p['entry']:.2f} | SL ₹{p['sl']:.2f} | T1 ₹{p['t1']:.2f} | T2 ₹{p['t2']:.2f} | "
+                    f"R:R 1:{p['rr']} | Qty {p['qty']} | Exit {p['exit_time']}"
+                )
+                if more_info:
+                    lines.append(
+                        f"   -> {p['setup']} ({p['sector']}) · RelVol {p['vol_surge']}x · ATR ₹{p['atr_14']} ({p['atr_pct']}%) · "
+                        f"Charges ₹{p['charges_inr']:.2f} ({p['cost_pct_of_profit']}%) · {p['invalidation']}"
+                    )
+        else:
+            lines.append(f"No live stocks under ₹{max_px:.0f} currently meet R:R >= 1:2 criteria.")
+
+        if more_info and compact_ctx.get("detailed_symbol"):
+            ds = compact_ctx["detailed_symbol"]
+            d_ind = ds["indicators"]
+            d_dec = ds["decision"]
+            lines.extend([
+                "",
+                f"--- FULL {ds['symbol']} BREAKDOWN ---",
+                f"Tech: LTP ₹{d_ind.get('ltp')} · VWAP ₹{d_ind.get('vwap')} · EMA9/21/50 {d_ind.get('ema9')}/{d_ind.get('ema21')}/{d_ind.get('ema50')} · RSI {d_ind.get('rsi')} · RelVol {d_ind.get('rel_volume')}x",
+                f"Patterns: {', '.join(ds['patterns']) or 'None'} | SMC: {', '.join(ds['smc_zones']) or 'Neutral'}",
+                f"8-Agent Confluence: {d_dec.get('agreeing_factors')}/6 ({d_dec.get('candidate_direction') or d_dec.get('direction')}) · Est Charges ₹{d_dec.get('brokerage_taxes_inr')}",
+            ])
+        elif not more_info:
+            lines.extend(["", "Ask MORE INFO, name any stock (e.g. 'buy DIXON?'), or ask about news/sectors/agents."])
+        lines.append("Decision-support only. Not financial advice.")
+        return "\n".join(lines)
+
     def answer_query(
         self,
         question: str,
         state: Dict[str, Any],
         symbol_analysis_fn=None,
+        symbol_lookup_fn=None,
         capital_override: Optional[float] = None,
         max_price_override: Optional[float] = None,
         detailed_override: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        """Answers natural user queries using real scanner, confluence, news, and RiskAgent math."""
+        """Answers ANY live trading question using fresh scanner, chart/SMC analysis, news, and RiskAgent math."""
         parsed = parse_natural_query(
             question,
             default_capital=capital_override or settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR,
@@ -314,12 +592,30 @@ class AssistantAdvisorAgent(BaseAgent):
         stocks = (state.get("scanner") or {}).get("stocks") or []
         picks = self.build_affordable_rally_picks(stocks, capital_inr=cap, max_price=max_px, top_n=5)
 
+        analyzed_symbols: Dict[str, Dict[str, Any]] = {}
+        valid_symbols: List[str] = []
+        known_set = {s.get("symbol") for s in stocks} | KNOWN_SYMBOLS
+        for raw_sym in parsed["symbols"]:
+            sym = raw_sym.upper()
+            is_known = sym in known_set
+            if not is_known and symbol_lookup_fn is not None:
+                try:
+                    found = symbol_lookup_fn(sym)
+                    is_known = bool(found)
+                except Exception:
+                    is_known = False
+            if is_known:
+                valid_symbols.append(sym)
+                if symbol_analysis_fn is not None:
+                    try:
+                        analyzed_symbols[sym] = symbol_analysis_fn(sym)
+                    except Exception:
+                        pass
+        parsed["symbols"] = valid_symbols
+
         focused_analysis = None
-        if parsed["symbols"] and symbol_analysis_fn is not None:
-            try:
-                focused_analysis = symbol_analysis_fn(parsed["symbols"][0])
-            except Exception:
-                focused_analysis = state.get("analysis")
+        if valid_symbols and valid_symbols[0] in analyzed_symbols:
+            focused_analysis = analyzed_symbols[valid_symbols[0]]
         elif more_info:
             if picks and symbol_analysis_fn is not None:
                 try:
@@ -329,8 +625,10 @@ class AssistantAdvisorAgent(BaseAgent):
             if not focused_analysis or focused_analysis.get("error"):
                 focused_analysis = state.get("analysis")
 
-        # Build concise JSON context strictly from observed real numbers
+        intent = self._detect_intent(question, valid_symbols)
+
         compact_ctx = {
+            "live_updated_ist": state.get("updated_ist"),
             "ist_time_evaluated": hhmm,
             "window_status": win_code,
             "entry_allowed": entry_ok,
@@ -338,12 +636,18 @@ class AssistantAdvisorAgent(BaseAgent):
             "capital_inr": cap,
             "max_stock_price": max_px,
             "risk_per_trade_inr": round(cap * (settings.trading.MAX_RISK_PER_TRADE_PCT / 100.0), 2),
+            "trending_picks": (state.get("trending_picks") or [])[:6],
             "top_picks_ascending_price": picks,
             "watchlist_top_5": (state.get("watchlist") or {}).get("items", [])[:5],
             "top_news": [
                 {"title": n.get("title"), "sentiment": n.get("sentiment"), "tickers": n.get("tickers")}
-                for n in (state.get("news") or [])[:5]
+                for n in (state.get("news") or [])[:8]
             ],
+            "agents_summary": [
+                {"agent": ag.get("label"), "state": ag.get("state"), "doing": ag.get("currently_doing")}
+                for ag in (state.get("agents_directory") or [])
+            ],
+            "scoreboard": (state.get("scoreboard") or [])[:4],
         }
         if focused_analysis and not focused_analysis.get("error"):
             dec = focused_analysis.get("decision") or {}
@@ -370,46 +674,28 @@ class AssistantAdvisorAgent(BaseAgent):
         used_gemini = bool(ai_text)
 
         if not ai_text:
-            lines = [
-                f"[{hhmm} IST · {win_code}] {win_note}",
-                f"Capital: ₹{cap:,.0f} (1% Risk = ₹{compact_ctx['risk_per_trade_inr']:,.0f}) · Stocks <=₹{max_px:.0f} (Ascending Price):",
-                "",
-            ]
-            if picks:
-                for p in picks:
-                    lines.append(
-                        f"{p['rank']}. {p['symbol']} (₹{p['ltp']:.2f}) · {p['direction']} | "
-                        f"Entry ₹{p['entry']:.2f} | SL ₹{p['sl']:.2f} | T1 ₹{p['t1']:.2f} | T2 ₹{p['t2']:.2f} | "
-                        f"R:R 1:{p['rr']} | Qty {p['qty']} | Exit {p['exit_time']}"
-                    )
-                    if more_info:
-                        lines.append(
-                            f"   -> {p['setup']} ({p['sector']}) · RelVol {p['vol_surge']}x · ATR ₹{p['atr_14']} ({p['atr_pct']}%) · "
-                            f"Charges ₹{p['charges_inr']:.2f} ({p['cost_pct_of_profit']}%) · {p['invalidation']}"
-                        )
-            else:
-                lines.append(f"No live stocks under ₹{max_px:.0f} currently meet R:R >= 1:2 criteria.")
-
-            if more_info and compact_ctx.get("detailed_symbol"):
-                ds = compact_ctx["detailed_symbol"]
-                d_ind = ds["indicators"]
-                d_dec = ds["decision"]
-                lines.extend([
-                    "",
-                    f"--- FULL {ds['symbol']} BREAKDOWN ---",
-                    f"Tech: LTP ₹{d_ind.get('ltp')} · VWAP ₹{d_ind.get('vwap')} · EMA9/21/50 {d_ind.get('ema9')}/{d_ind.get('ema21')}/{d_ind.get('ema50')} · RSI {d_ind.get('rsi')} · RelVol {d_ind.get('rel_volume')}x",
-                    f"Patterns: {', '.join(ds['patterns']) or 'None'} | SMC: {', '.join(ds['smc_zones']) or 'Neutral'}",
-                    f"8-Agent Confluence: {d_dec.get('agreeing_factors')}/6 ({d_dec.get('candidate_direction') or d_dec.get('direction')}) · Est Charges ₹{d_dec.get('brokerage_taxes_inr')}",
-                ])
-            elif not more_info:
-                lines.extend(["", "Ask MORE INFO or click a stock for full Technical + SMC + Pattern + News reasons."])
-            lines.append("Decision-support only. Not financial advice.")
-            ai_text = "\n".join(lines)
+            ai_text = self._answer_open_quant_query(
+                question=question,
+                intent=intent,
+                parsed=parsed,
+                win_code=win_code,
+                win_note=win_note,
+                hhmm=hhmm,
+                cap=cap,
+                max_px=max_px,
+                more_info=more_info,
+                picks=picks,
+                analyzed_symbols=analyzed_symbols,
+                state=state,
+                compact_ctx=compact_ctx,
+            )
 
         return {
             "ok": True,
             "answer": ai_text,
-            "engine": settings.ai.GEMINI_MODEL if used_gemini else "QUANT_LOCAL_ENGINE",
+            "intent": intent,
+            "engine": settings.ai.GEMINI_MODEL if used_gemini else "LIVE_QUANT_ENGINE",
+            "live_updated_ist": state.get("updated_ist"),
             "parsed": parsed,
             "window": {"code": win_code, "entry_allowed": entry_ok, "note": win_note, "hhmm_ist": hhmm},
             "picks": picks,

@@ -79,6 +79,8 @@ class MultiAgentOrchestrator:
         self.trending_picks: List[Dict[str, Any]] = []
         self.scanner_stocks: List[Dict[str, Any]] = []
         self.scanner_updated_ist: Optional[str] = None
+        self.scanner_last_refresh_ts: float = 0.0
+        self.news_last_refresh_ts: float = 0.0
         self.scanner_error: Optional[str] = None
         self.latest_quotes: Dict[str, Dict[str, Any]] = {}
         self.last_planner_slot: str = ""
@@ -171,6 +173,7 @@ class MultiAgentOrchestrator:
         self._set_agent_state("news_agent", "RUNNING", summary="Pulling RSS feeds & NSE/BSE announcements...")
         try:
             res = self.news_agent.refresh_news()
+            self.news_last_refresh_ts = time.time()
             self._set_agent_state("news_agent", "IDLE", confidence=res.confidence, summary=res.summary, error=None)
             self.adapters_health["rss"] = {
                 "status": "OK",
@@ -313,6 +316,7 @@ class MultiAgentOrchestrator:
             if rows:
                 self.scanner_stocks = rows
                 self.scanner_updated_ist = now_ist_str()
+                self.scanner_last_refresh_ts = time.time()
                 self.scanner_error = None
                 for r in rows:
                     self.latest_quotes[r["symbol"]] = r
@@ -930,13 +934,23 @@ class MultiAgentOrchestrator:
         max_price: Optional[float] = None,
         detailed: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        if not self.scanner_stocks:
+        now_ts = time.time()
+        q_low = (question or "").lower()
+        # Keep live quotes & news fresh on every assistant question (never serve stale local cache)
+        if not self.scanner_stocks or (now_ts - self.scanner_last_refresh_ts) > 20.0:
             self.refresh_cash_scanner(force=True)
+            self.refresh_trending_picks(max_picks=6, deep_analyze_count=3)
+        if (now_ts - self.news_last_refresh_ts) > 90.0 or any(k in q_low for k in ("news", "headline", "catalyst", "announcement", "why ")):
+            self.refresh_news_tracked()
+
         st = self.get_dashboard_state()
         return self.assistant.answer_query(
             question,
             state=st,
-            symbol_analysis_fn=lambda sym: self.analyze_symbol(sym, timeframe=self.active_timeframe, enforce_time_rules=False),
+            symbol_analysis_fn=lambda sym: self.analyze_symbol(
+                sym, timeframe=self.active_timeframe, enforce_time_rules=False, set_active=False, prefer_cache=False
+            ),
+            symbol_lookup_fn=lambda sym: self.lookup_stock(sym),
             capital_override=capital_inr,
             max_price_override=max_price,
             detailed_override=detailed,

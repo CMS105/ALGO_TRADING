@@ -1384,7 +1384,8 @@ class UnifiedCockpitApp {
       });
       const json = await res.json();
       if (Array.isArray(json.picks)) this._renderAssistantPicks(json.picks);
-      const modeLbl = `${String(json.engine || "quant").toUpperCase()} · ${json.more_info ? "DETAILED" : "MINIMAL"} · ${json.window?.hhmm_ist || ""}`;
+      const syncTs = json.live_updated_ist ? `LIVE ${json.live_updated_ist}` : (json.window?.hhmm_ist || "");
+      const modeLbl = `${String(json.engine || "quant").toUpperCase()} · ${json.more_info ? "DETAILED" : "MINIMAL"} · ${syncTs}`;
       $("ai-window-status").textContent = json.window?.note || "Ready";
       this._appendAiMessage("bot", modeLbl, json.answer || "No response.");
     } catch (err) {

@@ -487,3 +487,26 @@ def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):
     trending = orch._build_trending_picks_snapshot(max_picks=6)
     assert len(trending) == 4
     assert all(p["entry"] > 0 and p["sl"] > 0 and p["t1"] > 0 and p["rr"] >= 2.0 and p["confidence"] > 0 for p in trending)
+
+    # Arbitrary NSE ticker parsing & open-ended multi-intent answering
+    p_ext = parse_natural_query("should I buy IRCTC with 25k?")
+    assert "IRCTC" in p_ext["symbols"] and p_ext["capital_inr"] == 25_000.0
+    ans_stock = adv.answer_query(
+        "should I buy IRCTC with 25k?",
+        {"scanner": {"stocks": sample_stocks}, "news": [{"title": "IRCTC bookings rise", "sentiment": "BULLISH", "tickers": ["IRCTC"]}], "updated_ist": "09:24 IST"},
+        symbol_lookup_fn=lambda sym: {"symbol": sym, "ltp": 810.0} if sym == "IRCTC" else None,
+        symbol_analysis_fn=lambda sym: {
+            "symbol": sym,
+            "confidence": 78,
+            "indicators": {"ltp": 810.0, "vwap": 804.0, "rsi": 62.0, "atr": 12.0, "rel_volume": 2.1},
+            "decision": {"direction": "LONG", "candidate_direction": "LONG", "signal_active": True, "entry": 810.0, "sl": 800.0, "t1": 832.0, "t2": 848.0, "rr": 2.2, "agreeing_factors": 5},
+            "reasons": ["IRCTC > VWAP"],
+        },
+    )
+    assert ans_stock["intent"] == "stock" and "IRCTC" in ans_stock["answer"] and "810.00" in ans_stock["answer"]
+
+    ans_sec = adv.answer_query(
+        "which sector is strongest today?",
+        {"scanner": {"stocks": sample_stocks}, "trending_picks": trending, "news": [], "updated_ist": "10:15 IST"},
+    )
+    assert ans_sec["intent"] == "screener" and "Strongest Sectors:" in ans_sec["answer"]
