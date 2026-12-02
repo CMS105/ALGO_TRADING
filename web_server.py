@@ -77,9 +77,17 @@ class RiskEvaluateRequest(BaseModel):
 
 
 class AlertTestRequest(BaseModel):
-    channel: str = "BOTH"
+    channel: str = "ALL"
     symbol: str = "RELIANCE"
     message: str = "NSE Cash Assistant alert."
+    priority: str = "default"
+
+
+class AssistantChatRequest(BaseModel):
+    question: str
+    capital_inr: Optional[float] = None
+    max_price: Optional[float] = None
+    detailed: Optional[bool] = None
 
 
 @app.get("/healthz")
@@ -248,10 +256,60 @@ def evaluate_risk_setup(req: RiskEvaluateRequest):
 
 @app.post("/api/alerts/send")
 def send_alert(req: AlertTestRequest):
-    ch = ["TELEGRAM", "WHATSAPP"] if req.channel.upper() == "BOTH" else [req.channel.upper()]
-    outcomes = ORCH.alerts.broadcast(req.message, symbol=req.symbol, channels=ch)
+    up = req.channel.strip().upper()
+    if up == "BOTH":
+        ch = ["TELEGRAM", "WHATSAPP"]
+    elif up == "ALL":
+        ch = ["NTFY", "TELEGRAM", "WHATSAPP"]
+    else:
+        ch = [up]
+    outcomes = ORCH.alerts.broadcast(
+        req.message,
+        symbol=req.symbol,
+        channels=ch,
+        title=f"NSE-QUANT {req.symbol}",
+        priority=req.priority,
+    )
     ORCH.broadcast_state()
     return {"ok": True, "outcomes": outcomes, "alerts": ORCH.storage.get_alerts(limit=25), "state": ORCH.get_dashboard_state()}
+
+
+@app.get("/api/assistant/daily-picks")
+def assistant_daily_picks(
+    capital: float = Query(settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR, gt=0),
+    max_price: float = Query(settings.trading.MAX_AFFORDABLE_PICK_PRICE, gt=0),
+    detailed: bool = Query(False),
+):
+    picks = ORCH.get_daily_affordable_picks(capital_inr=capital, max_price=max_price)
+    text = ORCH.assistant.format_daily_0910_alert(picks, capital_inr=capital, max_price=max_price, detailed=detailed)
+    return {
+        "ok": True,
+        "capital_inr": capital,
+        "max_price": max_price,
+        "picks": picks,
+        "summary": text,
+        "channels": ORCH.alerts.channel_status(),
+    }
+
+
+@app.post("/api/assistant/push-daily")
+def assistant_push_daily(
+    capital: float = Query(settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR, gt=0),
+    max_price: float = Query(settings.trading.MAX_AFFORDABLE_PICK_PRICE, gt=0),
+):
+    res = ORCH.send_daily_0910_alert(capital_inr=capital, max_price=max_price)
+    ORCH.broadcast_state()
+    return res
+
+
+@app.post("/api/assistant/chat")
+def assistant_chat(req: AssistantChatRequest):
+    return ORCH.answer_assistant_query(
+        req.question,
+        capital_inr=req.capital_inr,
+        max_price=req.max_price,
+        detailed=req.detailed,
+    )
 
 
 @app.get("/api/stream")

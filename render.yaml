@@ -13,3 +13,19 @@ services:
         value: "1"
       - key: HOST
         value: 0.0.0.0
+      - key: TRADING_MODE
+        value: DECISION_SUPPORT
+      - key: ALLOW_LIVE_ORDERS
+        value: "false"
+      - key: ASSISTANT_DEFAULT_CAPITAL_INR
+        value: "10000"
+      - key: MAX_AFFORDABLE_PICK_PRICE
+        value: "500"
+      - key: NTFY_TOPIC
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false

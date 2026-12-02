@@ -51,11 +51,13 @@ class UnifiedCockpitApp {
     this.newsFilter = "ALL";
     this.selectedStock = null;
     this.orderSide = "BUY";
+    this.aiHasCustomQuery = false;
 
     this._bindNavigation();
     this._bindHeaderAndCharts();
     this._bindDeskControls();
     this._bindJournalControls();
+    this._bindAssistantDrawer();
     this._connectStream();
   }
 
@@ -555,8 +557,14 @@ class UnifiedCockpitApp {
     this._renderNewsList(state.news || []);
     // Backtest Scoreboard & Journal
     this._renderScoreboardAndJournal(state.scoreboard || [], state.agent_accuracy || {}, state.journal || []);
-    // Alerts
-    this._renderAlerts(state.alerts || []);
+    // Alerts & AI Assistant Picks
+    this._renderAlerts(state.alerts || [], state.alert_channels || {});
+    if ($("ai-engine-badge")) {
+      $("ai-engine-badge").textContent = state.gemini_enabled ? "GEMINI + QUANT" : "QUANT ENGINE";
+    }
+    if (!this.aiHasCustomQuery && Array.isArray(state.daily_picks)) {
+      this._renderAssistantPicks(state.daily_picks);
+    }
     // Logs & Status Strip
     this._renderCockpitLogs(state.agent_logs || []);
     this._renderFullLogs(state.agent_logs || []);
@@ -1097,7 +1105,14 @@ class UnifiedCockpitApp {
       : `<tr><td colspan="6" class="pos-empty">No confluence signals triggered yet (requires &ge;4/6 agreement + Risk approval).</td></tr>`;
   }
 
-  _renderAlerts(alerts) {
+  _renderAlerts(alerts, channels = {}) {
+    const hintEl = $("alert-channel-hint");
+    if (hintEl) {
+      const ntfyTxt = channels.ntfy_configured ? `iPhone ntfy: ${channels.ntfy_topic}` : "iPhone ntfy: set NTFY_TOPIC";
+      const tgTxt = channels.telegram_configured ? "Telegram: READY" : "Telegram: unset";
+      const waTxt = channels.whatsapp_configured ? "WhatsApp: READY" : "WhatsApp: unset";
+      hintEl.textContent = `${ntfyTxt} · ${tgTxt} · ${waTxt}`;
+    }
     $("alerts-list").innerHTML = alerts.length
       ? alerts
           .map(
@@ -1108,7 +1123,7 @@ class UnifiedCockpitApp {
         </div>`
           )
           .join("")
-      : `<div class="pos-empty">No Telegram / WhatsApp alerts sent yet.</div>`;
+      : `<div class="pos-empty">No iPhone / Telegram / WhatsApp alerts sent yet.</div>`;
   }
 
   _renderCockpitLogs(logs) {
@@ -1192,6 +1207,151 @@ class UnifiedCockpitApp {
       },
       this.hoverIdx
     );
+  }
+
+  _bindAssistantDrawer() {
+    const overlay = $("ai-drawer-overlay");
+    const openDrawer = () => {
+      overlay.classList.remove("hidden");
+      if (!this.aiHasCustomQuery) this._fetchDailyPicks();
+      $("ai-question-input").focus();
+    };
+    const closeDrawer = () => overlay.classList.add("hidden");
+
+    $("btn-ai-bot").addEventListener("click", openDrawer);
+    $("btn-ai-close").addEventListener("click", closeDrawer);
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay) closeDrawer();
+    });
+
+    $("btn-ai-0910").addEventListener("click", () => this._fetchDailyPicks(true));
+    $("btn-ai-0924").addEventListener("click", () => {
+      const cap = Math.max(1000, Number($("ai-capital-input").value) || 10000);
+      const q = `now it is 9:24 am and ${Math.round(cap / 1000)}k capital which stock to buy for intraday entry target sl`;
+      this._askAssistant(q, false);
+    });
+    $("btn-ai-more").addEventListener("click", () => this._askAssistant("more info", true));
+    $("btn-ai-push-iphone").addEventListener("click", () => this._pushDailyAlertToIphone());
+
+    $("ai-chat-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = $("ai-question-input").value.trim();
+      if (!q) return;
+      $("ai-question-input").value = "";
+      await this._askAssistant(q, q.toLowerCase().includes("more info"));
+    });
+  }
+
+  _appendAiMessage(role, meta, text) {
+    const feed = $("ai-chat-feed");
+    const el = document.createElement("div");
+    el.className = `ai-msg ${role}`;
+    el.innerHTML = `<div class="ai-msg-meta">${esc(meta)}</div><div class="ai-msg-body">${esc(text)}</div>`;
+    feed.appendChild(el);
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  _renderAssistantPicks(picks) {
+    const strip = $("ai-picks-strip");
+    if (!strip) return;
+    const rows = Array.isArray(picks) ? picks : [];
+    strip.innerHTML = rows.length
+      ? rows
+          .map((p) => {
+            const dir = String(p.direction || p.side || "BUY").toUpperCase();
+            const sideCls = dir === "SELL" ? "red" : "green";
+            const chgCls = Number(p.pct_change || 0) >= 0 ? "green" : "red";
+            const setupShort = String(p.setup || "INTRADAY").replace(/[▲▼]/g, "").trim().slice(0, 14);
+            const confHtml = `<span class="cyan">${p.confidence || 0}% · ${esc(setupShort)}</span>`;
+            return `
+          <div class="ai-pick-card" data-sym="${esc(p.symbol)}" title="Click to load ${esc(p.symbol)} chart & desk">
+            <div class="ai-pick-top">
+              <strong>${esc(p.symbol)}</strong>
+              <span class="${chgCls}">${fmtINR(p.ltp)}</span>
+            </div>
+            <div class="ai-pick-top">
+              <span class="${sideCls}">${esc(dir)} · ${p.qty} sh</span>
+              <span class="cyan">1:${p.rr}</span>
+            </div>
+            <div class="mono-id">E ${p.entry} · SL ${p.sl} · T1 ${p.t1}</div>
+            <div class="ai-pick-top">${confHtml}<span class="mono-id">${p.pct_change >= 0 ? "+" : ""}${p.pct_change}%</span></div>
+          </div>`;
+          })
+          .join("")
+      : `<div class="pos-empty">No qualifying stocks &le; ₹${Number($("ai-max-price")?.value || 500)} loaded yet.</div>`;
+
+    strip.querySelectorAll(".ai-pick-card").forEach((card) => {
+      card.addEventListener("click", async () => {
+        const sym = card.dataset.sym;
+        if (!sym) return;
+        const match = (this.state?.scanner?.stocks || []).find((x) => x.symbol === sym);
+        if (match) this._selectStock(match, match.bias === "BEARISH" ? "SELL" : "BUY");
+        await this.analyzeSymbol(sym);
+      });
+    });
+  }
+
+  async _fetchDailyPicks(logMessage = false) {
+    const cap = Math.max(1000, Number($("ai-capital-input").value) || 10000);
+    const maxP = Math.max(20, Number($("ai-max-price").value) || 500);
+    try {
+      const res = await fetch(`/api/assistant/daily-picks?capital=${encodeURIComponent(cap)}&max_price=${encodeURIComponent(maxP)}&detailed=0`);
+      const json = await res.json();
+      if (json.ok) {
+        this.aiHasCustomQuery = true;
+        this._renderAssistantPicks(json.picks || []);
+        $("ai-window-status").textContent = `Asc <= ₹${maxP} · Cap ${fmtINR(cap).replace(".00", "")} · Minimal`;
+        if (logMessage) this._appendAiMessage("bot", "09:10 DAILY PICKS", json.summary || "No picks ready.");
+      }
+    } catch (err) {
+      if (logMessage) this._appendAiMessage("bot", "ERROR", `Failed loading picks: ${err.message}`);
+    }
+  }
+
+  async _askAssistant(question, detailed = false) {
+    const cap = Math.max(1000, Number($("ai-capital-input").value) || 10000);
+    const maxP = Math.max(20, Number($("ai-max-price").value) || 500);
+    this.aiHasCustomQuery = true;
+    this._appendAiMessage("user", `YOU · ₹${cap} (<= ₹${maxP})`, question);
+    $("btn-ai-send").disabled = true;
+    try {
+      const res = await fetch("/api/assistant/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, capital_inr: cap, max_price: maxP, detailed }),
+      });
+      const json = await res.json();
+      if (Array.isArray(json.picks)) this._renderAssistantPicks(json.picks);
+      const modeLbl = `${String(json.engine || "quant").toUpperCase()} · ${json.more_info ? "DETAILED" : "MINIMAL"} · ${json.window?.hhmm_ist || ""}`;
+      $("ai-window-status").textContent = json.window?.note || "Ready";
+      this._appendAiMessage("bot", modeLbl, json.answer || "No response.");
+    } catch (err) {
+      this._appendAiMessage("bot", "ERROR", `Assistant request failed: ${err.message}`);
+    } finally {
+      $("btn-ai-send").disabled = false;
+    }
+  }
+
+  async _pushDailyAlertToIphone() {
+    const cap = Math.max(1000, Number($("ai-capital-input").value) || 10000);
+    const maxP = Math.max(20, Number($("ai-max-price").value) || 500);
+    $("btn-ai-push-iphone").disabled = true;
+    try {
+      const res = await fetch(`/api/assistant/push-daily?capital=${encodeURIComponent(cap)}&max_price=${encodeURIComponent(maxP)}`, {
+        method: "POST",
+      });
+      const json = await res.json();
+      const summary = (json.outcomes || [])
+        .map((o) => `${o.channel}: ${o.delivered ? "DELIVERED" : `LOGGED (${o.note})`}`)
+        .join(" | ");
+      this._appendAiMessage("bot", "PUSH DISPATCH", `${summary || "Dispatched"}\n\n${json.message || ""}`);
+      if (Array.isArray(json.picks)) this._renderAssistantPicks(json.picks);
+      await this.refreshState();
+    } catch (err) {
+      this._appendAiMessage("bot", "PUSH ERROR", `Push failed: ${err.message}`);
+    } finally {
+      $("btn-ai-push-iphone").disabled = false;
+    }
   }
 }
 

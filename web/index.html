@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark" />
   <title>NSE-QUANT // CASH EQUITY 3D NEURAL COCKPIT</title>
-  <link rel="stylesheet" href="/tokens.css?v=cyber1" />
-  <link rel="stylesheet" href="/styles.css?v=cyber1" />
+  <link rel="stylesheet" href="/tokens.css?v=cyber3" />
+  <link rel="stylesheet" href="/styles.css?v=cyber3" />
 </head>
 <body>
   <!-- Full-viewport 2D overlay canvas for live Bezier threads linking LIVE SIGNALS -> 3D WATCHLIST TOPOLOGY -->
@@ -75,6 +75,7 @@
       </div>
 
       <div class="top-controls">
+        <button type="button" id="btn-ai-bot" class="ctrl-btn ai-btn">AI BOT</button>
         <button type="button" id="btn-quick-order" class="ctrl-btn cyan-btn">RISK DESK</button>
         <button type="button" id="btn-run-planner-top" class="ctrl-btn accent">PLAN TOP 5</button>
         <button type="button" id="btn-sync-news-top" class="ctrl-btn">SYNC NEWS</button>
@@ -651,11 +652,13 @@
       <div class="journal-col">
         <section class="card journal-alerts-card">
           <div class="card-head">
-            <span class="card-title">TELEGRAM / WHATSAPP ALERTS DISPATCHER</span>
+            <span class="card-title">IPHONE PUSH · TELEGRAM · WHATSAPP ALERTS</span>
             <span class="badge badge-cyan">SQLITE LOGGED</span>
           </div>
           <form id="alert-test-form" class="alert-form">
             <select id="alert-channel" aria-label="Alert Channel">
+              <option value="ALL" selected>iPhone Push + Telegram + WA</option>
+              <option value="NTFY">iPhone Push (ntfy) Only</option>
               <option value="BOTH">Telegram + WhatsApp</option>
               <option value="TELEGRAM">Telegram Only</option>
               <option value="WHATSAPP">WhatsApp Only</option>
@@ -663,7 +666,7 @@
             <input type="text" id="alert-msg" value="NSE Cash Assistant: Alert test from multi-agent cockpit." />
             <button type="submit" class="mini-btn cyan-btn">SEND ALERT</button>
           </form>
-          <div class="mono-id hint-line">Set TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID or WHATSAPP_PROVIDER=CALLMEBOT in .env for live push.</div>
+          <div class="mono-id hint-line" id="alert-channel-hint">Set NTFY_TOPIC (iPhone ntfy app), TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID, or WHATSAPP_PROVIDER=CALLMEBOT in .env.</div>
           <div class="alert-log-list" id="alerts-list">
             <div class="pos-empty">No alerts dispatched yet.</div>
           </div>
@@ -716,6 +719,49 @@
     </footer>
   </div>
 
+  <!-- ═══════════════ AI INTRADAY ASSISTANT DRAWER (IPHONE + DESKTOP) ═══════════════ -->
+  <div id="ai-drawer-overlay" class="ai-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="ai-drawer-title">
+    <section class="ai-drawer">
+      <header class="ai-header">
+        <div class="ai-title-wrap">
+          <span class="ai-title" id="ai-drawer-title">NSE AI TRADING ASSISTANT</span>
+          <span class="badge badge-cyan" id="ai-engine-badge">READY</span>
+        </div>
+        <div class="ai-header-inputs">
+          <label class="ai-num-lbl">CAP ₹ <input type="number" id="ai-capital-input" value="10000" min="1000" step="500" aria-label="Trading Capital in INR" /></label>
+          <label class="ai-num-lbl">MAX ₹ <input type="number" id="ai-max-price" value="500" min="20" step="50" aria-label="Maximum Stock Price in INR" /></label>
+          <button type="button" id="btn-ai-close" class="mini-btn" aria-label="Close AI Assistant">CLOSE</button>
+        </div>
+      </header>
+
+      <div class="ai-toolbar">
+        <div class="ai-quick-btns">
+          <button type="button" id="btn-ai-0910" class="mini-btn cyan-btn">09:10 PICKS</button>
+          <button type="button" id="btn-ai-0924" class="mini-btn">9:24AM 10K BUY?</button>
+          <button type="button" id="btn-ai-more" class="mini-btn">MORE INFO</button>
+          <button type="button" id="btn-ai-push-iphone" class="mini-btn accent">PUSH IPHONE</button>
+        </div>
+        <span class="mono-id" id="ai-window-status">Sorted ascending &le; ₹500 · Minimal mode</span>
+      </div>
+
+      <div class="ai-picks-strip" id="ai-picks-strip">
+        <div class="skeleton-line"></div>
+      </div>
+
+      <div class="ai-chat-feed" id="ai-chat-feed" aria-live="polite">
+        <div class="ai-msg bot">
+          <div class="ai-msg-meta">ASSISTANT · READY</div>
+          <div class="ai-msg-body">Ask e.g. "now it is 9:24 am and 10k capital which stock to buy for intraday entry and target sl". Default replies stay minimal; ask "more info" for full Technical + SMC + News breakdown.</div>
+        </div>
+      </div>
+
+      <form id="ai-chat-form" class="ai-footer">
+        <input type="text" id="ai-question-input" placeholder="Ask about 9:10 picks, 9:24am 10k capital buy, SL/target, or 'more info'..." autocomplete="off" />
+        <button type="submit" id="btn-ai-send" class="mini-btn cyan-btn">ASK AI</button>
+      </form>
+    </section>
+  </div>
+
   <!-- ═══════════════ MOBILE BOTTOM NAVIGATION BAR ═══════════════ -->
   <nav class="mobile-bottom-nav" id="mobile-nav" aria-label="Mobile View Switcher">
     <button type="button" class="mob-btn active" data-view="cockpit">COCKPIT</button>
@@ -724,6 +770,6 @@
     <button type="button" class="mob-btn" data-view="journal">JOURNAL</button>
   </nav>
 
-  <script type="module" src="/app.js?v=cyber2"></script>
+  <script type="module" src="/app.js?v=cyber4"></script>
 </body>
 </html>

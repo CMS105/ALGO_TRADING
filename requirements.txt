@@ -1,4 +1,4 @@
-# NSE Cash-Equity Multi-Agent Cockpit (merged with Experimental Derivatives Tab)
+# NSE Cash-Equity Multi-Agent Cockpit & AI Assistant
 # Install with: pip install -r requirements.txt
 
 # Web Server & ASGI
@@ -11,12 +11,12 @@ requests>=2.31.0
 beautifulsoup4>=4.12.0
 lxml>=5.0.0
 
+# AI Assistant (optional GEMINI_API_KEY)
+google-genai>=2.33.0
+
 # Data & Math
 pandas>=2.0.0
 numpy>=1.26.0
-
-# Terminal UI (used by legacy CLI main.py / demo.py)
-rich>=13.7.0
 
 # Runtime, Logging & Testing
 python-dotenv>=1.0.0

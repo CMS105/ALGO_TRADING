@@ -148,6 +148,24 @@ class AssistantStorage:
                     volume REAL NOT NULL,
                     PRIMARY KEY (symbol, timeframe, ts_epoch)
                 );
+
+                CREATE TABLE IF NOT EXISTS monitored_picks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    trade_date TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    entry_price REAL NOT NULL,
+                    stop_loss REAL NOT NULL,
+                    target_1 REAL NOT NULL,
+                    target_2 REAL NOT NULL,
+                    risk_reward REAL NOT NULL,
+                    ltp_at_pick REAL NOT NULL,
+                    status TEXT DEFAULT 'ACTIVE',
+                    notified_events_json TEXT DEFAULT '[]',
+                    created_ist TEXT NOT NULL,
+                    updated_ist TEXT,
+                    UNIQUE(trade_date, symbol)
+                );
                 """
             )
             self.conn.commit()
@@ -561,5 +579,72 @@ class AssistantStorage:
                 WHERE id = ?
                 """,
                 (round(exit_price, 2), round(net_pnl, 2), now_ist_str(), note, trade_id),
+            )
+            self.conn.commit()
+
+    # Daily Monitored Picks & Deduplicated Push / Terminate Tracking
+    def upsert_monitored_picks(self, trade_date: str, picks: List[Dict[str, Any]]):
+        with self.lock:
+            now_s = now_ist_str()
+            for p in picks:
+                self.conn.execute(
+                    """
+                    INSERT INTO monitored_picks
+                    (trade_date, symbol, direction, entry_price, stop_loss, target_1, target_2, risk_reward, ltp_at_pick, status, created_ist, updated_ist)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+                    ON CONFLICT(trade_date, symbol) DO UPDATE SET
+                        direction = excluded.direction,
+                        entry_price = excluded.entry_price,
+                        stop_loss = excluded.stop_loss,
+                        target_1 = excluded.target_1,
+                        target_2 = excluded.target_2,
+                        risk_reward = excluded.risk_reward,
+                        ltp_at_pick = excluded.ltp_at_pick,
+                        updated_ist = excluded.updated_ist
+                    """,
+                    (
+                        trade_date,
+                        p["symbol"],
+                        p["direction"],
+                        float(p["entry"]),
+                        float(p["sl"]),
+                        float(p["t1"]),
+                        float(p["t2"]),
+                        float(p["rr"]),
+                        float(p.get("ltp") or p["entry"]),
+                        now_s,
+                        now_s,
+                    ),
+                )
+            self.conn.commit()
+
+    def get_monitored_picks(self, trade_date: str) -> List[Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT * FROM monitored_picks WHERE trade_date = ? ORDER BY ltp_at_pick ASC",
+                (trade_date,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["notified_events"] = json.loads(d.pop("notified_events_json", "[]") or "[]")
+            out.append(d)
+        return out
+
+    def record_monitored_pick_event(self, trade_date: str, symbol: str, event_key: str, new_status: Optional[str] = None):
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT notified_events_json, status FROM monitored_picks WHERE trade_date = ? AND symbol = ?",
+                (trade_date, symbol),
+            ).fetchone()
+            if not row:
+                return
+            evts = json.loads(row["notified_events_json"] or "[]")
+            if event_key not in evts:
+                evts.append(event_key)
+            status = new_status or row["status"]
+            self.conn.execute(
+                "UPDATE monitored_picks SET notified_events_json = ?, status = ?, updated_ist = ? WHERE trade_date = ? AND symbol = ?",
+                (json.dumps(evts), status, now_ist_str(), trade_date, symbol),
             )
             self.conn.commit()

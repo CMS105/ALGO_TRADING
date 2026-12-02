@@ -376,3 +376,91 @@ def test_fastapi_endpoints():
     r_al = client.post("/api/alerts/send", json={"channel": "BOTH", "symbol": "TCS", "message": "Test msg"})
     assert r_al.status_code == 200
     assert len(r_al.json()["outcomes"]) == 2
+
+    r_ntfy = client.post("/api/alerts/send", json={"channel": "NTFY", "symbol": "SUZLON", "message": "Test iPhone push", "priority": "high"})
+    assert r_ntfy.status_code == 200
+    assert len(r_ntfy.json()["outcomes"]) == 1
+    assert r_ntfy.json()["outcomes"][0]["channel"] == "NTFY"
+
+    r_picks = client.get("/api/assistant/daily-picks?capital=10000&max_price=500")
+    assert r_picks.status_code == 200
+    pjson = r_picks.json()
+    assert pjson["ok"] is True
+    assert pjson["capital_inr"] == 10000.0
+    ltps = [x["ltp"] for x in pjson["picks"]]
+    assert ltps == sorted(ltps)
+    assert all(x["ltp"] <= 500.0 for x in pjson["picks"])
+
+    r_chat = client.post(
+        "/api/assistant/chat",
+        json={"question": "now it is 9:24 am and 10k capital which stock to buy for intraday entry target sl"},
+    )
+    assert r_chat.status_code == 200
+    cjson = r_chat.json()
+    assert cjson["ok"] is True
+    assert cjson["parsed"]["capital_inr"] == 10000.0
+    assert cjson["parsed"]["query_hhmm"] == "09:24"
+    assert cjson["more_info"] is False
+    assert isinstance(cjson["answer"], str) and len(cjson["answer"]) > 20
+
+    r_push = client.post("/api/assistant/push-daily?capital=10000&max_price=500")
+    assert r_push.status_code == 200
+    assert r_push.json()["ok"] is True
+
+
+def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):
+    from agents.assistant_agent import AssistantAdvisorAgent, parse_natural_query
+    from engine.orchestrator import MultiAgentOrchestrator
+
+    parsed = parse_natural_query("now it is 9:24 am and 10k capital which stock to buy under 400")
+    assert parsed["capital_inr"] == 10_000.0
+    assert parsed["query_hhmm"] == "09:24"
+    assert parsed["max_price"] == 400.0
+    assert parsed["more_info"] is False
+
+    parsed_more = parse_natural_query("more info about suzlon at 2:50 pm with 25000 capital")
+    assert parsed_more["more_info"] is True
+    assert "SUZLON" in parsed_more["symbols"]
+    assert parsed_more["query_hhmm"] == "14:50"
+    assert parsed_more["capital_inr"] == 25_000.0
+
+    sample_stocks = [
+        {"symbol": "RELIANCE", "ltp": 1350.0, "pct_change": 2.8, "vol_surge": 2.4, "atr_14": 18.0, "rsi_14": 62.0, "bias": "BULLISH", "setup": "VWAP BREAKOUT", "sector": "ENERGY", "change": 36.0, "day_low": 1310.0, "expected_high": 1368.0, "r1": 1365.0, "s1": 1335.0},
+        {"symbol": "TATASTEEL", "ltp": 161.4, "pct_change": 2.2, "vol_surge": 2.1, "atr_14": 3.5, "rsi_14": 61.0, "bias": "BULLISH", "setup": "ORB HIGH BREAK", "sector": "METALS", "change": 3.4, "day_low": 157.0, "expected_high": 165.0, "r1": 164.0, "s1": 158.0},
+        {"symbol": "SUZLON", "ltp": 35.6, "pct_change": 3.4, "vol_surge": 2.9, "atr_14": 1.2, "rsi_14": 64.0, "bias": "BULLISH", "setup": "RELVOL SURGE", "sector": "POWER", "change": 1.15, "day_low": 34.2, "expected_high": 37.5, "r1": 37.0, "s1": 34.4},
+        {"symbol": "PNB", "ltp": 149.8, "pct_change": 1.9, "vol_surge": 1.9, "atr_14": 3.0, "rsi_14": 58.0, "bias": "BULLISH", "setup": "VWAP PULLBACK", "sector": "BANKING", "change": 2.8, "day_low": 146.5, "expected_high": 153.5, "r1": 152.5, "s1": 147.0},
+    ]
+
+    adv = AssistantAdvisorAgent(tmp_storage)
+    picks = adv.build_affordable_rally_picks(sample_stocks, capital_inr=10_000.0, max_price=500.0, top_n=5)
+    assert len(picks) == 3
+    assert all(p["ltp"] <= 500.0 for p in picks)
+    assert "RELIANCE" not in {p["symbol"] for p in picks}
+    assert [p["ltp"] for p in picks] == sorted(p["ltp"] for p in picks)
+    assert picks[0]["symbol"] == "SUZLON"
+    assert all(p["rr"] >= 2.0 and p["qty"] * p["entry"] <= 10_000.0 for p in picks)
+
+    min_ans = adv.answer_query("9:24 am 10k capital buy?", {"scanner": {"stocks": sample_stocks}, "daily_risk": {}, "news": []}, detailed_override=False)
+    det_ans = adv.answer_query("more info", {"scanner": {"stocks": sample_stocks}, "daily_risk": {}, "news": []}, detailed_override=True)
+    assert min_ans["more_info"] is False
+    assert det_ans["more_info"] is True
+    assert len(det_ans["answer"]) > len(min_ans["answer"])
+
+    orch = MultiAgentOrchestrator(storage=tmp_storage)
+    today_str = datetime.datetime(2026, 12, 2, 10, 15, tzinfo=IST).strftime("%Y-%m-%d")
+    tmp_storage.upsert_monitored_picks(today_str, picks)
+    # Trigger SL breach on SUZLON (first pick)
+    sl_suzlon = picks[0]["sl"]
+    orch.latest_quotes = {
+        "SUZLON": {"ltp": round(sl_suzlon - 0.1, 2), "day_open": picks[0]["entry"]},
+        "PNB": {"ltp": picks[1]["entry"], "day_open": picks[1]["entry"]},
+        "TATASTEEL": {"ltp": picks[2]["entry"], "day_open": picks[2]["entry"]},
+    }
+    sent_1 = orch.monitor_active_picks_for_termination(datetime.datetime(2026, 12, 2, 10, 15, tzinfo=IST))
+    assert any("TERMINATE NOW (SUZLON" in m for m in sent_1)
+    # Repeating same check should not spam duplicate SL termination alert
+    sent_2 = orch.monitor_active_picks_for_termination(datetime.datetime(2026, 12, 2, 10, 16, tzinfo=IST))
+    assert not any("SUZLON" in m for m in sent_2)
+    # 15:10 IST hard exit alert catches remaining ACTIVE picks once
+    sent_exit = orch.monitor_active_picks_for_termination(datetime.datetime(2026, 12, 2, 15, 11, tzinfo=IST))
+    assert any("TERMINATE ALL / HARD EXIT (15:10 IST)" in m for m in sent_exit)

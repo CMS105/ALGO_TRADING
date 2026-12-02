@@ -24,6 +24,7 @@ from adapters.alert_adapter import AlertDispatcher
 from adapters.public_scraper_adapter import NSEPublicScraperAdapter
 from adapters.rss_news_adapter import RSSNewsAdapter
 from adapters.yfinance_adapter import YFinanceMarketAdapter
+from agents.assistant_agent import AssistantAdvisorAgent
 from agents.backtest_agent import BacktestAgent
 from agents.confluence_agent import ConfluenceAgent
 from agents.news_agent import NewsAgent
@@ -67,6 +68,7 @@ class MultiAgentOrchestrator:
             self.news_agent, self.tech_agent, self.pattern_agent, self.smc_agent, self.risk_agent, self.storage
         )
         self.backtest_agent = BacktestAgent(self.market_adapter, self.storage)
+        self.assistant = AssistantAdvisorAgent(self.storage)
 
         self.lock = threading.Lock()
         self.running = False
@@ -78,6 +80,7 @@ class MultiAgentOrchestrator:
         self.scanner_error: Optional[str] = None
         self.latest_quotes: Dict[str, Dict[str, Any]] = {}
         self.last_planner_slot: str = ""
+        self.last_daily_picks_date: str = ""
         self.sse_clients: List[queue.Queue] = []
 
         self.adapters_health: Dict[str, Dict[str, Any]] = {
@@ -144,6 +147,7 @@ class MultiAgentOrchestrator:
         threading.Thread(target=self._initial_warmup, daemon=True, name="warmup-thread").start()
         threading.Thread(target=self._news_loop_24x7, daemon=True, name="news-24x7").start()
         threading.Thread(target=self._planner_and_market_loop, daemon=True, name="planner-loop").start()
+        self.alerts.start_telegram_bot(self._handle_telegram_query)
 
     def _initial_warmup(self):
         try:
@@ -405,19 +409,37 @@ class MultiAgentOrchestrator:
                 hhmm = now_ist.strftime("%H:%M")
                 today = now_ist.strftime("%Y-%m-%d")
 
-                # Pre-market 08:30 IST & Post-market 15:35 IST automated watchlist runs
+                # Pre-market 08:30 IST, Daily Top Intraday Picks 09:10 IST, & Post-market 15:35 IST runs
                 if hhmm == settings.trading.PLANNER_PREMARKET_IST and self.last_planner_slot != f"{today}_PRE":
                     self.last_planner_slot = f"{today}_PRE"
                     res = self.run_planner_tracked("PRE_MARKET_0830")
-                    self.alerts.broadcast(f"Pre-Market Watchlist Ready: {res.get('summary', '')}", symbol="WATCHLIST")
+                    self.alerts.broadcast(
+                        f"Pre-Market Watchlist Ready: {res.get('summary', '')}",
+                        symbol="WATCHLIST",
+                        title="NSE-QUANT 08:30 Pre-Market Plan",
+                    )
+
+                if (
+                    now_ist.weekday() < 5
+                    and "09:10" <= hhmm <= "09:14"
+                    and self.last_daily_picks_date != today
+                ):
+                    self.last_daily_picks_date = today
+                    self.refresh_cash_scanner(force=True)
+                    self.send_daily_0910_alert()
 
                 if "15:35" <= hhmm <= "15:40" and self.last_planner_slot != f"{today}_POST":
                     self.last_planner_slot = f"{today}_POST"
                     res = self.run_planner_tracked("POST_MARKET_1535")
-                    self.alerts.broadcast(f"Post-Market Plan Ready: {res.get('summary', '')}", symbol="WATCHLIST")
+                    self.alerts.broadcast(
+                        f"Post-Market Plan Ready: {res.get('summary', '')}",
+                        symbol="WATCHLIST",
+                        title="NSE-QUANT 15:35 Post-Market Plan",
+                    )
 
                 self.refresh_cash_scanner(force=True)
                 self.analyze_symbol(self.active_symbol, timeframe=self.active_timeframe, enforce_time_rules=True)
+                self.monitor_active_picks_for_termination(now_ist=now_ist)
                 self.broadcast_state()
             except Exception as exc:
                 logger.warning(f"Planner/market loop warning: {exc}")
@@ -670,6 +692,160 @@ class MultiAgentOrchestrator:
             "live_orders_enabled": daily_stats.get("live_orders_enabled", False),
         }
 
+    def get_daily_affordable_picks(
+        self,
+        capital_inr: Optional[float] = None,
+        max_price: Optional[float] = None,
+    ) -> List[Dict[str, Any]]:
+        if not self.scanner_stocks:
+            self.refresh_cash_scanner(force=True)
+        return self.assistant.build_affordable_rally_picks(
+            self.scanner_stocks,
+            capital_inr=capital_inr or settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR,
+            max_price=max_price or settings.trading.MAX_AFFORDABLE_PICK_PRICE,
+            top_n=5,
+        )
+
+    def send_daily_0910_alert(
+        self,
+        capital_inr: Optional[float] = None,
+        max_price: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        cap = float(capital_inr or settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR)
+        max_px = float(max_price or settings.trading.MAX_AFFORDABLE_PICK_PRICE)
+        picks = self.get_daily_affordable_picks(capital_inr=cap, max_price=max_px)
+        today_str = datetime.datetime.now(IST).strftime("%Y-%m-%d")
+        if picks:
+            self.storage.upsert_monitored_picks(today_str, picks)
+        msg = self.assistant.format_daily_0910_alert(picks, capital_inr=cap, max_price=max_px, detailed=False)
+        outcomes = self.alerts.broadcast(
+            msg,
+            symbol="0910_PICKS",
+            title=f"NSE-QUANT 09:10 AM Top Picks (<=₹{max_px:.0f})",
+            priority="high",
+        )
+        return {"ok": True, "picks": picks, "message": msg, "outcomes": outcomes}
+
+    def monitor_active_picks_for_termination(self, now_ist: Optional[datetime.datetime] = None) -> List[str]:
+        """Monitors today's tracked picks for SL breach, 09:15 gap invalidation, +1R/T1 hits, & 15:10 exit."""
+        dt = now_ist or datetime.datetime.now(IST)
+        today_str = dt.strftime("%Y-%m-%d")
+        hhmm = dt.strftime("%H:%M")
+        picks = self.storage.get_monitored_picks(today_str)
+        alerts_sent: List[str] = []
+
+        # 15:10 IST Hard Exit Guard across all active picks
+        if settings.trading.FORCE_EXIT_ALERT_TIME <= hhmm <= "15:29":
+            active = [p for p in picks if p["status"] == "ACTIVE" and "TIME_EXIT_1510" not in p["notified_events"]]
+            if active:
+                syms = ", ".join(p["symbol"] for p in active)
+                msg = f"TERMINATE ALL / HARD EXIT (15:10 IST): Exit {syms} immediately before MIS square-off."
+                self.alerts.broadcast(msg, symbol="1510_EXIT", title="URGENT: 15:10 Exit Guard", priority="urgent")
+                for p in active:
+                    self.storage.record_monitored_pick_event(today_str, p["symbol"], "TIME_EXIT_1510", "EXITED_1510")
+                alerts_sent.append(msg)
+
+        if not picks:
+            return alerts_sent
+
+        for p in picks:
+            if p["status"] != "ACTIVE":
+                continue
+            sym = p["symbol"]
+            evts = p["notified_events"]
+            q = self.latest_quotes.get(sym) or {}
+            ltp = float(q.get("ltp") or 0.0)
+            day_open = float(q.get("day_open") or ltp)
+            if ltp <= 0:
+                continue
+
+            is_buy = str(p["direction"]).upper() == "BUY"
+            entry = float(p["entry_price"])
+            sl = float(p["stop_loss"])
+            t1 = float(p["target_1"])
+            risk_per_sh = max(0.05, abs(entry - sl))
+
+            # 09:15 Gap Breach Check
+            if "09:15" <= hhmm <= "09:25" and day_open > 0 and "GAP_TERM" not in evts:
+                gap_bad = (day_open <= sl) if is_buy else (day_open >= sl)
+                if gap_bad:
+                    msg = f"TERMINATE NOW ({sym}): 09:15 Open ₹{day_open:.2f} breached SL ₹{sl:.2f}. Skip/Exit setup immediately."
+                    self.alerts.broadcast(msg, symbol=sym, title=f"URGENT: TERMINATE {sym}", priority="urgent")
+                    self.storage.record_monitored_pick_event(today_str, sym, "GAP_TERM", "TERMINATED")
+                    alerts_sent.append(msg)
+                    continue
+
+            # Stop Loss Breach / Reversal Invalidation
+            sl_hit = (ltp <= sl) if is_buy else (ltp >= sl)
+            if sl_hit and "SL_TERM" not in evts:
+                msg = f"TERMINATE NOW ({sym} {p['direction']}): LTP ₹{ltp:.2f} hit SL ₹{sl:.2f}. Exit trade to cap 1% risk."
+                self.alerts.broadcast(msg, symbol=sym, title=f"URGENT: TERMINATE {sym}", priority="urgent")
+                self.storage.record_monitored_pick_event(today_str, sym, "SL_TERM", "TERMINATED")
+                alerts_sent.append(msg)
+                continue
+
+            # Target 1 Reached
+            t1_hit = (ltp >= t1) if is_buy else (ltp <= t1)
+            if t1_hit and "T1_HIT" not in evts:
+                msg = f"TARGET 1 HIT ({sym}): LTP ₹{ltp:.2f} reached T1 ₹{t1:.2f}. Book partial & trail remaining SL."
+                self.alerts.broadcast(msg, symbol=sym, title=f"T1 HIT: {sym}", priority="high")
+                self.storage.record_monitored_pick_event(today_str, sym, "T1_HIT", "T1_HIT")
+                alerts_sent.append(msg)
+                continue
+
+            # +1R Milestone -> Move SL to Cost
+            one_r_hit = (ltp >= entry + risk_per_sh) if is_buy else (ltp <= entry - risk_per_sh)
+            if one_r_hit and "ONE_R_BE" not in evts:
+                msg = f"+1R SECURED ({sym}): LTP ₹{ltp:.2f}. Move Stop Loss to cost ₹{entry:.2f} (risk-free)."
+                self.alerts.broadcast(msg, symbol=sym, title=f"+1R Trail: {sym}", priority="default")
+                self.storage.record_monitored_pick_event(today_str, sym, "ONE_R_BE")
+                alerts_sent.append(msg)
+
+        return alerts_sent
+
+    def answer_assistant_query(
+        self,
+        question: str,
+        capital_inr: Optional[float] = None,
+        max_price: Optional[float] = None,
+        detailed: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        if not self.scanner_stocks:
+            self.refresh_cash_scanner(force=True)
+        st = self.get_dashboard_state()
+        return self.assistant.answer_query(
+            question,
+            state=st,
+            symbol_analysis_fn=lambda sym: self.analyze_symbol(sym, timeframe=self.active_timeframe, enforce_time_rules=False),
+            capital_override=capital_inr,
+            max_price_override=max_price,
+            detailed_override=detailed,
+        )
+
+    def _handle_telegram_query(self, txt: str) -> str:
+        low = txt.strip().lower()
+        if low in ("/start", "/help", "help"):
+            return (
+                "NSE-QUANT AI BOT Ready.\n"
+                "Ask anything naturally:\n"
+                "- '9:24 am 10k capital which stock to buy'\n"
+                "- '/picks' or '/rally' (<=Rs.500 ascending order)\n"
+                "- 'more info SUZLON' (full Tech/SMC/News breakdown)"
+            )
+        if low in ("/picks", "/rally", "/top5", "picks"):
+            picks = self.get_daily_affordable_picks(
+                capital_inr=settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR,
+                max_price=settings.trading.MAX_AFFORDABLE_PICK_PRICE,
+            )
+            return self.assistant.format_daily_0910_alert(
+                picks,
+                capital_inr=settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR,
+                max_price=settings.trading.MAX_AFFORDABLE_PICK_PRICE,
+                detailed=False,
+            )
+        res = self.answer_assistant_query(txt)
+        return res.get("answer", "Unable to analyze right now.")
+
     def get_dashboard_state(self) -> Dict[str, Any]:
         with self.lock:
             analysis = self.latest_analysis
@@ -686,6 +862,12 @@ class MultiAgentOrchestrator:
             wl["items"] = self.planner_agent.verify_gap_validity(wl["items"], quotes_by_symbol=quotes_snapshot)
 
         daily_risk = self._compute_real_daily_risk()
+        daily_picks = self.assistant.build_affordable_rally_picks(
+            scanner,
+            capital_inr=settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR,
+            max_price=settings.trading.MAX_AFFORDABLE_PICK_PRICE,
+            top_n=5,
+        )
 
         # Build 3D Cash Watchlist Topology: Relative Volume x % Change x ATR across watchlist
         topology_3d = [
@@ -723,6 +905,9 @@ class MultiAgentOrchestrator:
                 "error": scanner_err,
             },
             "topology_3d": topology_3d,
+            "daily_picks": daily_picks,
+            "alert_channels": self.alerts.channel_status(),
+            "gemini_enabled": bool((settings.ai.GEMINI_API_KEY or "").strip()),
             "news": self.storage.get_recent_news(limit=40),
             "watchlist": wl,
             "scoreboard": self.storage.get_strategy_stats(),

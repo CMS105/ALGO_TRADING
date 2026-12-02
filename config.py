@@ -20,34 +20,46 @@ os.makedirs(DATA_DIR, exist_ok=True)
 
 # Curated high-liquidity NSE Cash-Segment Equities (Strictly Equity / EQ series — NO F&O)
 CASH_UNIVERSE: List[Dict[str, str]] = [
-    {"symbol": "RELIANCE",   "name": "Reliance Industries",    "sector": "Energy"},
-    {"symbol": "TCS",        "name": "Tata Consultancy Svcs",  "sector": "IT"},
-    {"symbol": "HDFCBANK",   "name": "HDFC Bank",              "sector": "Banking"},
-    {"symbol": "INFY",       "name": "Infosys Ltd",            "sector": "IT"},
-    {"symbol": "ICICIBANK",  "name": "ICICI Bank",             "sector": "Banking"},
-    {"symbol": "SBIN",       "name": "State Bank of India",    "sector": "PSU Bank"},
-    {"symbol": "LT",         "name": "Larsen & Toubro",        "sector": "Infra"},
-    {"symbol": "ITC",        "name": "ITC Ltd",                "sector": "FMCG"},
-    {"symbol": "AXISBANK",   "name": "Axis Bank",              "sector": "Banking"},
-    {"symbol": "TATASTEEL",  "name": "Tata Steel",             "sector": "Metals"},
-    {"symbol": "TATAMOTORS", "name": "Tata Motors",            "sector": "Auto"},
-    {"symbol": "MARUTI",     "name": "Maruti Suzuki",          "sector": "Auto"},
-    {"symbol": "SUNPHARMA",  "name": "Sun Pharma",             "sector": "Pharma"},
-    {"symbol": "BAJFINANCE", "name": "Bajaj Finance",          "sector": "Finance"},
-    {"symbol": "BEL",        "name": "Bharat Electronics",     "sector": "Defence"},
-    {"symbol": "HAL",        "name": "Hindustan Aeronautics",  "sector": "Defence"},
-    {"symbol": "IRFC",       "name": "Indian Railway Fin",     "sector": "Railways"},
-    {"symbol": "RVNL",       "name": "Rail Vikas Nigam",       "sector": "Railways"},
-    {"symbol": "NHPC",       "name": "NHPC Ltd",               "sector": "Power"},
-    {"symbol": "SAIL",       "name": "Steel Authority",        "sector": "Metals"},
-    {"symbol": "BHEL",       "name": "Bharat Heavy Elec",      "sector": "Infra"},
-    {"symbol": "WIPRO",      "name": "Wipro Ltd",              "sector": "IT"},
-    {"symbol": "ADANIPORTS", "name": "Adani Ports",            "sector": "Infra"},
-    {"symbol": "BANKBARODA", "name": "Bank of Baroda",         "sector": "PSU Bank"},
+    {"symbol": "IDEA",       "name": "Vodafone Idea",          "sector": "Telecom"},
+    {"symbol": "YESBANK",    "name": "Yes Bank",               "sector": "Banking"},
     {"symbol": "SUZLON",     "name": "Suzlon Energy",          "sector": "Renewables"},
-    {"symbol": "PNB",        "name": "Punjab National Bank",   "sector": "PSU Bank"},
-    {"symbol": "TATAPOWER",  "name": "Tata Power",             "sector": "Power"},
+    {"symbol": "NMDC",       "name": "NMDC Ltd",               "sector": "Metals"},
+    {"symbol": "NHPC",       "name": "NHPC Ltd",               "sector": "Power"},
+    {"symbol": "IRFC",       "name": "Indian Railway Fin",     "sector": "Railways"},
+    {"symbol": "IDFCFIRSTB", "name": "IDFC First Bank",        "sector": "Banking"},
     {"symbol": "IREDA",      "name": "IREDA",                  "sector": "Finance"},
+    {"symbol": "CANBK",      "name": "Canara Bank",            "sector": "PSU Bank"},
+    {"symbol": "IOC",        "name": "Indian Oil Corp",        "sector": "Energy"},
+    {"symbol": "PNB",        "name": "Punjab National Bank",   "sector": "PSU Bank"},
+    {"symbol": "ASHOKLEY",   "name": "Ashok Leyland",          "sector": "Auto"},
+    {"symbol": "TATASTEEL",  "name": "Tata Steel",             "sector": "Metals"},
+    {"symbol": "SAIL",       "name": "Steel Authority",        "sector": "Metals"},
+    {"symbol": "RVNL",       "name": "Rail Vikas Nigam",       "sector": "Railways"},
+    {"symbol": "WIPRO",      "name": "Wipro Ltd",              "sector": "IT"},
+    {"symbol": "ONGC",       "name": "Oil & Natural Gas",      "sector": "Energy"},
+    {"symbol": "TMPV",       "name": "Tata Motors PV",         "sector": "Auto"},
+    {"symbol": "POWERGRID",  "name": "Power Grid Corp",        "sector": "Power"},
+    {"symbol": "BANKBARODA", "name": "Bank of Baroda",         "sector": "PSU Bank"},
+    {"symbol": "ITC",        "name": "ITC Ltd",                "sector": "FMCG"},
+    {"symbol": "NTPC",       "name": "NTPC Ltd",               "sector": "Power"},
+    {"symbol": "TATAPOWER",  "name": "Tata Power",             "sector": "Power"},
+    {"symbol": "FEDERALBNK", "name": "Federal Bank",           "sector": "Banking"},
+    {"symbol": "ETERNAL",    "name": "Eternal (Zomato)",       "sector": "Consumer"},
+    {"symbol": "COALINDIA",  "name": "Coal India Ltd",         "sector": "Energy"},
+    {"symbol": "TMCV",       "name": "Tata Motors CV",         "sector": "Auto"},
+    {"symbol": "BHEL",       "name": "Bharat Heavy Elec",      "sector": "Infra"},
+    {"symbol": "BEL",        "name": "Bharat Electronics",     "sector": "Defence"},
+    {"symbol": "SBIN",       "name": "State Bank of India",    "sector": "PSU Bank"},
+    {"symbol": "HDFCBANK",   "name": "HDFC Bank",              "sector": "Banking"},
+    {"symbol": "ICICIBANK",  "name": "ICICI Bank",             "sector": "Banking"},
+    {"symbol": "AXISBANK",   "name": "Axis Bank",              "sector": "Banking"},
+    {"symbol": "RELIANCE",   "name": "Reliance Industries",    "sector": "Energy"},
+    {"symbol": "INFY",       "name": "Infosys Ltd",            "sector": "IT"},
+    {"symbol": "SUNPHARMA",  "name": "Sun Pharma",             "sector": "Pharma"},
+    {"symbol": "ADANIPORTS", "name": "Adani Ports",            "sector": "Infra"},
+    {"symbol": "TCS",        "name": "Tata Consultancy Svcs",  "sector": "IT"},
+    {"symbol": "LT",         "name": "Larsen & Toubro",        "sector": "Infra"},
+    {"symbol": "HAL",        "name": "Hindustan Aeronautics",  "sector": "Defence"},
 ]
 
 SYMBOL_TO_SECTOR: Dict[str, str] = {x["symbol"]: x["sector"] for x in CASH_UNIVERSE}
@@ -63,10 +75,19 @@ SYMBOL_ALIASES: Dict[str, str] = {
     "L&T": "LT",
     "AXIS BANK": "AXISBANK",
     "TATA STEEL": "TATASTEEL",
-    "TATA MOTORS": "TATAMOTORS",
-    "MARUTI SUZUKI": "MARUTI",
+    "TATA MOTORS": "TMPV",
+    "ZOMATO": "ETERNAL",
+    "ETERNAL": "ETERNAL",
+    "VODAFONE IDEA": "IDEA",
+    "YES BANK": "YESBANK",
+    "IDFC FIRST": "IDFCFIRSTB",
+    "CANARA BANK": "CANBK",
+    "ASHOK LEYLAND": "ASHOKLEY",
+    "INDIAN OIL": "IOC",
+    "POWER GRID": "POWERGRID",
+    "COAL INDIA": "COALINDIA",
+    "FEDERAL BANK": "FEDERALBNK",
     "SUN PHARMA": "SUNPHARMA",
-    "BAJAJ FINANCE": "BAJFINANCE",
     "BHARAT ELECTRONICS": "BEL",
     "HINDUSTAN AERONAUTICS": "HAL",
     "RAIL VIKAS": "RVNL",
@@ -88,6 +109,8 @@ class TradingConfig:
     AUTO_EXECUTE: bool = False  # Hard guard: decision-support only, no auto-execution
     SEGMENT: str = "NSE_CASH_EQ"
     CAPITAL_INR: float = float(os.getenv("CAPITAL_INR", "100000"))
+    ASSISTANT_DEFAULT_CAPITAL_INR: float = float(os.getenv("ASSISTANT_DEFAULT_CAPITAL_INR", "10000"))
+    MAX_AFFORDABLE_PICK_PRICE: float = float(os.getenv("MAX_AFFORDABLE_PICK_PRICE", "500"))
     MAX_RISK_PER_TRADE_PCT: float = float(os.getenv("MAX_RISK_PER_TRADE_PCT", "1.0"))
     DAILY_LOSS_CAP_PCT: float = float(os.getenv("DAILY_LOSS_CAP_PCT", "2.5"))
     MAX_TRADES_PER_DAY: int = int(os.getenv("MAX_TRADES_PER_DAY", "3"))
@@ -103,6 +126,7 @@ class TradingConfig:
     # Scheduler windows
     NEWS_POLL_SECONDS: int = 300            # Every 5 min, 24x7
     PLANNER_PREMARKET_IST: str = "08:30"
+    DAILY_TOP_PICKS_IST: str = "09:10"      # Daily automated top intraday picks alert before open
     PLANNER_POSTMARKET_IST: str = "15:35"
 
     # Confluence thresholds
@@ -116,6 +140,9 @@ class TradingConfig:
 
 @dataclass
 class AlertConfig:
+    NTFY_SERVER: str = os.getenv("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+    NTFY_TOPIC: str = os.getenv("NTFY_TOPIC", "")
+    RENDER_PUBLIC_URL: str = os.getenv("RENDER_EXTERNAL_URL", os.getenv("RENDER_PUBLIC_URL", ""))
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "")
     WHATSAPP_PROVIDER: str = os.getenv("WHATSAPP_PROVIDER", "NONE")  # NONE | CALLMEBOT | META_CLOUD
@@ -126,12 +153,19 @@ class AlertConfig:
 
 
 @dataclass
+class AIConfig:
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
+
+
+@dataclass
 class AppConfig:
     HOST: str = os.getenv("HOST", "0.0.0.0")
     PORT: int = int(os.getenv("PORT", "8765"))
     DB_PATH: str = os.getenv("DB_PATH", os.path.join(DATA_DIR, "nse_assistant.db"))
     trading: TradingConfig = field(default_factory=TradingConfig)
     alerts: AlertConfig = field(default_factory=AlertConfig)
+    ai: AIConfig = field(default_factory=AIConfig)
 
 
 settings = AppConfig()
