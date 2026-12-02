@@ -34,7 +34,6 @@ from agents.smc_agent import SMCAgent
 from agents.technical_agent import TechnicalAgent, analyze_timeframe
 from config import CASH_UNIVERSE, SYMBOL_TO_SECTOR, settings
 from core.storage import AssistantStorage, IST, now_ist_str
-from engine.paper_trader import PaperTradeManager
 
 
 AGENT_LABELS = {
@@ -68,7 +67,6 @@ class MultiAgentOrchestrator:
             self.news_agent, self.tech_agent, self.pattern_agent, self.smc_agent, self.risk_agent, self.storage
         )
         self.backtest_agent = BacktestAgent(self.market_adapter, self.storage)
-        self.paper_trader = PaperTradeManager(self.storage, self.risk_agent, self.alerts)
 
         self.lock = threading.Lock()
         self.running = False
@@ -420,7 +418,6 @@ class MultiAgentOrchestrator:
 
                 self.refresh_cash_scanner(force=True)
                 self.analyze_symbol(self.active_symbol, timeframe=self.active_timeframe, enforce_time_rules=True)
-                self.monitor_open_positions()
                 self.broadcast_state()
             except Exception as exc:
                 logger.warning(f"Planner/market loop warning: {exc}")
@@ -478,7 +475,7 @@ class MultiAgentOrchestrator:
             self.adapters_health["yfinance"] = {"status": "OK", "last_ok_ist": now_ist_str(), "error": None}
             stats = self.storage.get_strategy_stats()
             disabled = {s["strategy"] for s in stats if not s["enabled"]}
-            daily = self.paper_trader.get_daily_stats(self.latest_quotes)
+            daily = self._compute_real_daily_risk()
 
             conf_res = self.confluence_agent.evaluate(
                 symbol=sym,
@@ -595,22 +592,43 @@ class MultiAgentOrchestrator:
                 "swings": [],
             }
 
-    def monitor_open_positions(self) -> List[str]:
-        open_trades = self.storage.get_paper_trades(status="OPEN")
-        if not open_trades:
-            return []
-        quotes = {}
-        atrs = {}
-        for t in open_trades:
-            sym = t["symbol"]
-            if sym not in quotes:
-                quotes[sym] = self.market_adapter.get_quote(sym)
-                if quotes[sym].get("ltp", 0) > 0:
-                    self.latest_quotes[sym] = quotes[sym]
-                df = self.market_adapter.get_ohlcv(sym, interval="5m", period="5d")
-                tf_m = analyze_timeframe(df)
-                atrs[sym] = tf_m.get("atr", 2.0) if tf_m else 2.0
-        return self.paper_trader.mark_to_market_and_trail(quotes, atrs)
+    def _compute_real_daily_risk(self) -> Dict[str, Any]:
+        cap = float(settings.trading.CAPITAL_INR)
+        max_risk_pct = float(settings.trading.MAX_RISK_PER_TRADE_PCT)
+        risk_budget = round(cap * (max_risk_pct / 100.0), 2)
+        loss_cap = -round(cap * (float(settings.trading.DAILY_LOSS_CAP_PCT) / 100.0), 2)
+        today_prefix = datetime.datetime.now(IST).strftime("%Y-%m-%d")
+        journal = self.storage.get_signals_journal(limit=250)
+        signals_today = sum(1 for j in journal if str(j.get("created_ist", "")).startswith(today_prefix))
+        resolved = [
+            j for j in journal
+            if str(j.get("status", "")).upper() in ("WIN", "LOSS", "T1_HIT", "SL_HIT", "CLOSED")
+        ]
+        wins = sum(1 for j in resolved if float(j.get("realized_r") or 0.0) > 0)
+        losses = sum(1 for j in resolved if float(j.get("realized_r") or 0.0) < 0)
+        win_rate = round((wins / len(resolved)) * 100.0, 1) if resolved else None
+        realized_r_today = round(
+            sum(float(j.get("realized_r") or 0.0) for j in resolved if str(j.get("created_ist", "")).startswith(today_prefix)),
+            2,
+        )
+        realized_inr = round(realized_r_today * risk_budget, 2) if realized_r_today else 0.0
+        return {
+            "capital_inr": cap,
+            "available_capital_inr": cap,
+            "max_risk_per_trade_pct": max_risk_pct,
+            "risk_budget_per_trade_inr": risk_budget,
+            "daily_loss_cap_inr": loss_cap,
+            "max_trades_per_day": int(settings.trading.MAX_TRADES_PER_DAY),
+            "trades_today": signals_today,
+            "daily_realized_pnl_inr": realized_inr,
+            "daily_locked": realized_inr <= loss_cap,
+            "win_rate_pct": win_rate,
+            "wins": wins,
+            "losses": losses,
+            "signals_total": len(journal),
+            "trading_mode": settings.trading.TRADING_MODE,
+            "live_orders_enabled": settings.trading.ALLOW_LIVE_ORDERS,
+        }
 
     def _compute_risk_banner(self, daily_stats: Dict[str, Any], active_decision: Dict[str, Any]) -> Dict[str, Any]:
         now_dt = datetime.datetime.now(IST)
@@ -631,7 +649,7 @@ class MultiAgentOrchestrator:
         elif market_open:
             window_status = "ACTIVE_INTRADAY"
         else:
-            window_status = "MARKET_CLOSED_PAPER"
+            window_status = "MARKET_CLOSED"
 
         return {
             "window_status": window_status,
@@ -648,7 +666,7 @@ class MultiAgentOrchestrator:
             "daily_realized_pnl_inr": daily_stats.get("daily_realized_pnl_inr", 0.0),
             "daily_loss_cap_inr": daily_stats.get("daily_loss_cap_inr", -2500.0),
             "active_vetoes": active_decision.get("risk_vetoes", []) if active_decision else [],
-            "trading_mode": daily_stats.get("trading_mode", "PAPER"),
+            "trading_mode": daily_stats.get("trading_mode", "DECISION_SUPPORT"),
             "live_orders_enabled": daily_stats.get("live_orders_enabled", False),
         }
 
@@ -667,27 +685,7 @@ class MultiAgentOrchestrator:
         if wl.get("items"):
             wl["items"] = self.planner_agent.verify_gap_validity(wl["items"], quotes_by_symbol=quotes_snapshot)
 
-        daily_risk = self.paper_trader.get_daily_stats(quotes_snapshot)
-
-        # Enrich open paper positions with live MTM without jitter
-        raw_trades = self.storage.get_paper_trades()
-        paper_trades = []
-        for t in raw_trades:
-            row = dict(t)
-            sym = str(row["symbol"]).upper()
-            q = quotes_snapshot.get(sym)
-            ltp = float(q.get("ltp", 0.0)) if q else 0.0
-            row["ltp"] = round(ltp if ltp > 0 else float(row.get("exit_price") or row["entry_price"]), 2)
-            if row["status"] == "OPEN" and ltp > 0:
-                mult = 1.0 if str(row["side"]).upper() == "LONG" else -1.0
-                mtm = round((ltp - float(row["entry_price"])) * int(row["qty"]) * mult, 2)
-                row["unrealized_pnl_inr"] = mtm
-                row["pct_pnl"] = round(((ltp - float(row["entry_price"])) / max(0.01, float(row["entry_price"]))) * 100.0 * mult, 2)
-            else:
-                row["unrealized_pnl_inr"] = float(row.get("net_pnl_inr") or 0.0)
-                cost = max(0.01, float(row["entry_price"]) * int(row["qty"]))
-                row["pct_pnl"] = round((row["unrealized_pnl_inr"] / cost) * 100.0, 2)
-            paper_trades.append(row)
+        daily_risk = self._compute_real_daily_risk()
 
         # Build 3D Cash Watchlist Topology: Relative Volume x % Change x ATR across watchlist
         topology_3d = [
@@ -710,7 +708,7 @@ class MultiAgentOrchestrator:
         return {
             "mode": settings.trading.TRADING_MODE,
             "live_orders_enabled": settings.trading.ALLOW_LIVE_ORDERS,
-            "simulated_paper": True,
+            "simulated_paper": False,
             "segment": "NSE CASH SEGMENT ONLY (NO F&O)",
             "decision_support_only": True,
             "updated_ist": now_ist_str(),
@@ -730,7 +728,6 @@ class MultiAgentOrchestrator:
             "scoreboard": self.storage.get_strategy_stats(),
             "agent_accuracy": self.backtest_agent.compute_per_agent_accuracy(),
             "journal": self.storage.get_signals_journal(limit=40),
-            "paper_trades": paper_trades,
             "daily_risk": daily_risk,
             "risk_banner": self._compute_risk_banner(daily_risk, decision),
             "agent_status": agent_status_list,

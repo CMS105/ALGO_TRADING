@@ -382,7 +382,7 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
     drawTradeLvl(dec.t1, "#10f59d", "T1");
   }
 
-  // Crosshair
+    // Crosshair
   if (hoverIdx >= 0 && hoverIdx < candles.length) {
     const hx = toX(hoverIdx);
     ctx.strokeStyle = "rgba(216, 230, 248, 0.35)";
@@ -393,34 +393,4 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
     ctx.stroke();
     ctx.setLineDash([]);
   }
-}
-
-export function drawExpMonteCarloFan(canvas, hist = [], paths = []) {
-  const prep = prepCanvas(canvas);
-  if (!prep || !hist.length || !paths.length) return;
-  const { ctx, w, h } = prep;
-  drawGrid(ctx, w, h, 3, 6);
-  const allVals = [...hist, ...paths.flat()];
-  const minV = Math.min(...allVals);
-  const maxV = Math.max(...allVals);
-  const range = Math.max(1, maxV - minV);
-  const toY = (v) => h - 5 - ((v - minV) / range) * (h - 10);
-  const totalSteps = hist.length + paths[0].length - 1;
-  const toX = (idx) => (idx / Math.max(1, totalSteps - 1)) * (w - 4) + 2;
-
-  ctx.beginPath();
-  hist.forEach((v, i) => (i === 0 ? ctx.moveTo(toX(i), toY(v)) : ctx.lineTo(toX(i), toY(v))));
-  ctx.strokeStyle = "#f8fafc";
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-
-  const colors = ["#ff3b5c", "#ffb830", "#22d3ee", "#10f59d", "#a78bfa"];
-  const startIdx = hist.length - 1;
-  paths.forEach((p, idx) => {
-    ctx.beginPath();
-    p.forEach((v, j) => (j === 0 ? ctx.moveTo(toX(startIdx + j), toY(v)) : ctx.lineTo(toX(startIdx + j), toY(v))));
-    ctx.strokeStyle = colors[idx % colors.length];
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-  });
 }

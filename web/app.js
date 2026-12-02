@@ -1,7 +1,7 @@
 /**
  * web/app.js
  * Unified client controller connecting NSE-QUANT 3D Cockpit UI
- * to the 8-Agent NSE Cash-Segment FastAPI backend + lazy Experimental Derivatives sandbox.
+ * to the 8-Agent NSE Cash-Segment FastAPI backend (pure real market data).
  */
 
 import { NeuralShell3D } from "/neural_shell.js";
@@ -11,7 +11,6 @@ import {
   drawBacktestBars,
   drawUniverseHeatmap,
   drawIntradayStockChart,
-  drawExpMonteCarloFan,
 } from "/charts.js";
 
 const $ = (id) => document.getElementById(id);
@@ -52,12 +51,11 @@ class UnifiedCockpitApp {
     this.newsFilter = "ALL";
     this.selectedStock = null;
     this.orderSide = "BUY";
-    this.expLoaded = false;
 
     this._bindNavigation();
     this._bindHeaderAndCharts();
     this._bindDeskControls();
-    this._bindJournalAndExperimental();
+    this._bindJournalControls();
     this._connectStream();
   }
 
@@ -67,7 +65,7 @@ class UnifiedCockpitApp {
       b.classList.toggle("active", b.dataset.view === view);
     });
 
-    ["cockpit", "chart", "desk", "journal", "experimental"].forEach((v) => {
+    ["cockpit", "chart", "desk", "journal"].forEach((v) => {
       const el = $(`view-${v}`);
       if (el) el.classList.toggle("hidden", v !== view);
     });
@@ -78,9 +76,6 @@ class UnifiedCockpitApp {
         if (this.state) this._renderCockpitCanvases(this.state);
       } else if (view === "chart" && this.state?.analysis) {
         this._drawFullChart();
-      } else if (view === "experimental" && !this.expLoaded) {
-        this.expLoaded = true;
-        this._loadExperimentalState();
       }
     }, 30);
   }
@@ -112,7 +107,7 @@ class UnifiedCockpitApp {
       if (this.state) this._renderCockpitLogs(this.state.agent_logs || []);
     });
     $("btn-cockpit-bt").addEventListener("click", () => this._triggerBacktest());
-    $("btn-cockpit-paper").addEventListener("click", () => this._submitAnalysisPaperOrder());
+    $("btn-cockpit-paper").addEventListener("click", () => this._switchView("chart"));
 
     // Chart View Controls
     document.querySelectorAll(".tf-btn").forEach((btn) => {
@@ -149,7 +144,7 @@ class UnifiedCockpitApp {
       this._drawFullChart();
     });
 
-    $("btn-log-paper").addEventListener("click", () => this._submitAnalysisPaperOrder());
+    $("btn-log-paper").addEventListener("click", () => this._validateAnalysisWithRisk());
     $("btn-alert-signal").addEventListener("click", async () => {
       const d = this.state?.analysis?.decision;
       if (!d || !d.symbol) return;
@@ -239,8 +234,7 @@ class UnifiedCockpitApp {
       $(id).addEventListener("change", () => this._updateOrderPreview());
     });
 
-    $("btn-submit-order").addEventListener("click", () => this._submitDeskOrder());
-    $("btn-squareoff-all").addEventListener("click", () => this._squareoffPosition(null));
+    $("btn-submit-order").addEventListener("click", () => this._validateDeskSetup());
 
     $("btn-refresh-news").addEventListener("click", () => this._triggerNewsRefresh());
     document.querySelectorAll("#news-filters .f-pill").forEach((btn) => {
@@ -254,7 +248,7 @@ class UnifiedCockpitApp {
     $("news-filter-input").addEventListener("input", () => this._renderNewsList(this.state?.news || []));
   }
 
-  _bindJournalAndExperimental() {
+  _bindJournalControls() {
     $("btn-run-backtest").addEventListener("click", () => this._triggerBacktest());
     $("log-agent-filter").addEventListener("change", () => {
       if (this.state) this._renderFullLogs(this.state.agent_logs || []);
@@ -263,7 +257,7 @@ class UnifiedCockpitApp {
     $("alert-test-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const channel = $("alert-channel").value;
-      const message = $("alert-msg").value.trim() || "NSE Cash Cockpit Test Alert";
+      const message = $("alert-msg").value.trim() || "NSE Cash Cockpit Alert";
       const res = await fetch("/api/alerts/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -272,19 +266,6 @@ class UnifiedCockpitApp {
       const json = await res.json();
       if (json.state) this.render(json.state);
     });
-
-    // Collapsed Experimental Derivatives sandbox controls
-    document.querySelectorAll(".exp-idx").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        document.querySelectorAll(".exp-idx").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        await this._postExpControl({ action: "switch_index", index: btn.dataset.idx });
-      });
-    });
-    $("exp-btn-step").addEventListener("click", () => this._postExpControl({ action: "force_cycle" }));
-    $("exp-btn-reset").addEventListener("click", () => this._postExpControl({ action: "reset" }));
-    $("exp-input-cap").addEventListener("change", (e) => this._postExpControl({ action: "update_params", max_pair_cap: Number(e.target.value) }));
-    $("exp-input-k").addEventListener("change", (e) => this._postExpControl({ action: "update_params", shrinkage_k: Number(e.target.value) }));
   }
 
   async _connectStream() {
@@ -368,10 +349,10 @@ class UnifiedCockpitApp {
     }
   }
 
-  async _submitAnalysisPaperOrder() {
+  async _validateAnalysisWithRisk() {
     const d = this.state?.analysis?.decision;
     if (!d || !d.entry) return;
-    const res = await fetch("/api/paper/order", {
+    const res = await fetch("/api/risk/evaluate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -386,9 +367,12 @@ class UnifiedCockpitApp {
       }),
     });
     const json = await res.json();
-    if (json.state) this.render(json.state);
-    if (!json.ok && json.error) {
+    if (json.ok) {
+      $("rb-veto-msg").textContent = `RISK APPROVED ${json.symbol}: ${json.qty} sh @ ₹${json.entry} · Charges ₹${json.charges_inr} · 1:R trailing guard active`;
+      $("rb-veto-msg").className = "rb-veto-text green";
+    } else if (json.error) {
       $("rb-veto-msg").textContent = `VETO: ${json.error}`;
+      $("rb-veto-msg").className = "rb-veto-text red";
     }
   }
 
@@ -398,7 +382,7 @@ class UnifiedCockpitApp {
     $("btn-side-sell").classList.toggle("active", side === "SELL");
     const btn = $("btn-submit-order");
     btn.className = `place-order-btn ${side === "BUY" ? "buy" : "sell"}`;
-    btn.textContent = `SUBMIT PAPER ${side} (RISK VETOED)`;
+    btn.textContent = `VALIDATE ${side === "BUY" ? "LONG" : "SHORT"} WITH RISK AGENT`;
     if (this.selectedStock) {
       const s = this.selectedStock;
       const atr = Math.max(0.5, Number(s.atr_14 || s.ltp * 0.015));
@@ -474,90 +458,36 @@ class UnifiedCockpitApp {
     $("ord-rr").textContent = `1:${rr}`;
   }
 
-  async _submitDeskOrder() {
+  async _validateDeskSetup() {
     const toast = $("order-toast");
     const payload = {
       symbol: $("ord-symbol").value.trim().toUpperCase(),
       side: this.orderSide,
-      order_type: $("ord-type").value,
-      execution_mode: $("ord-exec-mode").value,
       requested_qty: Number($("ord-qty").value),
       price: Number($("ord-price").value),
       stop_loss: Number($("ord-sl").value),
       target_1: Number($("ord-tgt").value),
       atr: this.selectedStock?.atr_14 || undefined,
-      strategy: "MANUAL_DESK",
+      strategy: "MANUAL_RISK_CHECK",
     };
     try {
-      const res = await fetch("/api/order", {
+      const res = await fetch("/api/risk/evaluate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       const json = await res.json();
-      if (json.state) this.render(json.state);
       if (json.ok) {
         toast.className = "order-toast green";
-        toast.textContent = `PAPER FILL #${json.trade_id}: ${payload.side} ${json.qty} ${payload.symbol} @ ₹${json.order.entry_price} (Charges ₹${json.charges_inr})`;
+        toast.textContent = `APPROVED SETUP: ${json.side} ${json.qty} ${json.symbol} @ ₹${json.entry} (Charges ₹${json.charges_inr} · R:R 1:${json.evaluation?.rr || "—"})`;
       } else {
         toast.className = "order-toast red";
-        toast.textContent = `VETOED: ${json.error || "Risk vetoed trade"}`;
+        toast.textContent = `VETOED: ${json.error || "Risk Agent rejected setup"}`;
       }
     } catch (err) {
       toast.className = "order-toast red";
       toast.textContent = `Network error: ${err.message}`;
     }
-  }
-
-  async _squareoffPosition(tradeId) {
-    const res = await fetch("/api/squareoff", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ trade_id: tradeId }),
-    });
-    const json = await res.json();
-    if (json.state) this.render(json.state);
-    const toast = $("order-toast");
-    if (json.ok) {
-      toast.className = `order-toast ${json.closed_pnl >= 0 ? "green" : "red"}`;
-      toast.textContent = `CLOSED PAPER · NET ${fmtINR(json.closed_pnl, true)}`;
-    } else if (json.error) {
-      toast.className = "order-toast red";
-      toast.textContent = json.error;
-    }
-  }
-
-  async _loadExperimentalState() {
-    const res = await fetch("/api/derivatives/state");
-    const json = await res.json();
-    this._renderExperimental(json);
-  }
-
-  async _postExpControl(body) {
-    const res = await fetch("/api/derivatives/control", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const json = await res.json();
-    if (json.state) this._renderExperimental(json.state);
-  }
-
-  _renderExperimental(exp) {
-    if (!exp) return;
-    $("exp-spot").textContent = Number(exp.spot || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 });
-    $("exp-vix").textContent = Number(exp.vix || 0).toFixed(2);
-    $("exp-matched").textContent = `${exp.pair_ladder?.matched_lots ?? 0} LOTS`;
-    $("exp-paircost").textContent = fmtINR(exp.pair_ladder?.avg_pair_cost ?? 0);
-    $("exp-locked").textContent = fmtINR(exp.pair_ladder?.total_locked ?? 0, true);
-    $("exp-residual").textContent = `${exp.pair_ladder?.residual_lots ?? 0} LOTS`;
-    $("exp-bayes-p").textContent = `${exp.bayesian?.shrunk_prob ?? 0}%`;
-    $("exp-bayes-act").textContent = exp.bayesian?.action || "FLAT";
-    drawExpMonteCarloFan($("canvas-exp-mc"), exp.mc_history || [], exp.mc_paths || []);
-    const trace = exp.decision_trace || [];
-    $("exp-trace-list").innerHTML = trace.length
-      ? trace.map((d) => `<div class="trace-item"><span class="trace-ts">${esc(d.ts)}</span><span class="trace-tag t-amber">${esc(d.tag)}</span><span class="trace-msg">${esc(d.msg)}</span><span>SIM</span></div>`).join("")
-      : `<div class="pos-empty">Click STEP SIM CYCLE to inspect simulated derivatives trace.</div>`;
   }
 
   render(state) {
@@ -575,12 +505,8 @@ class UnifiedCockpitApp {
       b.classList.toggle("active", b.dataset.sym === activeSym);
     });
 
-    // Live Mode Lock State
-    const liveAllowed = Boolean(state.live_orders_enabled);
-    $("opt-live-mode").disabled = !liveAllowed;
-    $("ord-live-note").textContent = liveAllowed
-      ? "LIVE BROKER FLAG ENABLED (ALLOW_LIVE_ORDERS=true). Verify setup before submission."
-      : "Live broker routing disabled (ALLOW_LIVE_ORDERS=false). Paper Portfolio & Risk Veto active.";
+    $("ord-live-note").textContent =
+      "Live Risk Agent sizing & cost validation against real NSE prices. No auto-execution.";
 
     // Single Source of Truth Top KPIs
     const qRow = (scanner.stocks || []).find((s) => s.symbol === activeSym);
@@ -599,7 +525,7 @@ class UnifiedCockpitApp {
     $("hdr-clock").textContent = istClock;
     const livePill = $("live-pill");
     livePill.className = `live-pill ${rb.daily_locked ? "locked" : ""}`;
-    livePill.innerHTML = `<span class="pulse-dot"></span> ${rb.daily_locked ? "LOCKED" : (state.mode === "PAPER" ? "PAPER · SIM" : "LIVE")}`;
+    livePill.innerHTML = `<span class="pulse-dot"></span> ${rb.daily_locked ? "LOCKED" : "REAL DATA"}`;
 
     // Persistent Top Risk Banner
     this._renderRiskBanner(rb);
@@ -609,7 +535,7 @@ class UnifiedCockpitApp {
     this._renderTicker(scanner.stocks || [], state.news || [], analysis);
     // 3D Watchlist Topology
     this.shell3d.updateTopology(state.topology_3d || []);
-    // Wallet Card
+    // Capital & Risk Budget Card
     this._renderWallet(risk);
     // Confluence Mini + Decision Card + Charts
     this._renderDecisionViews(analysis, decision, ind, risk);
@@ -621,10 +547,10 @@ class UnifiedCockpitApp {
       const match = scanner.stocks.find((x) => x.symbol === activeSym) || scanner.stocks[0];
       this._selectStock(match, match.bias === "BEARISH" ? "SELL" : "BUY");
     }
-    // Live Signal/Paper Fills (Bezier Anchor List)
-    this._renderCockpitTrades(decision, state.paper_trades || [], risk);
-    // Paper Positions Desk
-    this._renderPaperPositions(state.paper_trades || [], risk);
+    // Live Confluence Signals & Scanner Triggers (Bezier Anchor List)
+    this._renderCockpitTrades(decision, state.journal || [], scanner.stocks || []);
+    // Key Levels & Trailing Rules Card
+    this._renderSetupLevelsAndRules(analysis, decision, ind, risk);
     // News List
     this._renderNewsList(state.news || []);
     // Backtest Scoreboard & Journal
@@ -636,9 +562,9 @@ class UnifiedCockpitApp {
     this._renderFullLogs(state.agent_logs || []);
     this._renderAgentStatusStrip(state.agent_status || []);
 
-    // Footer P&L (single source of truth)
-    $("ftr-pnl").textContent = `SESSION P&L ${fmtINR(risk.session_total_pnl_inr ?? 0, true)} (PAPER · SIMULATED)`;
-    $("ftr-pnl").className = (risk.session_total_pnl_inr ?? 0) >= 0 ? "green" : "red";
+    // Footer Live Telemetry
+    $("ftr-pnl").textContent = `LIVE FEED · ${activeSym} ${decision.agreeing_factors ?? "—"}/6 (${analysis.confidence ?? 0}%) · ${state.updated_ist || ""}`;
+    $("ftr-pnl").className = "cyan";
 
     if (this.activeView === "cockpit") this._renderCockpitCanvases(state);
     if (this.activeView === "chart") this._drawFullChart();
@@ -653,7 +579,7 @@ class UnifiedCockpitApp {
       OPENING_5M_BLOCK: ["09:15–09:20 BLOCKED", "badge-amber", "banner-warn"],
       POST_1445_BLOCK: ["POST-14:45 BLOCKED", "badge-amber", "banner-warn"],
       ACTIVE_INTRADAY: ["WINDOW ACTIVE", "badge-green", ""],
-      MARKET_CLOSED_PAPER: ["MARKET CLOSED · PAPER", "badge-cyan", ""],
+      MARKET_CLOSED: ["MARKET CLOSED · REAL DATA", "badge-cyan", ""],
     };
     const [txt, bCls, wrapCls] = statusMap[rb.window_status] || ["ACTIVE", "badge-cyan", ""];
     badge.textContent = txt;
@@ -702,19 +628,17 @@ class UnifiedCockpitApp {
   }
 
   _renderWallet(risk) {
-    const pnl = risk.session_total_pnl_inr ?? 0;
+    const budget = risk.risk_budget_per_trade_inr ?? 1000;
     const pnlEl = $("wallet-pnl");
-    pnlEl.textContent = fmtINR(pnl, true);
-    pnlEl.className = `pnl-value ${pnl >= 0 ? "green" : "red"}`;
+    pnlEl.textContent = fmtINR(budget);
+    pnlEl.className = "pnl-value cyan";
 
     $("w-capital").textContent = fmtINR(risk.capital_inr ?? 100000).replace(".00", "");
-    $("w-used").textContent = fmtINR(risk.used_capital_inr ?? 0).replace(".00", "");
+    $("w-used").textContent = fmtINR(risk.daily_loss_cap_inr ?? -2500).replace(".00", "");
     $("w-trades").textContent = `${risk.trades_today ?? 0}/${risk.max_trades_per_day ?? 3}`;
     $("w-winrate").textContent = risk.win_rate_pct !== null && risk.win_rate_pct !== undefined ? `${risk.win_rate_pct}%` : "—";
     $("w-wl").textContent = `${risk.wins ?? 0} / ${risk.losses ?? 0}`;
-    const mtmEl = $("w-mtm");
-    mtmEl.textContent = fmtINR(risk.unrealized_mtm_inr ?? 0, true);
-    mtmEl.className = `sub-v ${(risk.unrealized_mtm_inr ?? 0) >= 0 ? "green" : "red"}`;
+    $("w-mtm").textContent = String(risk.signals_total ?? 0);
   }
 
   _renderDecisionViews(analysis, d, ind, risk) {
@@ -778,9 +702,8 @@ class UnifiedCockpitApp {
     $("ct-sl").textContent = d.sl ? fmtINR(d.sl) : "—";
     $("ct-t1").textContent = d.t1 ? fmtINR(d.t1) : "—";
     $("ct-qty").textContent = d.qty_shares ? `${d.qty_shares} sh` : "—";
-    const canLog = Boolean(d.risk_approved && d.entry);
-    $("btn-cockpit-paper").disabled = !canLog;
-    $("btn-log-paper").disabled = !canLog;
+    $("btn-cockpit-paper").disabled = false;
+    $("btn-log-paper").disabled = !d.entry;
 
     $("sig-dir").textContent = active ? d.direction : (d.candidate_direction ? `WAIT (${d.candidate_direction})` : "—");
     $("sig-dir").className = `sub-v ${d.candidate_direction === "LONG" ? "green" : d.candidate_direction === "SHORT" ? "red" : ""}`;
@@ -806,8 +729,8 @@ class UnifiedCockpitApp {
     const rSt = $("hud-risk-state");
     rSt.textContent = d.risk_approved ? "APPROVED" : (hasVetoes ? "VETOED" : "—");
     rSt.className = `hv ${d.risk_approved ? "green" : "red"}`;
-    $("hud-session-pnl").textContent = fmtINR(risk.session_total_pnl_inr ?? 0, true);
-    $("hud-session-pnl").className = `hv ${(risk.session_total_pnl_inr ?? 0) >= 0 ? "green" : "red"}`;
+    $("hud-session-pnl").textContent = d.rr ? `1:${d.rr}` : "—";
+    $("hud-session-pnl").className = `hv ${d.rr >= 2 ? "green" : "cyan"}`;
 
     // 8 Agent Matrix inside Chart view
     const votes = d.factor_votes || {};
@@ -955,7 +878,7 @@ class UnifiedCockpitApp {
     });
   }
 
-  _renderCockpitTrades(decision, trades, risk) {
+  _renderCockpitTrades(decision, journal, stocks) {
     const rows = [];
     if (decision?.symbol && decision?.entry) {
       rows.push({
@@ -967,17 +890,29 @@ class UnifiedCockpitApp {
         sub: `${decision.qty_shares || 0} sh`,
       });
     }
-    (trades || []).slice(0, 6).forEach((t) => {
-      const mtm = t.status === "OPEN" ? t.unrealized_pnl_inr : t.net_pnl_inr;
+    (journal || []).slice(0, 3).forEach((j) => {
       rows.push({
-        pill: `${t.side} ${t.status === "OPEN" ? "OPEN" : "DONE"}`,
-        tone: t.status === "OPEN" ? "amber" : (mtm >= 0 ? "green" : "red"),
-        title: `${t.symbol} · ${t.qty} sh (PAPER)`,
-        detail: `SL ₹${t.current_sl} ${t.breakeven_moved ? "(1R BE)" : ""} · T1 ₹${t.target_1}`,
-        px: fmtINR(t.ltp || t.entry_price),
-        sub: fmtINR(mtm, true),
+        pill: `${j.direction} LOG`,
+        tone: j.direction === "LONG" ? "green" : "red",
+        title: `${j.symbol} · ${j.strategy || "CONFLUENCE"}`,
+        detail: `SL ₹${j.stop_loss} · T1 ₹${j.target_1} · R:R 1:${j.risk_reward}`,
+        px: fmtINR(j.entry_price),
+        sub: `${j.confidence ?? 0}% CONF`,
       });
     });
+    if (rows.length < 4) {
+      (stocks || []).slice(0, 4).forEach((s) => {
+        if (rows.length >= 4) return;
+        rows.push({
+          pill: s.pct_change >= 0 ? "SCAN BULL" : "SCAN BEAR",
+          tone: s.pct_change >= 0 ? "green" : "red",
+          title: `${s.symbol} · ${s.setup || "NSE CASH"}`,
+          detail: `RelVol ${Number(s.vol_surge || 0).toFixed(2)}x · ATR ₹${s.atr_14 ?? 0} · RSI ${s.rsi_14 ?? 50}`,
+          px: fmtINR(s.ltp),
+          sub: fmtPct(s.pct_change),
+        });
+      });
+    }
 
     $("live-trades-list").innerHTML = rows.length
       ? rows
@@ -996,41 +931,61 @@ class UnifiedCockpitApp {
         </div>`
           )
           .join("")
-      : `<div class="empty-msg">No open signals or paper trades yet.</div>`;
+      : `<div class="empty-msg">Waiting for live NSE cash confluence signals...</div>`;
   }
 
-  _renderPaperPositions(trades, risk) {
-    $("ord-avail-margin").textContent = `AVAIL CASH: ${fmtINR(risk.available_capital_inr ?? 100000).replace(".00", "")}`;
-    const mtmEl = $("pos-total-mtm");
-    mtmEl.textContent = `OPEN MTM: ${fmtINR(risk.unrealized_mtm_inr ?? 0, true)}`;
-    mtmEl.className = `mono-id ${(risk.unrealized_mtm_inr ?? 0) >= 0 ? "green" : "red"}`;
+  _renderSetupLevelsAndRules(analysis, decision, ind, risk) {
+    $("ord-avail-margin").textContent = `CAPITAL: ${fmtINR(risk.capital_inr ?? 100000).replace(".00", "")}`;
+    const hdrEl = $("pos-total-mtm");
+    const sym = analysis.symbol || "RELIANCE";
+    hdrEl.textContent = `${sym} ATR: ₹${ind.atr ?? "—"}`;
+    hdrEl.className = "mono-id cyan";
 
     const listEl = $("positions-list");
-    if (!trades.length) {
-      listEl.innerHTML = `<div class="pos-empty">No paper positions recorded yet.</div>`;
-      return;
-    }
-    listEl.innerHTML = trades
-      .map((t) => {
-        const pnl = t.status === "OPEN" ? (t.unrealized_pnl_inr ?? 0) : (t.net_pnl_inr ?? 0);
-        const cls = pnl >= 0 ? "green" : "red";
-        return `
+    const cards = [];
+    if (decision?.trailing_rules?.length) {
+      decision.trailing_rules.forEach((rule, idx) => {
+        cards.push(`
         <div class="pos-row">
           <div>
-            <strong>${esc(t.symbol)}</strong>
-            <span class="badge ${t.side === "LONG" ? "badge-green" : "badge-red"}">${esc(t.side)} ${t.qty}</span>
-            <span class="badge badge-amber">SIMULATED</span>
-            <div class="mono-id">Entry ${fmtINR(t.entry_price)} → LTP ${fmtINR(t.ltp || t.entry_price)} | SL ₹${t.current_sl}${t.breakeven_moved ? " (1R BE)" : ""} | Fees ₹${t.charges_inr}</div>
+            <strong>TRAILING RULE #${idx + 1}</strong>
+            <span class="badge badge-cyan">RISK GUARD</span>
+            <div class="mono-id">${esc(rule)}</div>
           </div>
-          <div class="${cls}"><strong>${fmtINR(pnl, true)}</strong><div>${esc(t.status)}</div></div>
-          <div>${t.status === "OPEN" ? `<button type="button" class="mini-btn red-btn" data-exit-id="${t.id}">EXIT</button>` : "—"}</div>
-        </div>`;
-      })
-      .join("");
-
-    listEl.querySelectorAll("[data-exit-id]").forEach((btn) => {
-      btn.addEventListener("click", () => this._squareoffPosition(Number(btn.dataset.exitId)));
+          <div class="cyan"><strong>${decision.rr ? `1:${decision.rr}` : "—"}</strong></div>
+          <div><span class="badge badge-green">LIVE</span></div>
+        </div>`);
+      });
+    }
+    if (ind?.ltp) {
+      const vp = ind.volume_profile || {};
+      cards.push(`
+      <div class="pos-row">
+        <div>
+          <strong>${esc(sym)} KEY LEVELS</strong>
+          <span class="badge badge-amber">CPR + ORB + POC</span>
+          <div class="mono-id">VWAP ₹${ind.vwap ?? "—"} · ORB ₹${ind.orb_low ?? "—"}–₹${ind.orb_high ?? "—"} · POC ₹${vp.poc ?? "—"}</div>
+        </div>
+        <div class="green"><strong>PDH ₹${ind.pdh ?? "—"}</strong><div>PDL ₹${ind.pdl ?? "—"}</div></div>
+        <div><span class="badge badge-cyan">${esc(analysis.timeframe || "5m")}</span></div>
+      </div>`);
+    }
+    (analysis.smc_zones || []).slice(0, 3).forEach((z) => {
+      cards.push(`
+      <div class="pos-row">
+        <div>
+          <strong>${esc(z.kind)} · ${esc(z.label)}</strong>
+          <span class="badge ${z.direction === "BULLISH" ? "badge-green" : "badge-red"}">${esc(z.direction)}</span>
+          <div class="mono-id">Zone ₹${z.low} – ₹${z.high}</div>
+        </div>
+        <div class="${z.direction === "BULLISH" ? "green" : "red"}"><strong>SMC</strong></div>
+        <div><span class="badge badge-violet">CHARTED</span></div>
+      </div>`);
     });
+
+    listEl.innerHTML = cards.length
+      ? cards.join("")
+      : `<div class="pos-empty">Select a stock to inspect trailing SL rules &amp; real SMC levels.</div>`;
   }
 
   _renderNewsList(news) {

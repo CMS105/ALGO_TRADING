@@ -84,7 +84,7 @@ SYMBOL_ALIASES: Dict[str, str] = {
 @dataclass
 class TradingConfig:
     ALLOW_LIVE_ORDERS: bool = os.getenv("ALLOW_LIVE_ORDERS", "false").strip().lower() == "true"
-    TRADING_MODE: str = "LIVE_ARMED" if ALLOW_LIVE_ORDERS else os.getenv("TRADING_MODE", "PAPER")
+    TRADING_MODE: str = "LIVE_ARMED" if ALLOW_LIVE_ORDERS else os.getenv("TRADING_MODE", "DECISION_SUPPORT")
     AUTO_EXECUTE: bool = False  # Hard guard: decision-support only, no auto-execution
     SEGMENT: str = "NSE_CASH_EQ"
     CAPITAL_INR: float = float(os.getenv("CAPITAL_INR", "100000"))

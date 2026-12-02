@@ -24,7 +24,7 @@
             <span class="brand-sub">CASH INTRADAY 8-AGENT COCKPIT</span>
           </div>
           <div class="brand-tags">
-            NSE CASH EQ ONLY (NO F&amp;O) · VWAP + SMC + PATTERNS · PAPER MODE DEFAULT
+            NSE CASH EQ ONLY (NO F&amp;O) · REAL YFINANCE + RSS DATA · VWAP + SMC + PATTERNS
           </div>
         </div>
       </div>
@@ -34,7 +34,6 @@
         <button type="button" class="view-btn" data-view="chart">TECH · SMC CHART</button>
         <button type="button" class="view-btn" data-view="desk">PLANNER · DESK · NEWS</button>
         <button type="button" class="view-btn" data-view="journal">BACKTEST · JOURNAL</button>
-        <button type="button" class="view-btn exp-tab" data-view="experimental" title="Collapsed legacy derivatives simulation (OFF by default)">EXP (DERIV · SIM)</button>
       </nav>
 
       <div class="symbol-switcher-wrap">
@@ -76,12 +75,12 @@
       </div>
 
       <div class="top-controls">
-        <button type="button" id="btn-quick-order" class="ctrl-btn cyan-btn">ORDER DESK</button>
+        <button type="button" id="btn-quick-order" class="ctrl-btn cyan-btn">RISK DESK</button>
         <button type="button" id="btn-run-planner-top" class="ctrl-btn accent">PLAN TOP 5</button>
         <button type="button" id="btn-sync-news-top" class="ctrl-btn">SYNC NEWS</button>
         <div class="clock-box">
           <span id="hdr-clock">--:--:-- IST</span>
-          <span class="live-pill" id="live-pill"><span class="pulse-dot"></span> PAPER · SIM</span>
+          <span class="live-pill" id="live-pill"><span class="pulse-dot"></span> REAL DATA</span>
         </div>
       </div>
     </header>
@@ -91,12 +90,12 @@
       <div class="rb-left">
         <span class="badge badge-cyan" id="rb-window-badge">SYNCING RISK</span>
         <span class="rb-item">MAX RISK/TRADE: <strong class="cyan" id="rb-max-risk">1% (₹1,000)</strong></span>
-        <span class="rb-item">TRADES TODAY: <strong id="rb-trades">0/3</strong></span>
-        <span class="rb-item">DAILY REALIZED P&amp;L: <strong id="rb-pnl">₹0.00</strong> <span class="mono-id" id="rb-loss-cap">(CAP -₹2,500)</span></span>
+        <span class="rb-item">SIGNALS TODAY: <strong id="rb-trades">0/3</strong></span>
+        <span class="rb-item">DAILY JOURNAL R: <strong id="rb-pnl">₹0.00</strong> <span class="mono-id" id="rb-loss-cap">(CAP -₹2,500)</span></span>
         <span class="rb-item">EXIT GUARD: <strong class="amber">15:10 IST</strong></span>
       </div>
       <div class="rb-right">
-        <span class="rb-veto-text" id="rb-veto-msg">Risk Veto Gate Active · Anti-chasing &gt;2.5 ATR · Charges &lt;=10% Profit · No live auto-execution</span>
+        <span class="rb-veto-text" id="rb-veto-msg">Risk Veto Gate Active · Anti-chasing &gt;2.5 ATR · Charges &lt;=10% Profit · Decision-support only</span>
       </div>
     </div>
 
@@ -117,24 +116,24 @@
 
     <!-- ═══════════════ VIEW 1: 3D COCKPIT (CASH EQUITY FIRST) ═══════════════ -->
     <main class="grid-cockpit" id="view-cockpit">
-      <!-- ROW 1 LEFT: CAPITAL / PAPER WALLET (SINGLE SOURCE OF TRUTH) -->
+      <!-- ROW 1 LEFT: CAPITAL & RISK BUDGET (SINGLE SOURCE OF TRUTH) -->
       <section class="card card-wallet">
         <div class="card-head">
-          <span class="card-title">CAPITAL / PAPER WALLET</span>
+          <span class="card-title">CAPITAL &amp; RISK BUDGET</span>
           <span class="mono-id" id="wallet-mode-label">NSE EQ · 1X CASH</span>
-          <span class="badge badge-amber" id="wallet-sim-badge">SIMULATED · PAPER</span>
+          <span class="badge badge-cyan" id="wallet-sim-badge">REAL DATA</span>
         </div>
         <div class="wallet-pnl-row">
-          <div class="pnl-label">SESSION NET P&amp;L (AFTER CHARGES)</div>
-          <div class="pnl-value" id="wallet-pnl">₹0.00</div>
+          <div class="pnl-label">MAX 1% RISK PER SETUP</div>
+          <div class="pnl-value cyan" id="wallet-pnl">₹1,000.00</div>
         </div>
         <div class="wallet-subgrid">
-          <div><span class="sub-k">CAPITAL</span><span class="sub-v" id="w-capital">₹1,00,000</span></div>
-          <div><span class="sub-k">OPEN USED</span><span class="sub-v" id="w-used">₹0</span></div>
-          <div><span class="sub-k">TRADES TODAY</span><span class="sub-v cyan" id="w-trades">0/3</span></div>
-          <div><span class="sub-k">WIN RATE</span><span class="sub-v" id="w-winrate">—</span></div>
-          <div><span class="sub-k">CLOSED W/L</span><span class="sub-v" id="w-wl">0 / 0</span></div>
-          <div><span class="sub-k">UNREALIZED MTM</span><span class="sub-v" id="w-mtm">₹0.00</span></div>
+          <div><span class="sub-k">BASE CAPITAL</span><span class="sub-v" id="w-capital">₹1,00,000</span></div>
+          <div><span class="sub-k">DAILY LOSS CAP</span><span class="sub-v" id="w-used">-₹2,500</span></div>
+          <div><span class="sub-k">SIGNALS TODAY</span><span class="sub-v cyan" id="w-trades">0/3</span></div>
+          <div><span class="sub-k">SIGNAL WIN RATE</span><span class="sub-v" id="w-winrate">—</span></div>
+          <div><span class="sub-k">RESOLVED W/L</span><span class="sub-v" id="w-wl">0 / 0</span></div>
+          <div><span class="sub-k">SIGNALS LOGGED</span><span class="sub-v" id="w-mtm">0</span></div>
         </div>
       </section>
 
@@ -200,18 +199,18 @@
           </section>
         </div>
 
-        <!-- LIVE SIGNALS & PAPER EXECUTIONS (linked by Bezier threads to 3D WATCHLIST TOPOLOGY) -->
+        <!-- LIVE CONFLUENCE SIGNALS & SCANNER TRIGGERS (linked by Bezier threads to 3D WATCHLIST TOPOLOGY) -->
         <section class="card card-live-trades" id="card-live-trades">
           <div class="card-head">
-            <span class="card-title">CONFLUENCE TICKET &amp; PAPER FILLS</span>
-            <span class="badge badge-amber" id="lt-mode-badge">PAPER · SIMULATED</span>
+            <span class="card-title">LIVE CONFLUENCE SIGNALS</span>
+            <span class="badge badge-cyan" id="lt-mode-badge">&ge;4/6 + RISK OK</span>
           </div>
           <div class="cockpit-ticket-strip" id="cockpit-ticket-strip">
             <span>ENTRY <strong id="ct-entry">—</strong></span>
             <span>SL <strong class="red" id="ct-sl">—</strong></span>
             <span>T1 <strong class="green" id="ct-t1">—</strong></span>
             <span>QTY <strong class="cyan" id="ct-qty">—</strong></span>
-            <button type="button" class="mini-btn accent" id="btn-cockpit-paper" disabled>LOG PAPER</button>
+            <button type="button" class="mini-btn accent" id="btn-cockpit-paper">VIEW CHART</button>
           </div>
           <div class="trades-list" id="live-trades-list">
             <div class="skeleton-line"></div>
@@ -258,7 +257,7 @@
           <div class="hud-stat"><span class="hk">RELVOL &times; ATR</span><span class="hv cyan" id="hud-rel-atr">—</span></div>
           <div class="hud-stat"><span class="hk">RISK VETO</span><span class="hv green" id="hud-risk-state">—</span></div>
           <div class="hud-stat"><span class="hk">TOP PLANNER PICK</span><span class="hv amber" id="hud-top-plan">—</span></div>
-          <div class="hud-stat"><span class="hk">PAPER SESSION P&amp;L</span><span class="hv" id="hud-session-pnl">₹0.00</span></div>
+          <div class="hud-stat"><span class="hk">CANDIDATE R:R</span><span class="hv" id="hud-session-pnl">—</span></div>
         </div>
       </section>
 
@@ -364,7 +363,7 @@
         </div>
 
         <div class="chart-ticket-btns">
-          <button type="button" id="btn-log-paper" class="ctrl-btn accent" disabled>LOG PAPER TRADE</button>
+          <button type="button" id="btn-log-paper" class="ctrl-btn accent">VALIDATE SETUP</button>
           <button type="button" id="btn-alert-signal" class="ctrl-btn cyan-btn">NOTIFY TG/WA</button>
         </div>
 
@@ -491,20 +490,20 @@
 
         <section class="card desk-order-ticket">
           <div class="card-head">
-            <span class="card-title">CASH ORDER TERMINAL</span>
+            <span class="card-title">RISK &amp; POSITION SIZING VALIDATOR</span>
             <div class="desk-head-actions">
-              <span class="badge badge-amber" id="ord-mode-badge">PAPER · SIMULATED</span>
-              <span class="mono-id" id="ord-avail-margin">AVAIL CASH: ₹1,00,000</span>
+              <span class="badge badge-cyan" id="ord-mode-badge">DECISION SUPPORT</span>
+              <span class="mono-id" id="ord-avail-margin">CAPITAL: ₹1,00,000</span>
             </div>
           </div>
 
           <div class="live-disabled-note" id="ord-live-note">
-            Live broker routing disabled (`ALLOW_LIVE_ORDERS=false`). All fills run through Paper Portfolio &amp; Risk Veto Gate.
+            Live Risk Agent sizing &amp; cost validation against real NSE prices. No auto-execution.
           </div>
 
           <div class="side-toggle">
-            <button type="button" class="side-btn buy active" id="btn-side-buy">BUY (LONG)</button>
-            <button type="button" class="side-btn sell" id="btn-side-sell">SELL (SHORT)</button>
+            <button type="button" class="side-btn buy active" id="btn-side-buy">LONG SETUP</button>
+            <button type="button" class="side-btn sell" id="btn-side-sell">SHORT SETUP</button>
           </div>
 
           <div class="order-form-grid">
@@ -513,17 +512,16 @@
               <input type="text" id="ord-symbol" value="RELIANCE" />
             </div>
             <div class="form-field">
-              <label for="ord-exec-mode">MODE</label>
+              <label for="ord-exec-mode">SEGMENT</label>
               <select id="ord-exec-mode">
-                <option value="PAPER" selected>PAPER (SIMULATED)</option>
-                <option value="LIVE" id="opt-live-mode" disabled>LIVE (DISABLED IN ENV)</option>
+                <option value="DECISION_SUPPORT" selected>NSE CASH EQ (1X)</option>
               </select>
             </div>
             <div class="form-field">
-              <label for="ord-type">ORDER TYPE</label>
+              <label for="ord-type">SETUP TYPE</label>
               <select id="ord-type">
-                <option value="MARKET" selected>MARKET</option>
-                <option value="LIMIT">LIMIT</option>
+                <option value="MARKET" selected>SPOT ENTRY</option>
+                <option value="LIMIT">PULLBACK LIMIT</option>
               </select>
             </div>
             <div class="form-field">
@@ -555,20 +553,19 @@
             <span>R:R <strong id="ord-rr" class="green">—</strong></span>
           </div>
 
-          <button type="button" class="place-order-btn buy" id="btn-submit-order">SUBMIT PAPER BUY (RISK VETOED)</button>
+          <button type="button" class="place-order-btn buy" id="btn-submit-order">VALIDATE LONG WITH RISK AGENT</button>
           <div class="order-toast" id="order-toast"></div>
         </section>
 
         <section class="card desk-positions-card">
           <div class="card-head">
-            <span class="card-title">OPEN PAPER POSITIONS &amp; TRAILING SL</span>
+            <span class="card-title">KEY SMC LEVELS &amp; TRAILING SL RULES</span>
             <div class="desk-head-actions">
-              <span class="mono-id" id="pos-total-mtm">MTM: ₹0.00</span>
-              <button type="button" class="mini-btn red-btn" id="btn-squareoff-all">SQUARE OFF ALL</button>
+              <span class="mono-id" id="pos-total-mtm">ATR TRAIL: ACTIVE</span>
             </div>
           </div>
           <div class="positions-list" id="positions-list">
-            <div class="pos-empty">No open paper positions.</div>
+            <div class="pos-empty">Select a stock to inspect key levels &amp; trailing stop rules.</div>
           </div>
         </section>
       </div>
@@ -708,64 +705,13 @@
       </div>
     </main>
 
-    <!-- ═══════════════ VIEW 5: EXPERIMENTAL (DERIVATIVES · OFF BY DEFAULT · SIMULATED) ═══════════════ -->
-    <main class="grid-experimental hidden" id="view-experimental">
-      <div class="exp-warning-bar">
-        <span><strong>EXPERIMENTAL DERIVATIVES SANDBOX (NIFTY / 0DTE PAIR LADDER):</strong> Isolated from primary NSE Cash-Equity signals.</span>
-        <span class="badge badge-amber">SIMULATED · SYNTHETIC FEED</span>
-      </div>
-
-      <section class="card exp-controls-card">
-        <div class="card-head">
-          <span class="card-title">INDEX 0DTE PAIR LADDER SIMULATOR</span>
-          <div class="desk-head-actions">
-            <div class="index-switcher" id="exp-index-switcher">
-              <button type="button" class="idx-btn exp-idx active" data-idx="NIFTY">NIFTY</button>
-              <button type="button" class="idx-btn exp-idx" data-idx="BANKNIFTY">BANKNIFTY</button>
-              <button type="button" class="idx-btn exp-idx" data-idx="SENSEX">SENSEX</button>
-              <button type="button" class="idx-btn exp-idx" data-idx="FINNIFTY">FINNIFTY</button>
-            </div>
-            <label class="mono-id">CAP ₹<input type="number" id="exp-input-cap" value="50" min="15" max="300" class="mini-num-inp" /></label>
-            <label class="mono-id">SHRINK k<input type="number" id="exp-input-k" value="15" min="1" max="60" class="mini-num-inp" /></label>
-            <button type="button" class="mini-btn accent" id="exp-btn-step">STEP SIM CYCLE</button>
-            <button type="button" class="mini-btn red-btn" id="exp-btn-reset">RESET SIM</button>
-          </div>
-        </div>
-
-        <div class="exp-grid">
-          <div class="exp-box">
-            <div class="card-subbar">SYNTHETIC PAIR TELEMETRY <span class="badge badge-amber">SIMULATED</span></div>
-            <div class="signal-metrics-grid">
-              <div><span class="sub-k">INDEX SPOT</span><span class="sub-v" id="exp-spot">—</span></div>
-              <div><span class="sub-k">INDIA VIX</span><span class="sub-v" id="exp-vix">—</span></div>
-              <div><span class="sub-k">MATCHED LOTS</span><span class="sub-v green" id="exp-matched">—</span></div>
-              <div><span class="sub-k">AVG PAIR COST</span><span class="sub-v" id="exp-paircost">—</span></div>
-              <div><span class="sub-k">LOCKED ARB</span><span class="sub-v green" id="exp-locked">—</span></div>
-              <div><span class="sub-k">RESIDUAL</span><span class="sub-v amber" id="exp-residual">—</span></div>
-              <div><span class="sub-k">BAYES P</span><span class="sub-v cyan" id="exp-bayes-p">—</span></div>
-              <div><span class="sub-k">ACTION</span><span class="sub-v" id="exp-bayes-act">—</span></div>
-            </div>
-            <div class="card-subbar">MONTE CARLO SYNTHETIC PATHS <span class="badge badge-amber">SIMULATED</span></div>
-            <div class="exp-mc-wrap"><canvas id="canvas-exp-mc"></canvas></div>
-          </div>
-
-          <div class="exp-box">
-            <div class="card-subbar">SIMULATED LADDER EXECUTIONS &amp; TRACE</div>
-            <div class="trace-list" id="exp-trace-list">
-              <div class="pos-empty">Click "STEP SIM CYCLE" to run a single simulated 0DTE ladder cycle on demand.</div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </main>
-
     <!-- ═══════════════ AGENT STATUS STRIP (ALL 8 AGENTS) ═══════════════ -->
     <div class="agent-status-strip" id="agent-status-strip" aria-label="8-Agent Live Runtime Status"></div>
 
     <!-- ═══════════════ FOOTER (MANDATORY DISCLAIMER) ═══════════════ -->
     <footer class="bottom-bar">
       <span>NSE CASH-SEGMENT INTRADAY ASSISTANT (NO F&amp;O) · YFINANCE + PUBLIC SCRAPE + RSS</span>
-      <span id="ftr-pnl">SESSION P&amp;L ₹0.00 (PAPER · SIMULATED)</span>
+      <span id="ftr-pnl">REAL NSE CASH FEED · YFINANCE + RSS + NSE/BSE</span>
       <span>Decision-support only. Not financial advice.</span>
     </footer>
   </div>
@@ -776,9 +722,8 @@
     <button type="button" class="mob-btn" data-view="chart">CHART</button>
     <button type="button" class="mob-btn" data-view="desk">DESK</button>
     <button type="button" class="mob-btn" data-view="journal">JOURNAL</button>
-    <button type="button" class="mob-btn" data-view="experimental">EXP</button>
   </nav>
 
-  <script type="module" src="/app.js?v=cyber1"></script>
+  <script type="module" src="/app.js?v=cyber2"></script>
 </body>
 </html>

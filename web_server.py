@@ -1,8 +1,7 @@
 """
-web_server.py — Unified FastAPI Cockpit Server (Cash-Equity Intraday First).
+web_server.py — Unified FastAPI Cockpit Server (Real-Data Cash-Equity Intraday).
 Bridges the 8-Agent NSE Cash-Segment backend behind the preserved
-NSE-QUANT 3D Neural Cockpit frontend, while isolating legacy options/pair-ladder
-simulation behind /api/derivatives/* (off by default).
+NSE-QUANT 3D Neural Cockpit frontend (pure decision-support, zero synthetic/paper simulation).
 
 Run locally or on Render (render.yaml):
     python -u web_server.py
@@ -23,11 +22,9 @@ from pydantic import BaseModel
 import uvicorn
 
 from config import BASE_DIR, settings
-from engine.experimental_derivatives import ExperimentalDerivativesEngine
 from engine.orchestrator import MultiAgentOrchestrator
 
 ORCH = MultiAgentOrchestrator()
-EXP_DERIV = ExperimentalDerivativesEngine()
 WEB_DIR = os.path.join(BASE_DIR, "web")
 
 # Explicit MIME types for 3D WebGL assets on Linux containers (e.g., Render)
@@ -64,7 +61,7 @@ async def _no_store_ui_assets(request, call_next):
     return response
 
 
-class UnifiedOrderRequest(BaseModel):
+class RiskEvaluateRequest(BaseModel):
     symbol: str
     side: str                       # BUY | SELL | LONG | SHORT
     entry_price: Optional[float] = None
@@ -76,15 +73,7 @@ class UnifiedOrderRequest(BaseModel):
     qty: Optional[int] = None
     requested_qty: Optional[int] = None
     atr: Optional[float] = None
-    strategy: str = "MANUAL_DESK"
-    product: str = "MIS"
-    order_type: str = "MARKET"
-    execution_mode: str = "PAPER"   # PAPER (default) | LIVE (gated by ALLOW_LIVE_ORDERS env)
-
-
-class SquareOffRequest(BaseModel):
-    trade_id: Optional[int] = None
-    order_id: Optional[int] = None
+    strategy: str = "MANUAL_RISK_CHECK"
 
 
 class AlertTestRequest(BaseModel):
@@ -191,15 +180,9 @@ def run_backtest(symbol: Optional[str] = None):
     return {"ok": True, "result": res, "scoreboard": ORCH.storage.get_strategy_stats(), "state": ORCH.get_dashboard_state()}
 
 
-@app.post("/api/order")
-@app.post("/api/paper/order")
-def place_order(req: UnifiedOrderRequest):
-    if req.execution_mode.upper() == "LIVE" and not settings.trading.ALLOW_LIVE_ORDERS:
-        return {
-            "ok": False,
-            "error": "LIVE ORDER BLOCKED: Live order placement is disabled (ALLOW_LIVE_ORDERS=false). Running in PAPER mode.",
-        }
-
+@app.post("/api/risk/evaluate")
+def evaluate_risk_setup(req: RiskEvaluateRequest):
+    """Pure read-only Risk Agent & Position Sizing validator against live NSE cash quotes."""
     sym = req.symbol.strip().upper().replace(".NS", "")
     entry = float(req.entry_price or req.price or 0.0)
     if entry <= 0:
@@ -225,58 +208,42 @@ def place_order(req: UnifiedOrderRequest):
         dist = max(0.5, abs(entry - sl))
         t2 = round(entry + 3.0 * dist if side_norm == "LONG" else max(0.5, entry - 3.0 * dist), 2)
 
+    daily = ORCH._compute_real_daily_risk()
     req_qty = req.requested_qty if req.requested_qty is not None else req.qty
-    out = ORCH.paper_trader.open_paper_trade(
+    risk_res = ORCH.risk_agent.evaluate_trade(
         symbol=sym,
-        side=side_norm,
+        direction=side_norm,
         entry_price=entry,
         stop_loss=sl,
         target_1=t1,
-        target_2=t2,
         atr=atr,
-        strategy=req.strategy,
-        enforce_time_rules=False,
         requested_qty=req_qty,
+        trades_today=daily["trades_today"],
+        daily_pnl_inr=daily["daily_realized_pnl_inr"],
+        enforce_time_rules=False,
     )
-    ORCH.broadcast_state()
-    if not out.get("ok"):
-        return {**out, "state": ORCH.get_dashboard_state()}
-    return {**out, "order": {"order_id": out["trade_id"], "entry_price": entry, "symbol": sym}, "state": ORCH.get_dashboard_state()}
-
-
-@app.post("/api/squareoff")
-def squareoff(req: Optional[SquareOffRequest] = None):
-    tid = None
-    if req is not None:
-        tid = req.trade_id if req.trade_id is not None else req.order_id
-    if tid is not None:
-        return close_paper_order(tid)
-
-    open_trades = ORCH.storage.get_paper_trades(status="OPEN")
-    if not open_trades:
-        return {"ok": False, "error": "No open paper positions to close.", "state": ORCH.get_dashboard_state()}
-    total_net = 0.0
-    for t in open_trades:
-        sym = t["symbol"]
-        ltp = (ORCH.latest_quotes.get(sym) or ORCH.market_adapter.get_quote(sym)).get("ltp") or t["entry_price"]
-        res = ORCH.paper_trader.close_manual(t["id"], exit_price=ltp)
-        if res.get("ok"):
-            total_net += float(res.get("net_pnl_inr", 0.0))
-    ORCH.broadcast_state()
-    return {"ok": True, "closed_pnl": round(total_net, 2), "state": ORCH.get_dashboard_state()}
-
-
-@app.post("/api/paper/close/{trade_id}")
-def close_paper_order(trade_id: int, exit_price: Optional[float] = None):
-    if exit_price is None:
-        trades = ORCH.storage.get_paper_trades(status="OPEN")
-        t = next((x for x in trades if x["id"] == trade_id), None)
-        if t:
-            q = ORCH.latest_quotes.get(t["symbol"]) or ORCH.market_adapter.get_quote(t["symbol"])
-            exit_price = q.get("ltp") or t["entry_price"]
-    res = ORCH.paper_trader.close_manual(trade_id, exit_price=exit_price)
-    ORCH.broadcast_state()
-    return {**res, "closed_pnl": res.get("net_pnl_inr", 0.0), "state": ORCH.get_dashboard_state()}
+    data = dict(risk_res.data)
+    data["rr"] = round(abs(t1 - entry) / max(0.01, abs(entry - sl)), 2)
+    if not data.get("approved"):
+        return {
+            "ok": False,
+            "error": "; ".join(data.get("veto_reasons") or ["Risk Agent rejected setup."]),
+            "evaluation": data,
+            "state": ORCH.get_dashboard_state(),
+        }
+    return {
+        "ok": True,
+        "symbol": sym,
+        "side": side_norm,
+        "entry": entry,
+        "sl": sl,
+        "t1": t1,
+        "t2": t2,
+        "qty": data["position_size_shares"],
+        "charges_inr": data["estimated_brokerage_taxes"],
+        "evaluation": data,
+        "state": ORCH.get_dashboard_state(),
+    }
 
 
 @app.post("/api/alerts/send")
@@ -285,18 +252,6 @@ def send_alert(req: AlertTestRequest):
     outcomes = ORCH.alerts.broadcast(req.message, symbol=req.symbol, channels=ch)
     ORCH.broadcast_state()
     return {"ok": True, "outcomes": outcomes, "alerts": ORCH.storage.get_alerts(limit=25), "state": ORCH.get_dashboard_state()}
-
-
-@app.get("/api/derivatives/state")
-def derivatives_state(step: str = Query("0")):
-    if step == "1":
-        return EXP_DERIV.step_once(force=False)
-    return EXP_DERIV.get_state()
-
-
-@app.post("/api/derivatives/control")
-def derivatives_control(body: dict):
-    return {"ok": True, "state": EXP_DERIV.control(body)}
 
 
 @app.get("/api/stream")

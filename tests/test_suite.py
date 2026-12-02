@@ -27,7 +27,6 @@ from agents.smc_agent import SMCAgent
 from agents.technical_agent import TechnicalAgent, analyze_timeframe
 from config import AlertConfig
 from core.storage import AssistantStorage, IST
-from engine.paper_trader import PaperTradeManager
 
 
 def _make_synthetic_ohlcv(bars: int = 120, trend: float = 0.35, start_price: float = 1000.0) -> pd.DataFrame:
@@ -289,16 +288,11 @@ def test_agent7_confluence_and_agent8_backtest(tmp_storage):
     bt_res = bt.run_all_backtests(["RELIANCE"])
     assert len(bt_res.data["scoreboard"]) == 4
 
-    # Paper trader 1R breakeven movement check
-    alerts = AlertDispatcher(AlertConfig(), tmp_storage)
-    pm = PaperTradeManager(tmp_storage, risk, alerts)
-    opened = pm.open_paper_trade("BEL", "LONG", 100.0, 95.0, 110.0, 115.0, atr=3.0)
-    assert opened["ok"] is True
-    # Move price to 105.5 (+1.1R) -> SL moves to breakeven 100.0
-    ev = pm.mark_to_market_and_trail({"BEL": {"ltp": 105.5}}, {"BEL": 3.0})
-    assert any("1R" in e for e in ev)
-    open_row = tmp_storage.get_paper_trades(status="OPEN")[0]
-    assert float(open_row["current_sl"]) == 100.0
+    # Trailing stop rules returned in RiskAgent evaluation
+    ok_dt = datetime.datetime(2026, 12, 2, 10, 30, tzinfo=IST)
+    r_ok = risk.evaluate_trade("BEL", "LONG", 100.0, 95.0, 112.0, atr=3.0, now_ist=ok_dt)
+    assert r_ok.data["approved"] is True
+    assert any("1R Rule" in r for r in r_ok.data["trailing_rules"])
 
 
 def test_gap_verification_and_manual_qty_veto(tmp_storage):
@@ -353,25 +347,31 @@ def test_fastapi_endpoints():
     r_dash = client.get("/api/dashboard")
     assert r_dash.status_code == 200
     body = r_dash.json()
-    assert body["mode"] == "PAPER"
+    assert body["mode"] == "DECISION_SUPPORT"
+    assert body["simulated_paper"] is False
     assert body["live_orders_enabled"] is False
     assert "risk_banner" in body
     assert len(body["agent_status"]) == 8
 
-    # Live orders blocked when ALLOW_LIVE_ORDERS=false
-    r_live = client.post("/api/order", json={"symbol": "RELIANCE", "side": "BUY", "price": 1350.0, "stop_loss": 1340.0, "target": 1375.0, "execution_mode": "LIVE"})
-    assert r_live.status_code == 200
-    assert r_live.json()["ok"] is False
-    assert "LIVE ORDER BLOCKED" in r_live.json()["error"]
+    # Simulated derivatives & paper order routes are completely removed
+    assert client.get("/api/derivatives/state").status_code == 404
+    assert client.post("/api/order", json={"symbol": "RELIANCE", "side": "BUY"}).status_code in (404, 405)
 
-    # Experimental derivatives endpoint stays marked SIMULATED and control does not deadlock
-    r_exp = client.get("/api/derivatives/state")
-    assert r_exp.status_code == 200
-    assert r_exp.json()["simulated"] is True
-    r_exp_ctrl = client.post("/api/derivatives/control", json={"action": "force_cycle"})
-    assert r_exp_ctrl.status_code == 200
-    assert r_exp_ctrl.json()["ok"] is True
-    assert len(r_exp_ctrl.json()["state"]["decision_trace"]) >= 1
+    # Read-only Risk Agent evaluation & sizing endpoint
+    r_eval = client.post(
+        "/api/risk/evaluate",
+        json={"symbol": "RELIANCE", "side": "LONG", "price": 1350.0, "stop_loss": 1340.0, "target": 1375.0},
+    )
+    assert r_eval.status_code == 200
+    assert r_eval.json()["ok"] is True
+    assert r_eval.json()["qty"] >= 1
+
+    r_veto = client.post(
+        "/api/risk/evaluate",
+        json={"symbol": "RELIANCE", "side": "LONG", "price": 1350.0, "stop_loss": 1340.0, "target": 1375.0, "requested_qty": 500},
+    )
+    assert r_veto.status_code == 200
+    assert r_veto.json()["ok"] is False
 
     r_al = client.post("/api/alerts/send", json={"channel": "BOTH", "symbol": "TCS", "message": "Test msg"})
     assert r_al.status_code == 200

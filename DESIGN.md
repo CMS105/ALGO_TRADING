@@ -25,30 +25,30 @@ High-density dark cybernetic mission-control cockpit (`#03060c`–`#07101f` deep
 - **Slate Muted (`#5d7392` / `#3d506b`)**: Field labels, axes, timestamps, and collapsed tab text.
 
 ### Functional States
-- **Signal Emerald (`#10f59d` / `--green`)**: Bullish setups, LONG candles, T1 target, approved status, Paper Buy button, and profit P&L.
-- **Alert Crimson (`#ff3b5c` / `--red`)**: Bearish setups, SHORT candles, stop-loss line, Risk Agent veto lock, Paper Sell button, and live feed badge.
-- **Warning Amber (`#ffb830` / `--amber`)**: VWAP overlay, Paper Simulation pill, POC highlights, active 3D target ring, and experimental warning strip.
+- **Signal Emerald (`#10f59d` / `--green`)**: Bullish setups, LONG candles, T1 target, approved status, and Long Setup selector.
+- **Alert Crimson (`#ff3b5c` / `--red`)**: Bearish setups, SHORT candles, stop-loss line, Risk Agent veto lock, Short Setup selector, and live feed badge.
+- **Warning Amber (`#ffb830` / `--amber`)**: VWAP overlay, caution windows, POC highlights, and active 3D target ring.
 - **Amethyst (`#a78bfa` / `--violet`)**: Secondary EMA-21 average and bearish FVG zone fill.
 
 ## 3. Typography Rules
 
-- **JetBrains Mono (`'JetBrains Mono', 'Cascadia Mono', 'Fira Code', 'Consolas', monospace`, `tabular-nums`)**: Unified terminal font family across headers (`12.5px`, `800` weight), hero P&L (`20px`, `800` weight), KPIs (`11.5px`), card headers (`9.5px`, `0.09em` tracking), scanner tables (`9.5px`), and micro labels (`7.5px–8.5px`).
+- **JetBrains Mono (`'JetBrains Mono', 'Cascadia Mono', 'Fira Code', 'Consolas', monospace`, `tabular-nums`)**: Unified terminal font family across headers (`12.5px`, `800` weight), hero risk/telemetry figure (`20px`, `800` weight), KPIs (`11.5px`), card headers (`9.5px`, `0.09em` tracking), scanner tables (`9.5px`), and micro labels (`7.5px–8.5px`).
 
 ## 4. Component Stylings
 
-- **Top Command Bar & View Switcher**: Full-width `#07101f`–`#050a14` bar with `NSE` cyan-blue gradient badge, bordered tab switcher (`4px` radius, `#22d3ee`–`#10f59d` active gradient wash), quick NSE symbol bar (`RELIANCE`, `TCS`, `HDFCBANK`, `BEL`, `HAL`, `TATASTEEL`), inline ticker lookup, KPI strip, and `PAPER · SIM` pulse indicator.
+- **Top Command Bar & View Switcher**: Full-width `#07101f`–`#050a14` bar with `NSE` cyan-blue gradient badge, bordered 4-tab switcher (`4px` radius, `#22d3ee`–`#10f59d` active gradient wash), quick NSE symbol bar (`RELIANCE`, `TCS`, `HDFCBANK`, `BEL`, `HAL`, `TATASTEEL`), inline ticker lookup, KPI strip, and `REAL DATA` pulse indicator.
 - **Persistent Risk Veto Banner**: `#08101d` banner with `3px` cyan left accent bar (`#ff3b5c` when locked, `#ffb830` when cautioned) enforcing Risk Agent limits (`1%` risk cap, max `3/day`, `<=2.5 ATR` anti-chasing, `<=10%` cost cap, `15:10 IST` square-off guard).
-- **3D Watchlist Topology Hero**: Two-column WebGL scene (`#09172e` -> `#040811` -> `#02050a` radial backdrop) bordered in `rgba(34, 211, 238, 0.35)` plotting Relative Volume × % Change × ATR pillars, cyan geodesic dome, radar reticle, and Bezier filaments linking Signal/Paper Fills to 3D nodes.
-- **Intraday Chart & Scanner Cards**: Crisp `3px–4px` sharp corners, sticky `#07101f` table headers, `#040912` inputs, and high-contrast Emerald/Crimson split paper execution buttons.
+- **3D Watchlist Topology Hero**: Two-column WebGL scene (`#09172e` -> `#040811` -> `#02050a` radial backdrop) bordered in `rgba(34, 211, 238, 0.35)` plotting Relative Volume × % Change × ATR pillars, cyan geodesic dome, radar reticle, and Bezier filaments linking Live Confluence Signals to 3D nodes.
+- **Intraday Chart & Scanner Cards**: Crisp `3px–4px` sharp corners, sticky `#07101f` table headers, `#040912` inputs, and high-contrast Emerald/Crimson Long/Short Risk Validator controls.
 
 ## 5. Layout Principles
 
-- **Desktop Bento Cockpit (`100vh`)**: Three-column grid (`1.08fr 1.12fr 1.12fr`) across three rows (`118px minmax(0, 1fr) 136px`) housing Paper Wallet, Confluence, Planner Top 5, Technical/SMC micro-cards, Confluence Ticket & Paper Fills, 3D Watchlist Topology, Backtest Guard, Universe Heatmap, Agent Log Console, Journal Accuracy, 8-Agent Status Strip, and `"Decision-support only. Not financial advice."` footer.
-- **Multi-View Tabs & Responsive Mobile (`<= 900px`)**: Switched views (`3D COCKPIT`, `TECH · SMC CHART`, `PLANNER · DESK · NEWS`, `BACKTEST · JOURNAL`, and collapsed `EXP (DERIV · SIM)`) stacking to single column on mobile with fixed 5-tab `.mobile-bottom-nav`.
+- **Desktop Bento Cockpit (`100vh`)**: Three-column grid (`1.08fr 1.12fr 1.12fr`) across three rows (`118px minmax(0, 1fr) 136px`) housing Capital & Risk Budget, Confluence, Planner Top 5, Technical/SMC micro-cards, Live Confluence Signals, 3D Watchlist Topology, Backtest Guard, Universe Heatmap, Agent Log Console, Journal Accuracy, 8-Agent Status Strip, and `"Decision-support only. Not financial advice."` footer.
+- **Multi-View Tabs & Responsive Mobile (`<= 900px`)**: Switched views (`3D COCKPIT`, `TECH · SMC CHART`, `PLANNER · DESK · NEWS`, `BACKTEST · JOURNAL`) stacking to single column on mobile with fixed 4-tab `.mobile-bottom-nav`.
 
 ## 6. Design System Notes for Stitch Generation
 
 - **Atmosphere keywords**: Deep-space cyber cockpit, `#03060c` void, `#0a1528` radial core, electric cyan `#22d3ee` and sky `#38bdf8` wireframes, Emerald `#10f59d` / Crimson `#ff3b5c` signals, monospace `JetBrains Mono` telemetry.
 - **Component prompts**:
-  1. Multi-agent NSE cash-equity 3D trading cockpit on `#03060c` dark radial backdrop with `#07101f` top header, glowing `rgba(34, 211, 238, 0.35)` central Three.js topology orb connected via Bezier curves to Paper Fill rows.
+  1. Multi-agent NSE cash-equity 3D trading cockpit on `#03060c` dark radial backdrop with `#07101f` top header, glowing `rgba(34, 211, 238, 0.35)` central Three.js topology orb connected via Bezier curves to Live Confluence Signals rows.
   2. Intraday Smart Money Concepts (SMC) chart panel displaying candlesticks (`#10f59d`/`#ff3b5c`), amber VWAP (`#ffb830`), cyan ORB levels (`#22d3ee`), Volume Profile histogram, and confluence factor bars.
