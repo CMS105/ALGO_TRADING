@@ -54,6 +54,16 @@ app = FastAPI(
 )
 
 
+@app.middleware("http")
+async def _no_store_ui_assets(request, call_next):
+    response = await call_next(request)
+    path = request.url.path or "/"
+    if path in ("/", "/index.html", "/preview.html") or path.endswith((".css", ".js", ".html")):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
 class UnifiedOrderRequest(BaseModel):
     symbol: str
     side: str                       # BUY | SELL | LONG | SHORT
