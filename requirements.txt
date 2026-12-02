@@ -1,16 +1,27 @@
-# NSE Intraday Quant Pair Ladder Bot — Web & Strategy Dependencies
+# NSE Cash-Equity Multi-Agent Cockpit (merged with Experimental Derivatives Tab)
 # Install with: pip install -r requirements.txt
+
+# Web Server & ASGI
+fastapi>=0.115.0
+uvicorn>=0.32.0
+
+# Free Market Data, RSS & Scraping
+yfinance>=0.2.50
+requests>=2.31.0
+beautifulsoup4>=4.12.0
+lxml>=5.0.0
 
 # Data & Math
 pandas>=2.0.0
 numpy>=1.26.0
 
-# Terminal UI (used by main.py / demo.py)
+# Terminal UI (used by legacy CLI main.py / demo.py)
 rich>=13.7.0
 
-# Runtime & Async
+# Runtime, Logging & Testing
 python-dotenv>=1.0.0
 aiohttp>=3.9.0
 websockets>=12.0
 schedule>=1.2.0
 loguru>=0.7.0
+pytest>=8.0.0

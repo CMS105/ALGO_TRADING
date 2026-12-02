@@ -3,11 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NSE-QUANT // INTRADAY PAIR LADDER — 3D NEURAL COCKPIT</title>
+  <meta name="color-scheme" content="dark" />
+  <title>NSE-QUANT // CASH EQUITY 3D NEURAL COCKPIT</title>
+  <link rel="stylesheet" href="/tokens.css" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <!-- Full-viewport 2D overlay canvas for live Bezier neural threads connecting LIVE TRADES -> 3D NEURAL SHELL -->
+  <!-- Full-viewport 2D overlay canvas for live Bezier threads linking LIVE SIGNALS -> 3D WATCHLIST TOPOLOGY -->
   <canvas id="neural-links-canvas"></canvas>
 
   <div class="cockpit">
@@ -19,290 +21,417 @@
           <div class="brand-title">
             <span class="brand-name">NSE-QUANT</span>
             <span class="brand-sep">//</span>
-            <span class="brand-sub">INTRADAY PAIR LADDER BOT</span>
+            <span class="brand-sub">CASH INTRADAY 8-AGENT COCKPIT</span>
           </div>
           <div class="brand-tags">
-            PAIR LADDER &lt; CAP · ORB + VWAP + SUPERTREND · BAYESIAN SHRINKAGE
+            NSE CASH EQ ONLY (NO F&amp;O) · VWAP + SMC + PATTERNS · PAPER MODE DEFAULT
           </div>
         </div>
       </div>
 
-      <div class="view-tabs" id="view-tabs">
-        <button class="view-btn active" data-view="cockpit">🧠 3D COCKPIT</button>
-        <button class="view-btn" data-view="desk">📈 ORDERS · STOCKS · NEWS</button>
-      </div>
+      <nav class="view-tabs" id="view-tabs" aria-label="Primary Views">
+        <button type="button" class="view-btn active" data-view="cockpit">3D COCKPIT</button>
+        <button type="button" class="view-btn" data-view="chart">TECH · SMC CHART</button>
+        <button type="button" class="view-btn" data-view="desk">PLANNER · DESK · NEWS</button>
+        <button type="button" class="view-btn" data-view="journal">BACKTEST · JOURNAL</button>
+        <button type="button" class="view-btn exp-tab" data-view="experimental" title="Collapsed legacy derivatives simulation (OFF by default)">EXP (DERIV · SIM)</button>
+      </nav>
 
-      <div class="index-switcher" id="index-switcher">
-        <button class="idx-btn active" data-idx="NIFTY">NIFTY</button>
-        <button class="idx-btn" data-idx="BANKNIFTY">BANKNIFTY</button>
-        <button class="idx-btn" data-idx="SENSEX">SENSEX</button>
-        <button class="idx-btn" data-idx="FINNIFTY">FINNIFTY</button>
+      <div class="symbol-switcher-wrap">
+        <div class="index-switcher" id="cash-switcher" aria-label="Quick Cash Symbols">
+          <button type="button" class="idx-btn active" data-sym="RELIANCE">RELIANCE</button>
+          <button type="button" class="idx-btn" data-sym="TCS">TCS</button>
+          <button type="button" class="idx-btn" data-sym="HDFCBANK">HDFCBANK</button>
+          <button type="button" class="idx-btn" data-sym="BEL">BEL</button>
+          <button type="button" class="idx-btn" data-sym="HAL">HAL</button>
+          <button type="button" class="idx-btn" data-sym="TATASTEEL">TATASTEEL</button>
+        </div>
+        <form id="hdr-symbol-form" class="lookup-box compact-lookup">
+          <input type="text" id="hdr-custom-sym" placeholder="NSE EQ..." maxlength="16" aria-label="Analyze Custom NSE Cash Symbol" />
+          <button type="submit" class="mini-btn cyan-btn">GO</button>
+        </form>
       </div>
 
       <div class="top-kpis">
         <div class="kpi-item">
-          <span class="kpi-val" id="hdr-spot">24,520.00</span>
-          <span class="kpi-lbl" id="hdr-spot-chg">SPOT 0.00%</span>
+          <span class="kpi-val" id="hdr-ltp">—</span>
+          <span class="kpi-lbl" id="hdr-ltp-chg">LTP · —</span>
         </div>
         <div class="kpi-item">
-          <span class="kpi-val cyan" id="hdr-ratio">1.43x</span>
-          <span class="kpi-lbl">PAIR RATIO</span>
+          <span class="kpi-val cyan" id="hdr-relvol">—</span>
+          <span class="kpi-lbl">RELVOL</span>
         </div>
         <div class="kpi-item">
-          <span class="kpi-val green" id="hdr-gap">₹4.85</span>
-          <span class="kpi-lbl">PAIR GAP</span>
+          <span class="kpi-val green" id="hdr-conf">—</span>
+          <span class="kpi-lbl">CONFLUENCE</span>
         </div>
         <div class="kpi-item">
-          <span class="kpi-val amber" id="hdr-avg-pair">₹45.00</span>
-          <span class="kpi-lbl">AVG PAIR</span>
+          <span class="kpi-val amber" id="hdr-risk-cap">₹1,000</span>
+          <span class="kpi-lbl">1% RISK CAP</span>
         </div>
         <div class="kpi-item">
-          <span class="kpi-val" id="hdr-winrate">68.4%</span>
+          <span class="kpi-val" id="hdr-winrate">—</span>
           <span class="kpi-lbl">WIN RATE</span>
         </div>
       </div>
 
       <div class="top-controls">
-        <button id="btn-quick-order" class="ctrl-btn cyan-btn" title="Open Intraday Order Desk">🛒 ORDER</button>
-        <button id="btn-force" class="ctrl-btn accent" title="Trigger an immediate Pair Ladder cycle">⚡ FORCE PAIR</button>
-        <button id="btn-pause" class="ctrl-btn" title="Pause / Resume simulation ticks">⏸ PAUSE</button>
+        <button type="button" id="btn-quick-order" class="ctrl-btn cyan-btn">ORDER DESK</button>
+        <button type="button" id="btn-run-planner-top" class="ctrl-btn accent">PLAN TOP 5</button>
+        <button type="button" id="btn-sync-news-top" class="ctrl-btn">SYNC NEWS</button>
         <div class="clock-box">
-          <span id="hdr-clock">00:00:00 IST</span>
-          <span class="live-pill" id="live-pill"><span class="pulse-dot"></span> LIVE</span>
+          <span id="hdr-clock">--:--:-- IST</span>
+          <span class="live-pill" id="live-pill"><span class="pulse-dot"></span> PAPER · SIM</span>
         </div>
       </div>
     </header>
+
+    <!-- ═══════════════ PERSISTENT RISK VETO BANNER ═══════════════ -->
+    <div class="risk-banner" id="risk-banner" role="status" aria-live="polite">
+      <div class="rb-left">
+        <span class="badge badge-cyan" id="rb-window-badge">SYNCING RISK</span>
+        <span class="rb-item">MAX RISK/TRADE: <strong class="cyan" id="rb-max-risk">1% (₹1,000)</strong></span>
+        <span class="rb-item">TRADES TODAY: <strong id="rb-trades">0/3</strong></span>
+        <span class="rb-item">DAILY REALIZED P&amp;L: <strong id="rb-pnl">₹0.00</strong> <span class="mono-id" id="rb-loss-cap">(CAP -₹2,500)</span></span>
+        <span class="rb-item">EXIT GUARD: <strong class="amber">15:10 IST</strong></span>
+      </div>
+      <div class="rb-right">
+        <span class="rb-veto-text" id="rb-veto-msg">Risk Veto Gate Active · Anti-chasing &gt;2.5 ATR · Charges &lt;=10% Profit · No live auto-execution</span>
+      </div>
+    </div>
 
     <!-- ═══════════════ LIVE EVENT TICKER STRIP ═══════════════ -->
     <div class="ticker-strip">
       <div class="ticker-badge">LIVE FEED</div>
       <div class="ticker-track">
         <div class="ticker-content" id="ticker-content">
-          INITIALIZING NSE INTRADAY QUANT STREAM · WAITING FOR FIRST LADDER SWEEP...
+          INITIALIZING NSE CASH 8-AGENT TELEMETRY · SYNCING YFINANCE + RSS + NSE/BSE CORPORATE FILINGS...
         </div>
       </div>
-      <div class="ticker-tune">
-        <label>CAP ₹<input type="number" id="input-cap" value="50" min="15" max="300" step="1" /></label>
-        <label>SHRINK k<input type="number" id="input-k" value="15" min="1" max="60" step="1" /></label>
+      <div class="ticker-health" id="adapters-health-badges">
+        <span class="badge badge-cyan" id="adp-yf">YF: SYNC</span>
+        <span class="badge badge-cyan" id="adp-rss">RSS: SYNC</span>
+        <span class="badge badge-cyan" id="adp-nse">NSE/BSE: SYNC</span>
       </div>
     </div>
 
-    <!-- ═══════════════ MAIN BENTO COCKPIT GRID (VIEW 1: 3D COCKPIT) ═══════════════ -->
+    <!-- ═══════════════ VIEW 1: 3D COCKPIT (CASH EQUITY FIRST) ═══════════════ -->
     <main class="grid-cockpit" id="view-cockpit">
-      <!-- ROW 1: WALLET | EDGE OSCILLATOR | WHERE A BUY LANDS -->
+      <!-- ROW 1 LEFT: CAPITAL / PAPER WALLET (SINGLE SOURCE OF TRUTH) -->
       <section class="card card-wallet">
         <div class="card-head">
-          <span class="card-title">CAPITAL / WALLET</span>
-          <span class="mono-id">0xNSE...0DTE</span>
-          <span class="badge badge-green" id="wallet-status">ACTIVE</span>
+          <span class="card-title">CAPITAL / PAPER WALLET</span>
+          <span class="mono-id" id="wallet-mode-label">NSE EQ · 1X CASH</span>
+          <span class="badge badge-amber" id="wallet-sim-badge">SIMULATED · PAPER</span>
         </div>
         <div class="wallet-pnl-row">
-          <div class="pnl-label">SESSION PNL</div>
-          <div class="pnl-value" id="wallet-pnl">+₹14,820.50</div>
+          <div class="pnl-label">SESSION NET P&amp;L (AFTER CHARGES)</div>
+          <div class="pnl-value" id="wallet-pnl">₹0.00</div>
         </div>
         <div class="wallet-subgrid">
-          <div><span class="sub-k">AVG FILL</span><span class="sub-v" id="w-avg-fill">₹6,250</span></div>
-          <div><span class="sub-k">MED FILL</span><span class="sub-v" id="w-med-fill">₹5,400</span></div>
-          <div><span class="sub-k">TRADES / HR</span><span class="sub-v cyan" id="w-trades-hr">242.5</span></div>
-          <div><span class="sub-k">WIN RATE</span><span class="sub-v green" id="w-winrate">72.2%</span></div>
-          <div><span class="sub-k">2ND LEG LAG</span><span class="sub-v amber" id="w-lag">+5.4s</span></div>
-          <div><span class="sub-k">INDIA VIX</span><span class="sub-v" id="w-vix">14.50</span></div>
+          <div><span class="sub-k">CAPITAL</span><span class="sub-v" id="w-capital">₹1,00,000</span></div>
+          <div><span class="sub-k">OPEN USED</span><span class="sub-v" id="w-used">₹0</span></div>
+          <div><span class="sub-k">TRADES TODAY</span><span class="sub-v cyan" id="w-trades">0/3</span></div>
+          <div><span class="sub-k">WIN RATE</span><span class="sub-v" id="w-winrate">—</span></div>
+          <div><span class="sub-k">CLOSED W/L</span><span class="sub-v" id="w-wl">0 / 0</span></div>
+          <div><span class="sub-k">UNREALIZED MTM</span><span class="sub-v" id="w-mtm">₹0.00</span></div>
         </div>
       </section>
 
+      <!-- ROW 1 MID: 6-FACTOR CONFLUENCE ENGINE -->
       <section class="card card-oscillator">
         <div class="card-head">
-          <span class="card-title">EDGE OSCILLATOR</span>
-          <span class="badge badge-amber">TEMPORAL SPREAD</span>
+          <span class="card-title" id="conf-card-title">CONFLUENCE MATRIX (6 FACTORS)</span>
+          <span class="badge badge-cyan" id="conf-status-badge">WAIT</span>
         </div>
         <div class="chart-split">
-          <canvas id="canvas-edge-osc"></canvas>
+          <canvas id="canvas-conf-bars"></canvas>
           <div class="side-readouts">
-            <div class="sr-row green"><span class="sr-k">LOCKED</span><span class="sr-v" id="osc-locked">+₹5.00</span></div>
-            <div class="sr-row cyan"><span class="sr-k">AVG GAP</span><span class="sr-v" id="osc-gap">₹4.85</span></div>
-            <div class="sr-row amber"><span class="sr-k">EV EDGE</span><span class="sr-v" id="osc-ev">+₹3.92</span></div>
-            <div class="sr-row green"><span class="sr-k">SET PNL</span><span class="sr-v" id="osc-pnl">+₹1,000</span></div>
+            <div class="sr-row cyan"><span class="sr-k">AGREE</span><span class="sr-v" id="c-agree">—/6</span></div>
+            <div class="sr-row green"><span class="sr-k">SCORE</span><span class="sr-v" id="c-score">—/100</span></div>
+            <div class="sr-row amber"><span class="sr-k">R:R</span><span class="sr-v" id="c-rr">—</span></div>
+            <div class="sr-row red"><span class="sr-k">COST%</span><span class="sr-v" id="c-cost">—</span></div>
           </div>
         </div>
       </section>
 
+      <!-- ROW 1 RIGHT: NEXT-DAY PLANNER RADAR (MAX 5 + 09:15 GAP CHECK) -->
       <section class="card card-ladder-walk">
         <div class="card-head">
-          <span class="card-title">WHERE A BUY LANDS</span>
-          <span class="badge badge-cyan">LADDER WALK</span>
+          <span class="card-title">PLANNER TOP 5 (R:R &ge; 1:2)</span>
+          <span class="badge badge-amber" id="planner-mini-session">08:30 / 15:35 IST</span>
         </div>
-        <div class="ladder-top-row">
-          <span class="ladder-sym" id="lw-sym">NIFTY 0DTE PE</span>
-          <span class="ladder-px" id="lw-px">₹45.00</span>
-        </div>
-        <canvas id="canvas-ladder-walk"></canvas>
-        <div class="ladder-tiers" id="ladder-tiers">
-          <div class="tier-row"><span>RUNG 01</span><span class="green">MATCHED</span></div>
-          <div class="tier-row"><span>RUNG 02</span><span class="green">MATCHED</span></div>
-          <div class="tier-row"><span>RUNG 03</span><span class="red">SKIPPED</span></div>
-          <div class="tier-row"><span>RESIDUAL</span><span class="amber">2 LOTS</span></div>
+        <div class="mini-planner-list" id="mini-planner-list">
+          <div class="skeleton-line"></div>
+          <div class="skeleton-line"></div>
+          <div class="skeleton-line"></div>
         </div>
       </section>
 
-      <!-- MIDDLE LEFT STACK + HUGE CENTER-RIGHT 3D NEURAL SHELL -->
+      <!-- MIDDLE LEFT STACK -->
       <div class="mid-left-col">
         <div class="mid-left-top">
           <section class="card card-liq">
             <div class="card-head">
-              <span class="card-title">LIQUIDITY CAPTURE</span>
-              <span class="badge badge-green">DEPTH CHECK</span>
+              <span class="card-title">TECHNICAL (5m/15m)</span>
+              <span class="badge badge-cyan" id="tech-mini-bias">—</span>
             </div>
             <div class="chart-split compact">
-              <canvas id="canvas-liq-cap"></canvas>
+              <canvas id="canvas-tech-spark"></canvas>
               <div class="side-readouts narrow">
-                <div class="sr-row green"><span class="sr-k">CE/PE</span><span class="sr-v" id="liq-ratio">0.94x</span></div>
-                <div class="sr-row cyan"><span class="sr-k">FILL%</span><span class="sr-v">96.4%</span></div>
-                <div class="sr-row amber"><span class="sr-k">ATR</span><span class="sr-v" id="liq-atr">16.2</span></div>
+                <div class="sr-row cyan"><span class="sr-k">VWAP</span><span class="sr-v" id="tm-vwap">—</span></div>
+                <div class="sr-row green"><span class="sr-k">RSI14</span><span class="sr-v" id="tm-rsi">—</span></div>
+                <div class="sr-row amber"><span class="sr-k">ATR14</span><span class="sr-v" id="tm-atr">—</span></div>
               </div>
             </div>
           </section>
 
           <section class="card card-late">
             <div class="card-head">
-              <span class="card-title">LATE ENTRY</span>
-              <span class="badge badge-violet">PAIR PRICING</span>
+              <span class="card-title">SMC &amp; PATTERNS</span>
+              <span class="badge badge-violet" id="smc-mini-bias">—</span>
             </div>
-            <div class="chart-split compact">
-              <canvas id="canvas-late-entry"></canvas>
-              <div class="side-readouts narrow">
-                <div class="sr-row cyan"><span class="sr-k">VWAP</span><span class="sr-v" id="late-vwap">24,512</span></div>
-                <div class="sr-row green"><span class="sr-k">RSI14</span><span class="sr-v" id="late-rsi">61.4</span></div>
-                <div class="sr-row amber"><span class="sr-k">SHRINK</span><span class="sr-v" id="late-shrink">56.7%</span></div>
-              </div>
+            <div class="smc-pat-mini" id="smc-pat-mini">
+              <div class="sr-row"><span class="sr-k">PATTERNS</span><span class="sr-v cyan" id="sp-pat-cnt">—</span></div>
+              <div class="sr-row"><span class="sr-k">SMC ZONES</span><span class="sr-v violet" id="sp-smc-cnt">—</span></div>
+              <div class="sr-row"><span class="sr-k">15m ORB</span><span class="sr-v amber" id="sp-orb">—</span></div>
+              <div class="sr-row"><span class="sr-k">POC VA</span><span class="sr-v green" id="sp-poc">—</span></div>
             </div>
           </section>
         </div>
 
-        <!-- LIVE TRADES (linked by Bezier threads to 3D NEURAL SHELL) -->
+        <!-- LIVE SIGNALS & PAPER EXECUTIONS (linked by Bezier threads to 3D WATCHLIST TOPOLOGY) -->
         <section class="card card-live-trades" id="card-live-trades">
           <div class="card-head">
-            <span class="card-title">LIVE TRADES</span>
-            <span class="mono-id" id="lt-count">10 EVENTS</span>
-            <span class="badge badge-red">EXECUTING</span>
+            <span class="card-title">CONFLUENCE TICKET &amp; PAPER FILLS</span>
+            <span class="badge badge-amber" id="lt-mode-badge">PAPER · SIMULATED</span>
           </div>
-          <div class="trades-list" id="live-trades-list"></div>
+          <div class="cockpit-ticket-strip" id="cockpit-ticket-strip">
+            <span>ENTRY <strong id="ct-entry">—</strong></span>
+            <span>SL <strong class="red" id="ct-sl">—</strong></span>
+            <span>T1 <strong class="green" id="ct-t1">—</strong></span>
+            <span>QTY <strong class="cyan" id="ct-qty">—</strong></span>
+            <button type="button" class="mini-btn accent" id="btn-cockpit-paper" disabled>LOG PAPER</button>
+          </div>
+          <div class="trades-list" id="live-trades-list">
+            <div class="skeleton-line"></div>
+            <div class="skeleton-line"></div>
+          </div>
         </section>
 
-        <!-- QUANT METRICS / MODELING (with Monte Carlo rainbow fan-out) -->
+        <!-- STRATEGY BACKTEST HEALTH PREVIEW -->
         <section class="card card-quant-metrics">
           <div class="card-head">
-            <span class="card-title">QUANT METRICS</span>
-            <span class="badge badge-cyan">MONTE CARLO + WEIGHTS</span>
+            <span class="card-title">BACKTEST STRATEGY GUARD (6–12M 5M)</span>
+            <button type="button" class="mini-btn" id="btn-cockpit-bt">RUN BACKTEST</button>
           </div>
-          <div class="qm-grid">
-            <div class="qm-cell">
-              <div class="qm-sub">VWAP / ST DEVIATION</div>
-              <canvas id="canvas-qm-bands"></canvas>
-            </div>
-            <div class="qm-cell">
-              <div class="qm-sub">SIGNAL FACTOR WEIGHTS</div>
-              <canvas id="canvas-qm-bars"></canvas>
-            </div>
+          <div class="qm-grid single-row">
             <div class="qm-cell qm-wide">
-              <div class="qm-sub">MONTE CARLO GAMMA TRAJECTORY FAN-OUT</div>
-              <canvas id="canvas-mc-fan"></canvas>
+              <div class="qm-sub">STRATEGY WIN RATE &amp; AUTO-DISABLE STATUS</div>
+              <canvas id="canvas-bt-bars"></canvas>
             </div>
           </div>
         </section>
       </div>
 
-      <!-- ═══════════════ THE HERO 3D NEURAL SHELL ("THE BALL THING") ═══════════════ -->
+      <!-- ═══════════════ HERO 3D SCENE: WATCHLIST TOPOLOGY (RELVOL x %CHG x ATR) ═══════════════ -->
       <section class="card card-neural-shell" id="card-neural-shell">
         <div class="card-head overlay-head">
-          <span class="card-title">NEURAL SHELL</span>
-          <span class="mono-id">3D ORDERBOOK TOPOLOGY · DRAG TO ORBIT · SCROLL TO ZOOM</span>
-          <span class="badge badge-cyan" id="ns-regime">PAIR LADDER ACTIVE</span>
+          <span class="card-title">3D CASH WATCHLIST TOPOLOGY</span>
+          <span class="mono-id">RELVOL &times; % CHG &times; ATR · DRAG TO ORBIT · SCROLL TO ZOOM</span>
+          <span class="badge badge-cyan" id="ns-regime">CASH EQUITY</span>
         </div>
 
-        <!-- Three.js WebGL 3D Sphere Mount -->
+        <!-- Three.js WebGL 3D Watchlist Mount -->
         <div id="neural-shell-mount" class="neural-mount"></div>
 
-        <!-- Concentric Radar HUD Overlays around the 3D sphere -->
+        <!-- Concentric Radar HUD Overlays around 3D Topology -->
         <div class="hud-corner top-left">
-          <span class="hud-lbl">ACTIVE LEG</span>
-          <span class="hud-val cyan" id="hud-active-leg">10L NIFTY 24500 CE</span>
+          <span class="hud-lbl">ACTIVE STOCK</span>
+          <span class="hud-val cyan" id="hud-active-stock">RELIANCE · —</span>
         </div>
         <div class="hud-corner top-right">
-          <span class="hud-lbl">BAYESIAN SHRINKAGE</span>
-          <span class="hud-val green" id="hud-bayes">p = 56.7% · HOLD</span>
+          <span class="hud-lbl">8-AGENT VERDICT</span>
+          <span class="hud-val green" id="hud-verdict">WAITING TELEMETRY</span>
         </div>
         <div class="hud-bottom-panel" id="hud-bottom-panel">
-          <div class="hud-stat"><span class="hk">MATCHED PAIRS</span><span class="hv green" id="hud-matched">8 LOTS</span></div>
-          <div class="hud-stat"><span class="hk">AVG PAIR COST</span><span class="hv" id="hud-paircost">₹45.00</span></div>
-          <div class="hud-stat"><span class="hk">LOCKED ARBITRAGE</span><span class="hv green" id="hud-locked">+₹1,000.00</span></div>
-          <div class="hud-stat"><span class="hk">RESIDUAL EV</span><span class="hv amber" id="hud-resev">₹29.12 (HOLD)</span></div>
+          <div class="hud-stat"><span class="hk">RELVOL &times; ATR</span><span class="hv cyan" id="hud-rel-atr">—</span></div>
+          <div class="hud-stat"><span class="hk">RISK VETO</span><span class="hv green" id="hud-risk-state">—</span></div>
+          <div class="hud-stat"><span class="hk">TOP PLANNER PICK</span><span class="hv amber" id="hud-top-plan">—</span></div>
+          <div class="hud-stat"><span class="hk">PAPER SESSION P&amp;L</span><span class="hv" id="hud-session-pnl">₹0.00</span></div>
         </div>
       </section>
 
-      <!-- ROW 4: FILL ARRIVAL | DECISION TRACE | EDGE SIGNIFICANCE -->
+      <!-- ROW 4 BOTTOM ANALYTICS -->
       <section class="card card-fill-arrival">
         <div class="card-head">
-          <span class="card-title">FILL ARRIVAL</span>
-          <span class="badge badge-amber">FILL FLOW</span>
+          <span class="card-title">UNIVERSE RELATIVE STRENGTH HEATMAP</span>
+          <span class="badge badge-cyan" id="hm-count">0 STOCKS</span>
         </div>
-        <canvas id="canvas-fill-heatmap"></canvas>
-        <div class="fill-footer">
-          <div><span class="sub-k">ARRIVAL</span><span class="sub-v amber" id="fa-rate">5.8/MIN</span></div>
-          <div><span class="sub-k">THROUGHPUT</span><span class="sub-v cyan" id="fa-hr">348/HR</span></div>
-          <div><span class="sub-k">LOT SIZE</span><span class="sub-v" id="fa-lot">25</span></div>
-        </div>
+        <canvas id="canvas-sector-heatmap"></canvas>
       </section>
 
       <section class="card card-decision-trace">
         <div class="card-head">
-          <span class="card-title">DECISION TRACE</span>
-          <span class="badge badge-violet">BAYESIAN LOG</span>
+          <span class="card-title">AGENT LOG CONSOLE</span>
+          <select id="cockpit-log-filter" class="mini-select" aria-label="Filter Cockpit Logs">
+            <option value="">ALL AGENTS</option>
+            <option value="news_agent">1. NEWS</option>
+            <option value="planner_agent">2. PLANNER</option>
+            <option value="technical_agent">3. TECH</option>
+            <option value="pattern_agent">4. PATTERN</option>
+            <option value="smc_agent">5. SMC</option>
+            <option value="risk_agent">6. RISK</option>
+            <option value="confluence_agent">7. CONFLUENCE</option>
+            <option value="backtest_agent">8. BACKTEST</option>
+          </select>
         </div>
-        <div class="trace-list" id="decision-trace-list"></div>
+        <div class="trace-list" id="decision-trace-list">
+          <div class="skeleton-line"></div>
+          <div class="skeleton-line"></div>
+        </div>
       </section>
 
       <section class="card card-edge-sig">
         <div class="card-head">
-          <span class="card-title">EDGE SIGNIFICANCE</span>
-          <span class="badge badge-green">CORRELATION &amp; PDF</span>
+          <span class="card-title">JOURNAL &amp; AGENT ACCURACY</span>
+          <span class="badge badge-green" id="acc-count-badge">0 SIGNALS</span>
         </div>
-        <div class="es-grid">
-          <div class="es-cell">
-            <div class="qm-sub">SIGNAL CORR MATRIX</div>
-            <canvas id="canvas-corr-matrix"></canvas>
-          </div>
-          <div class="es-cell">
-            <div class="qm-sub">PAYOFF PROBABILITY DENSITY</div>
-            <canvas id="canvas-pdf-curve"></canvas>
-          </div>
+        <div class="acc-mini-grid" id="cockpit-acc-grid">
+          <div class="empty-msg">No closed confluence signals recorded yet.</div>
         </div>
       </section>
     </main>
 
-    <!-- ═══════════════ VIEW 2: INTRADAY DESK (SCANNER · ORDERS · LIVE NEWS) ═══════════════ -->
+    <!-- ═══════════════ VIEW 2: FULL TECHNICAL + SMC + PATTERNS CHART ═══════════════ -->
+    <main class="grid-chart hidden" id="view-chart">
+      <section class="card chart-main-card">
+        <div class="card-head wrap-head">
+          <div>
+            <span class="card-title" id="chart-heading">RELIANCE · 5m INTRADAY CASH CHART + VWAP + SMC + PATTERNS</span>
+            <div class="mono-id" id="chart-hover-readout">Hover chart to inspect OHLCV, VWAP, EMA 9/21/50, ATR &amp; Volume Profile</div>
+          </div>
+          <div class="chart-toolbar">
+            <div class="tf-group">
+              <button type="button" class="mini-btn cyan-btn tf-btn active" data-tf="5m">5M</button>
+              <button type="button" class="mini-btn tf-btn" data-tf="15m">15M</button>
+            </div>
+            <div class="overlay-toggles" role="group" aria-label="Chart Overlays">
+              <label><input type="checkbox" id="chk-vwap" checked /> VWAP/EMA</label>
+              <label><input type="checkbox" id="chk-bb-st" checked /> BB/ST</label>
+              <label><input type="checkbox" id="chk-pivots" checked /> ORB/PDH/CPR</label>
+              <label><input type="checkbox" id="chk-smc" checked /> SMC ZONES</label>
+              <label><input type="checkbox" id="chk-patterns" checked /> PATTERNS</label>
+              <label><input type="checkbox" id="chk-vp" checked /> VOL PROF</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="chart-canvas-wrap">
+          <canvas id="stock-chart"></canvas>
+          <div class="chart-empty-overlay hidden" id="chart-error-box"></div>
+        </div>
+
+        <div class="indicator-strip" id="indicator-strip">
+          <span>VWAP: <strong>—</strong></span>
+          <span>EMA 9/21/50: <strong>—</strong></span>
+          <span>RSI(14): <strong>—</strong></span>
+          <span>MACD Hist: <strong>—</strong></span>
+          <span>ATR(14): <strong>—</strong></span>
+          <span>RelVol: <strong>—</strong></span>
+          <span>POC/VA: <strong>—</strong></span>
+          <span>ORB 15m: <strong>—</strong></span>
+          <span>PDH/PDL: <strong>—</strong></span>
+          <span>CPR: <strong>—</strong></span>
+        </div>
+      </section>
+
+      <aside class="card chart-side-card">
+        <div class="card-head">
+          <span class="card-title">8-AGENT CONFLUENCE &amp; RISK VETO</span>
+          <span class="badge" id="sig-status-badge">WAIT</span>
+        </div>
+
+        <div class="signal-metrics-grid">
+          <div><span class="sub-k">DIRECTION</span><span class="sub-v" id="sig-dir">—</span></div>
+          <div><span class="sub-k">ENTRY</span><span class="sub-v cyan" id="sig-entry">—</span></div>
+          <div><span class="sub-k">STOP LOSS</span><span class="sub-v red" id="sig-sl">—</span></div>
+          <div><span class="sub-k">TARGET 1</span><span class="sub-v green" id="sig-t1">—</span></div>
+          <div><span class="sub-k">TARGET 2</span><span class="sub-v green" id="sig-t2">—</span></div>
+          <div><span class="sub-k">R:R · QTY</span><span class="sub-v" id="sig-rr">—</span></div>
+          <div><span class="sub-k">FACTORS</span><span class="sub-v" id="sig-agree">—/6</span></div>
+          <div><span class="sub-k">BROK+TAX</span><span class="sub-v amber" id="sig-cost">—</span></div>
+        </div>
+
+        <div class="chart-ticket-btns">
+          <button type="button" id="btn-log-paper" class="ctrl-btn accent" disabled>LOG PAPER TRADE</button>
+          <button type="button" id="btn-alert-signal" class="ctrl-btn cyan-btn">NOTIFY TG/WA</button>
+        </div>
+
+        <ul class="reasons-list" id="sig-reasons">
+          <li>Waiting for 8-agent analysis telemetry...</li>
+        </ul>
+
+        <div class="card-subbar">AGENT CONFIDENCE MATRIX (0–100)</div>
+        <div class="agent-matrix" id="agent-matrix"></div>
+      </aside>
+    </main>
+
+    <!-- ═══════════════ VIEW 3: PLANNER · INTRADAY DESK · LIVE NEWS ═══════════════ -->
     <main class="grid-desk hidden" id="view-desk">
-      <!-- LEFT COLUMN: TRENDING LOW-PRICE HIGH-CHANGE STOCKS + UPCOMING BREAKOUT RADAR -->
+      <!-- LEFT COLUMN: NEXT-DAY PLANNER + TRENDING CASH SCANNER -->
       <div class="desk-col desk-left">
+        <section class="card desk-upcoming-card">
+          <div class="card-head">
+            <span class="card-title">NEXT-DAY PLANNER (MAX 5 · R:R &ge; 1:2 · 09:15 GAP CHECK)</span>
+            <div class="desk-head-actions">
+              <span class="mono-id" id="wl-meta">—</span>
+              <button type="button" class="mini-btn accent" id="btn-run-planner">PLAN</button>
+              <button type="button" class="mini-btn cyan-btn" id="btn-verify-gaps">CHECK 09:15 GAP</button>
+            </div>
+          </div>
+          <div class="mono-id global-cues-bar" id="wl-global-cues">Global Cues: Syncing GIFT Nifty / S&amp;P / Crude / USDINR...</div>
+          <div class="scanner-table-wrap">
+            <table class="scanner-table">
+              <thead>
+                <tr>
+                  <th>RANK / STOCK</th>
+                  <th>BIAS</th>
+                  <th>ENTRY ZONE</th>
+                  <th class="num">SL ₹</th>
+                  <th class="num">T1 / T2</th>
+                  <th class="num">R:R · QTY</th>
+                  <th class="num">CONF</th>
+                  <th>09:15 GAP</th>
+                </tr>
+              </thead>
+              <tbody id="watchlist-tbody">
+                <tr><td colspan="8" class="pos-empty">Loading Next-Day Planner setups...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         <section class="card desk-scanner-card">
           <div class="card-head">
-            <span class="card-title">🔥 TODAY'S TRENDING INTRADAY STOCKS (LOW PRICE · HIGH % CHG PRIORITY)</span>
+            <span class="card-title">NSE CASH INTRADAY SCANNER (NO F&amp;O)</span>
             <div class="desk-head-actions">
               <span class="mono-id" id="scanner-ts">SYNCING...</span>
-              <button class="mini-btn" id="btn-refresh-scanner">↻ REFRESH</button>
+              <button type="button" class="mini-btn" id="btn-refresh-scanner">REFRESH</button>
             </div>
           </div>
 
           <div class="scanner-toolbar">
             <div class="filter-pills" id="scanner-filters">
-              <button class="f-pill active" data-filter="ALL">PRIORITY</button>
-              <button class="f-pill" data-filter="UNDER100">UNDER ₹100</button>
-              <button class="f-pill" data-filter="UNDER300">UNDER ₹300</button>
-              <button class="f-pill" data-filter="UPCOMING">UPCOMING</button>
-              <button class="f-pill" data-filter="GAINERS">GAINERS ▲</button>
+              <button type="button" class="f-pill active" data-filter="ALL">PRIORITY</button>
+              <button type="button" class="f-pill" data-filter="UNDER250">UNDER ₹250</button>
+              <button type="button" class="f-pill" data-filter="UNDER500">UNDER ₹500</button>
+              <button type="button" class="f-pill" data-filter="UPCOMING">UPCOMING</button>
+              <button type="button" class="f-pill" data-filter="GAINERS">GAINERS</button>
             </div>
             <div class="lookup-box">
-              <input type="text" id="input-lookup-sym" placeholder="NSE Symbol (e.g. TATASTEEL)" />
-              <button class="mini-btn cyan-btn" id="btn-lookup-sym">LOOKUP</button>
+              <input type="text" id="input-lookup-sym" placeholder="NSE Symbol (e.g. HAL)" maxlength="16" />
+              <button type="button" class="mini-btn cyan-btn" id="btn-lookup-sym">LOOKUP</button>
             </div>
           </div>
 
@@ -313,164 +442,342 @@
                   <th>STOCK</th>
                   <th class="num">LTP ₹</th>
                   <th class="num">% CHG</th>
-                  <th class="num">VOL x</th>
+                  <th class="num">RELVOL</th>
                   <th class="num">EXP HIGH</th>
                   <th class="num">SL ₹</th>
                   <th>SETUP</th>
-                  <th class="act">TRADE</th>
+                  <th class="act">LOAD</th>
                 </tr>
               </thead>
-              <tbody id="scanner-tbody"></tbody>
+              <tbody id="scanner-tbody">
+                <tr><td colspan="8" class="pos-empty">Syncing yfinance NSE cash equities...</td></tr>
+              </tbody>
             </table>
           </div>
         </section>
-
-        <section class="card desk-upcoming-card">
-          <div class="card-head">
-            <span class="card-title">🚀 UPCOMING GROWING &amp; BREAKOUT WATCHLIST</span>
-            <span class="badge badge-amber">VOL SURGE + UPSIDE ROOM</span>
-          </div>
-          <div class="upcoming-grid" id="upcoming-grid"></div>
-        </section>
       </div>
 
-      <!-- CENTER COLUMN: SELECTED STOCK CHEATSHEET + ORDER PLACEMENT DESK + OPEN POSITIONS -->
+      <!-- CENTER COLUMN: SELECTED STOCK HUD + PAPER ORDER TERMINAL + OPEN POSITIONS -->
       <div class="desk-col desk-center">
         <section class="card desk-stock-hud">
           <div class="card-head">
-            <span class="card-title" id="ord-hud-sym">SUZLON · SUZLON ENERGY</span>
-            <span class="badge badge-green" id="ord-hud-setup">BREAKOUT ▲</span>
+            <span class="card-title" id="ord-hud-sym">SELECT A STOCK TO INSPECT</span>
+            <span class="badge badge-cyan" id="ord-hud-setup">—</span>
           </div>
           <div class="stock-hud-top">
             <div class="sh-price-blk">
-              <span class="sh-ltp" id="ord-hud-ltp">₹36.65</span>
-              <span class="sh-chg green" id="ord-hud-chg">+2.75 (+8.11%)</span>
+              <span class="sh-ltp" id="ord-hud-ltp">—</span>
+              <span class="sh-chg" id="ord-hud-chg">—</span>
             </div>
             <div class="sh-range-blk">
               <div class="sh-range-labels">
-                <span id="ord-hud-low">LOW ₹35.40</span>
-                <span class="amber" id="ord-hud-exphi">EXP HIGH ₹38.10</span>
+                <span id="ord-hud-low">LOW —</span>
+                <span class="amber" id="ord-hud-exphi">EXP HI —</span>
               </div>
               <div class="range-bar-track">
-                <div class="range-bar-fill" id="ord-hud-rangebar" style="width: 72%"></div>
+                <div class="range-bar-fill" id="ord-hud-rangebar" style="width: 0%"></div>
               </div>
             </div>
           </div>
           <div class="stock-hud-metrics">
-            <div><span class="sub-k">OPEN</span><span class="sub-v" id="ord-hud-open">₹35.90</span></div>
-            <div><span class="sub-k">PIVOT / R1</span><span class="sub-v cyan" id="ord-hud-r1">₹37.20</span></div>
-            <div><span class="sub-k">SUPPORT S1</span><span class="sub-v" id="ord-hud-s1">₹35.10</span></div>
-            <div><span class="sub-k">ATR (14)</span><span class="sub-v amber" id="ord-hud-atr">1.45</span></div>
-            <div><span class="sub-k">RSI (14)</span><span class="sub-v green" id="ord-hud-rsi">64.2</span></div>
-            <div><span class="sub-k">VOL SURGE</span><span class="sub-v cyan" id="ord-hud-vol">2.28x</span></div>
+            <div><span class="sub-k">OPEN</span><span class="sub-v" id="ord-hud-open">—</span></div>
+            <div><span class="sub-k">R1</span><span class="sub-v cyan" id="ord-hud-r1">—</span></div>
+            <div><span class="sub-k">S1</span><span class="sub-v" id="ord-hud-s1">—</span></div>
+            <div><span class="sub-k">ATR14</span><span class="sub-v amber" id="ord-hud-atr">—</span></div>
+            <div><span class="sub-k">RSI14</span><span class="sub-v green" id="ord-hud-rsi">—</span></div>
+            <div><span class="sub-k">RELVOL</span><span class="sub-v cyan" id="ord-hud-vol">—</span></div>
           </div>
         </section>
 
         <section class="card desk-order-ticket">
           <div class="card-head">
-            <span class="card-title">🛒 ORDER PLACEMENT TERMINAL</span>
-            <span class="mono-id" id="ord-avail-margin">AVAIL MARGIN: ₹2,00,000</span>
+            <span class="card-title">CASH ORDER TERMINAL</span>
+            <div class="desk-head-actions">
+              <span class="badge badge-amber" id="ord-mode-badge">PAPER · SIMULATED</span>
+              <span class="mono-id" id="ord-avail-margin">AVAIL CASH: ₹1,00,000</span>
+            </div>
+          </div>
+
+          <div class="live-disabled-note" id="ord-live-note">
+            Live broker routing disabled (`ALLOW_LIVE_ORDERS=false`). All fills run through Paper Portfolio &amp; Risk Veto Gate.
           </div>
 
           <div class="side-toggle">
-            <button class="side-btn buy active" id="btn-side-buy">BUY (LONG)</button>
-            <button class="side-btn sell" id="btn-side-sell">SELL (SHORT)</button>
+            <button type="button" class="side-btn buy active" id="btn-side-buy">BUY (LONG)</button>
+            <button type="button" class="side-btn sell" id="btn-side-sell">SELL (SHORT)</button>
           </div>
 
           <div class="order-form-grid">
             <div class="form-field">
-              <label>SYMBOL</label>
-              <input type="text" id="ord-symbol" value="NHPC" />
+              <label for="ord-symbol">SYMBOL (NSE CASH)</label>
+              <input type="text" id="ord-symbol" value="RELIANCE" />
             </div>
             <div class="form-field">
-              <label>PRODUCT</label>
-              <select id="ord-product">
-                <option value="MIS" selected>MIS (5x Intraday)</option>
-                <option value="CNC">CNC (1x Delivery)</option>
+              <label for="ord-exec-mode">MODE</label>
+              <select id="ord-exec-mode">
+                <option value="PAPER" selected>PAPER (SIMULATED)</option>
+                <option value="LIVE" id="opt-live-mode" disabled>LIVE (DISABLED IN ENV)</option>
               </select>
             </div>
             <div class="form-field">
-              <label>ORDER TYPE</label>
+              <label for="ord-type">ORDER TYPE</label>
               <select id="ord-type">
                 <option value="MARKET" selected>MARKET</option>
                 <option value="LIMIT">LIMIT</option>
-                <option value="SL-LMT">SL-LMT</option>
               </select>
             </div>
             <div class="form-field">
-              <label>QUANTITY</label>
-              <input type="number" id="ord-qty" value="100" min="1" step="1" />
+              <label for="ord-qty">QUANTITY (SHARES)</label>
+              <input type="number" id="ord-qty" value="10" min="1" step="1" />
             </div>
             <div class="form-field">
-              <label>PRICE ₹</label>
-              <input type="number" id="ord-price" value="79.47" step="0.05" />
+              <label for="ord-price">ENTRY PRICE ₹</label>
+              <input type="number" id="ord-price" value="0" step="0.05" />
             </div>
             <div class="form-field">
-              <label>STOP LOSS ₹</label>
-              <input type="number" id="ord-sl" value="77.50" step="0.05" />
+              <label for="ord-sl">STOP LOSS ₹</label>
+              <input type="number" id="ord-sl" value="0" step="0.05" />
             </div>
             <div class="form-field">
-              <label>TARGET (EXP HI) ₹</label>
-              <input type="number" id="ord-tgt" value="81.50" step="0.05" />
+              <label for="ord-tgt">TARGET 1 ₹</label>
+              <input type="number" id="ord-tgt" value="0" step="0.05" />
             </div>
             <div class="form-field">
-              <label>QUICK SIZE</label>
-              <div class="qty-chips">
-                <button type="button" class="q-chip" data-amt="5000">₹5K</button>
-                <button type="button" class="q-chip" data-amt="15000">₹15K</button>
-                <button type="button" class="q-chip" data-amt="30000">₹30K</button>
-              </div>
+              <label>SAFE 1% RISK SIZING</label>
+              <button type="button" class="q-chip" id="btn-auto-size">AUTO 1% QTY</button>
             </div>
           </div>
 
           <div class="order-preview-bar">
-            <span>MARGIN: <strong id="ord-req-margin" class="cyan">₹1,589</strong></span>
-            <span>FEES: <strong id="ord-est-fees">₹4.0</strong></span>
-            <span>MAX RISK: <strong id="ord-max-risk" class="red">₹197</strong></span>
-            <span>R:R <strong id="ord-rr" class="green">1:1.0</strong></span>
+            <span>CASH REQ: <strong id="ord-req-margin" class="cyan">—</strong></span>
+            <span>BROK+TAX: <strong id="ord-est-fees">—</strong></span>
+            <span>RISK ₹: <strong id="ord-max-risk" class="red">—</strong></span>
+            <span>R:R <strong id="ord-rr" class="green">—</strong></span>
           </div>
 
-          <button class="place-order-btn buy" id="btn-submit-order">⚡ PLACE BUY ORDER (MIS 5x)</button>
+          <button type="button" class="place-order-btn buy" id="btn-submit-order">SUBMIT PAPER BUY (RISK VETOED)</button>
           <div class="order-toast" id="order-toast"></div>
         </section>
 
         <section class="card desk-positions-card">
           <div class="card-head">
-            <span class="card-title">📊 OPEN POSITIONS &amp; MTM</span>
+            <span class="card-title">OPEN PAPER POSITIONS &amp; TRAILING SL</span>
             <div class="desk-head-actions">
               <span class="mono-id" id="pos-total-mtm">MTM: ₹0.00</span>
-              <button class="mini-btn red-btn" id="btn-squareoff-all">SQUARE OFF ALL</button>
+              <button type="button" class="mini-btn red-btn" id="btn-squareoff-all">SQUARE OFF ALL</button>
             </div>
           </div>
-          <div class="positions-list" id="positions-list"></div>
+          <div class="positions-list" id="positions-list">
+            <div class="pos-empty">No open paper positions.</div>
+          </div>
         </section>
       </div>
 
-      <!-- RIGHT COLUMN: REAL-TIME INDIAN MARKET NEWS DIRECT FROM INTERNET -->
+      <!-- RIGHT COLUMN: CONTINUOUS NEWS AGENT (RSS + NSE/BSE ANNOUNCEMENTS) -->
       <div class="desk-col desk-right">
         <section class="card desk-news-card">
           <div class="card-head">
-            <span class="card-title">📰 LIVE INDIAN MARKET NEWS (INTERNET RSS)</span>
-            <span class="badge badge-cyan">ET · LIVEMINT</span>
+            <span class="card-title">NEWS AGENT (24X7 RSS + NSE/BSE)</span>
+            <button type="button" class="mini-btn" id="btn-refresh-news">SYNC</button>
           </div>
           <div class="news-filters" id="news-filters">
-            <button class="f-pill active" data-news="ALL">ALL</button>
-            <button class="f-pill" data-news="BULLISH">BULLISH ▲</button>
-            <button class="f-pill" data-news="BEARISH">BEARISH ▼</button>
-            <button class="f-pill" data-news="MACRO">MACRO</button>
+            <button type="button" class="f-pill active" data-news="ALL">ALL</button>
+            <button type="button" class="f-pill" data-news="BULLISH">BULLISH</button>
+            <button type="button" class="f-pill" data-news="BEARISH">BEARISH</button>
+            <button type="button" class="f-pill" data-news="MACRO">MACRO</button>
           </div>
-          <div class="news-list" id="live-news-list"></div>
+          <div class="lookup-box full-w">
+            <input type="search" id="news-filter-input" placeholder="Filter ticker, event (earnings, order_win, SEBI)..." />
+          </div>
+          <div class="news-list" id="live-news-list">
+            <div class="pos-empty">Loading ET Markets, Moneycontrol, LiveMint, BS &amp; NSE/BSE...</div>
+          </div>
         </section>
       </div>
     </main>
 
-    <!-- ═══════════════ BOTTOM TICKER FOOTER ═══════════════ -->
+    <!-- ═══════════════ VIEW 4: BACKTEST SCOREBOARD · SIGNAL JOURNAL · ALERTS · AGENT LOGS ═══════════════ -->
+    <main class="grid-journal hidden" id="view-journal">
+      <div class="journal-col">
+        <section class="card journal-bt-card">
+          <div class="card-head">
+            <span class="card-title">STRATEGY SCOREBOARD (6–12M 5M/HYBRID · AUTO-DISABLE)</span>
+            <button type="button" class="mini-btn accent" id="btn-run-backtest">RUN 6–12M BACKTEST</button>
+          </div>
+          <div class="scanner-table-wrap">
+            <table class="scanner-table">
+              <thead>
+                <tr>
+                  <th>STRATEGY</th>
+                  <th class="num">TRADES</th>
+                  <th class="num">WIN %</th>
+                  <th class="num">AVG R</th>
+                  <th class="num">MAX DD</th>
+                  <th>DATA WINDOW</th>
+                  <th>STATUS</th>
+                </tr>
+              </thead>
+              <tbody id="scoreboard-tbody">
+                <tr><td colspan="7" class="pos-empty">Click Run Backtest to evaluate strategies.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="card-subbar">PER-AGENT JOURNAL ACCURACY</div>
+          <div class="accuracy-grid" id="agent-accuracy-grid"></div>
+        </section>
+
+        <section class="card journal-sig-card">
+          <div class="card-head">
+            <span class="card-title">DECISION SIGNAL JOURNAL</span>
+            <span class="mono-id" id="jr-count">0 SIGNALS</span>
+          </div>
+          <div class="scanner-table-wrap">
+            <table class="scanner-table">
+              <thead>
+                <tr>
+                  <th>STOCK</th>
+                  <th>STRATEGY</th>
+                  <th>DIR</th>
+                  <th>ENTRY / SL / T1</th>
+                  <th class="num">R:R · CONF</th>
+                  <th>OUTCOME / R</th>
+                </tr>
+              </thead>
+              <tbody id="journal-tbody">
+                <tr><td colspan="6" class="pos-empty">No confluence signals recorded yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <div class="journal-col">
+        <section class="card journal-alerts-card">
+          <div class="card-head">
+            <span class="card-title">TELEGRAM / WHATSAPP ALERTS DISPATCHER</span>
+            <span class="badge badge-cyan">SQLITE LOGGED</span>
+          </div>
+          <form id="alert-test-form" class="alert-form">
+            <select id="alert-channel" aria-label="Alert Channel">
+              <option value="BOTH">Telegram + WhatsApp</option>
+              <option value="TELEGRAM">Telegram Only</option>
+              <option value="WHATSAPP">WhatsApp Only</option>
+            </select>
+            <input type="text" id="alert-msg" value="NSE Cash Assistant: Alert test from multi-agent cockpit." />
+            <button type="submit" class="mini-btn cyan-btn">SEND ALERT</button>
+          </form>
+          <div class="mono-id hint-line">Set TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID or WHATSAPP_PROVIDER=CALLMEBOT in .env for live push.</div>
+          <div class="alert-log-list" id="alerts-list">
+            <div class="pos-empty">No alerts dispatched yet.</div>
+          </div>
+        </section>
+
+        <section class="card journal-logs-card">
+          <div class="card-head">
+            <span class="card-title">8-AGENT AUDIT LOG CONSOLE</span>
+            <select id="log-agent-filter" class="mini-select" aria-label="Filter Full Logs">
+              <option value="">All 8 Agents</option>
+              <option value="news_agent">1. News Agent</option>
+              <option value="planner_agent">2. Planner Agent</option>
+              <option value="technical_agent">3. Technical Agent</option>
+              <option value="pattern_agent">4. Pattern Agent</option>
+              <option value="smc_agent">5. SMC Agent</option>
+              <option value="risk_agent">6. Risk Agent</option>
+              <option value="confluence_agent">7. Confluence Agent</option>
+              <option value="backtest_agent">8. Backtest Agent</option>
+            </select>
+          </div>
+          <div class="scanner-table-wrap">
+            <table class="scanner-table">
+              <thead>
+                <tr>
+                  <th>TIME (IST)</th>
+                  <th>AGENT</th>
+                  <th>SYMBOL</th>
+                  <th>BIAS</th>
+                  <th class="num">CONF</th>
+                  <th>SUMMARY</th>
+                </tr>
+              </thead>
+              <tbody id="logs-tbody">
+                <tr><td colspan="6" class="pos-empty">Loading agent execution logs...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ═══════════════ VIEW 5: EXPERIMENTAL (DERIVATIVES · OFF BY DEFAULT · SIMULATED) ═══════════════ -->
+    <main class="grid-experimental hidden" id="view-experimental">
+      <div class="exp-warning-bar">
+        <span><strong>EXPERIMENTAL DERIVATIVES SANDBOX (NIFTY / 0DTE PAIR LADDER):</strong> Isolated from primary NSE Cash-Equity signals.</span>
+        <span class="badge badge-amber">SIMULATED · SYNTHETIC FEED</span>
+      </div>
+
+      <section class="card exp-controls-card">
+        <div class="card-head">
+          <span class="card-title">INDEX 0DTE PAIR LADDER SIMULATOR</span>
+          <div class="desk-head-actions">
+            <div class="index-switcher" id="exp-index-switcher">
+              <button type="button" class="idx-btn exp-idx active" data-idx="NIFTY">NIFTY</button>
+              <button type="button" class="idx-btn exp-idx" data-idx="BANKNIFTY">BANKNIFTY</button>
+              <button type="button" class="idx-btn exp-idx" data-idx="SENSEX">SENSEX</button>
+              <button type="button" class="idx-btn exp-idx" data-idx="FINNIFTY">FINNIFTY</button>
+            </div>
+            <label class="mono-id">CAP ₹<input type="number" id="exp-input-cap" value="50" min="15" max="300" class="mini-num-inp" /></label>
+            <label class="mono-id">SHRINK k<input type="number" id="exp-input-k" value="15" min="1" max="60" class="mini-num-inp" /></label>
+            <button type="button" class="mini-btn accent" id="exp-btn-step">STEP SIM CYCLE</button>
+            <button type="button" class="mini-btn red-btn" id="exp-btn-reset">RESET SIM</button>
+          </div>
+        </div>
+
+        <div class="exp-grid">
+          <div class="exp-box">
+            <div class="card-subbar">SYNTHETIC PAIR TELEMETRY <span class="badge badge-amber">SIMULATED</span></div>
+            <div class="signal-metrics-grid">
+              <div><span class="sub-k">INDEX SPOT</span><span class="sub-v" id="exp-spot">—</span></div>
+              <div><span class="sub-k">INDIA VIX</span><span class="sub-v" id="exp-vix">—</span></div>
+              <div><span class="sub-k">MATCHED LOTS</span><span class="sub-v green" id="exp-matched">—</span></div>
+              <div><span class="sub-k">AVG PAIR COST</span><span class="sub-v" id="exp-paircost">—</span></div>
+              <div><span class="sub-k">LOCKED ARB</span><span class="sub-v green" id="exp-locked">—</span></div>
+              <div><span class="sub-k">RESIDUAL</span><span class="sub-v amber" id="exp-residual">—</span></div>
+              <div><span class="sub-k">BAYES P</span><span class="sub-v cyan" id="exp-bayes-p">—</span></div>
+              <div><span class="sub-k">ACTION</span><span class="sub-v" id="exp-bayes-act">—</span></div>
+            </div>
+            <div class="card-subbar">MONTE CARLO SYNTHETIC PATHS <span class="badge badge-amber">SIMULATED</span></div>
+            <div class="exp-mc-wrap"><canvas id="canvas-exp-mc"></canvas></div>
+          </div>
+
+          <div class="exp-box">
+            <div class="card-subbar">SIMULATED LADDER EXECUTIONS &amp; TRACE</div>
+            <div class="trace-list" id="exp-trace-list">
+              <div class="pos-empty">Click "STEP SIM CYCLE" to run a single simulated 0DTE ladder cycle on demand.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ═══════════════ AGENT STATUS STRIP (ALL 8 AGENTS) ═══════════════ -->
+    <div class="agent-status-strip" id="agent-status-strip" aria-label="8-Agent Live Runtime Status"></div>
+
+    <!-- ═══════════════ FOOTER (MANDATORY DISCLAIMER) ═══════════════ -->
     <footer class="bottom-bar">
-      <span>TWO-SIDED SPREAD CAPTURE · DIRECTIONAL TILT · NSE 0DTE PAIR LADDER</span>
-      <span id="ftr-pnl" class="green">SESSION PNL +₹14,820.50</span>
-      <span>PAPER SIMULATION MODE — EDUCATIONAL QUANT COCKPIT</span>
+      <span>NSE CASH-SEGMENT INTRADAY ASSISTANT (NO F&amp;O) · YFINANCE + PUBLIC SCRAPE + RSS</span>
+      <span id="ftr-pnl">SESSION P&amp;L ₹0.00 (PAPER · SIMULATED)</span>
+      <span>Decision-support only. Not financial advice.</span>
     </footer>
   </div>
+
+  <!-- ═══════════════ MOBILE BOTTOM NAVIGATION BAR ═══════════════ -->
+  <nav class="mobile-bottom-nav" id="mobile-nav" aria-label="Mobile View Switcher">
+    <button type="button" class="mob-btn active" data-view="cockpit">COCKPIT</button>
+    <button type="button" class="mob-btn" data-view="chart">CHART</button>
+    <button type="button" class="mob-btn" data-view="desk">DESK</button>
+    <button type="button" class="mob-btn" data-view="journal">JOURNAL</button>
+    <button type="button" class="mob-btn" data-view="experimental">EXP</button>
+  </nav>
 
   <script type="module" src="/app.js"></script>
 </body>

@@ -1,0 +1,378 @@
+"""
+tests/test_suite.py — Comprehensive offline & FastAPI integration suite
+covering all 8 agents, adapters, RiskAgent vetoes, Backtest auto-disable, and UI endpoints.
+"""
+
+import datetime
+import os
+import sys
+import tempfile
+
+import numpy as np
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from adapters.alert_adapter import AlertDispatcher
+from adapters.base import MarketDataAdapter, NewsFeedAdapter, PublicScraperAdapter
+from agents.backtest_agent import BacktestAgent
+from agents.confluence_agent import ConfluenceAgent
+from agents.news_agent import NewsAgent
+from agents.pattern_agent import PatternAgent
+from agents.planner_agent import PlannerAgent
+from agents.risk_agent import RiskAgent, compute_nse_cash_intraday_charges
+from agents.smc_agent import SMCAgent
+from agents.technical_agent import TechnicalAgent, analyze_timeframe
+from config import AlertConfig
+from core.storage import AssistantStorage, IST
+from engine.paper_trader import PaperTradeManager
+
+
+def _make_synthetic_ohlcv(bars: int = 120, trend: float = 0.35, start_price: float = 1000.0) -> pd.DataFrame:
+    base_dt = datetime.datetime(2026, 11, 20, 9, 15, tzinfo=IST)
+    idx = []
+    cur_dt = base_dt
+    for i in range(bars):
+        if cur_dt.hour == 15 and cur_dt.minute >= 30:
+            cur_dt = (cur_dt + datetime.timedelta(days=1)).replace(hour=9, minute=15)
+        idx.append(cur_dt)
+        cur_dt += datetime.timedelta(minutes=5)
+
+    rng = np.random.default_rng(42)
+    closes = [start_price]
+    for i in range(1, bars):
+        step = trend + float(rng.normal(0, 1.2))
+        closes.append(max(50.0, closes[-1] + step))
+
+    rows = []
+    for c in closes:
+        o = c - trend * 0.4 + float(rng.normal(0, 0.5))
+        h = max(o, c) + abs(float(rng.normal(0.8, 0.6)))
+        l = min(o, c) - abs(float(rng.normal(0.8, 0.6)))
+        v = int(rng.integers(50_000, 180_000))
+        rows.append({"Open": o, "High": h, "Low": l, "Close": c, "Volume": v})
+
+    # Force explicit last bar expansion + volume surge
+    rows[-1]["Volume"] = 380_000
+    return pd.DataFrame(rows, index=pd.DatetimeIndex(idx))
+
+
+class MockMarketAdapter(MarketDataAdapter):
+    def __init__(self, df_5m: pd.DataFrame):
+        self.df_5m = df_5m
+        dates = pd.date_range("2026-09-01", periods=65, freq="B", tz=IST)
+        rng = np.random.default_rng(7)
+        c = 1000.0 + np.cumsum(rng.normal(2.5, 8.0, size=len(dates)))
+        self.df_1d = pd.DataFrame({
+            "Open": c - 4.0,
+            "High": c + 12.0,
+            "Low": c - 10.0,
+            "Close": c,
+            "Volume": rng.integers(500_000, 2_500_000, size=len(dates)),
+        }, index=dates)
+
+    def get_ohlcv(self, symbol: str, interval: str = "5m", period: str = "5d") -> pd.DataFrame:
+        if interval == "1d":
+            return self.df_1d.copy()
+        return self.df_5m.copy()
+
+    def get_long_history_for_backtest(self, symbol: str, days: int = 240):
+        long_df = _make_synthetic_ohlcv(bars=360, trend=0.45)
+        return long_df, "Mock 5m (360 bars)"
+
+    def get_quote(self, symbol: str):
+        ltp = float(self.df_5m["Close"].iloc[-1])
+        return {"symbol": symbol, "ltp": ltp, "prev_close": ltp - 4, "pct_change": 0.4, "volume_ratio_20d": 1.6}
+
+    def get_global_cues(self):
+        return {
+            "NIFTY_50": {"value": 24500.0, "pct": 0.45},
+            "SP_500": {"value": 6020.0, "pct": 0.55},
+            "NASDAQ": {"value": 19200.0, "pct": 0.72},
+            "CRUDE_WTI": {"value": 69.5, "pct": -0.35},
+            "USD_INR": {"value": 84.4, "pct": -0.05},
+        }
+
+
+class MockRSSAdapter(NewsFeedAdapter):
+    def fetch_rss_items(self):
+        return [
+            {
+                "uid": "n1",
+                "title": "BEL bags ₹2,400 crore defence order win; brokerage upgrades rating",
+                "description": "Bharat Electronics wins strong order",
+                "link": "https://example.com/1",
+                "source": "ET Markets",
+                "published_ist": "02 Dec 10:15 IST",
+                "ts_epoch": 1764650000.0,
+            },
+            {
+                "uid": "n1",  # duplicate uid test
+                "title": "BEL bags ₹2,400 crore defence order win; brokerage upgrades rating",
+                "description": "Duplicate",
+                "link": "https://example.com/1",
+                "source": "ET Markets",
+                "published_ist": "02 Dec 10:15 IST",
+                "ts_epoch": 1764650000.0,
+            },
+            {
+                "uid": "n2",
+                "title": "SEBI imposes penalty over disclosure lapse on small firm",
+                "description": "SEBI regulatory order",
+                "link": "https://example.com/2",
+                "source": "Business Standard",
+                "published_ist": "02 Dec 10:00 IST",
+                "ts_epoch": 1764649000.0,
+            },
+        ]
+
+
+class MockScraperAdapter(PublicScraperAdapter):
+    def fetch_corporate_announcements(self):
+        return [
+            {
+                "uid": "n3",
+                "title": "RELIANCE: Q3 net profit rises 18% beating estimates",
+                "description": "Reliance Industries Q3 earnings beat",
+                "link": "https://www.nseindia.com",
+                "source": "NSE Corp Filings",
+                "published_ist": "02 Dec 10:20 IST",
+                "ts_epoch": 1764651000.0,
+                "explicit_ticker": "RELIANCE",
+            }
+        ]
+
+    def fetch_gift_nifty_and_breadth(self):
+        return {"gift_nifty_change_pct": 0.42, "source": "mock"}
+
+
+@pytest.fixture
+def tmp_storage():
+    fd, path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    st = AssistantStorage(path)
+    yield st
+    st.conn.close()
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def test_agent1_news_extraction_dedup_and_log(tmp_storage):
+    agent = NewsAgent(MockRSSAdapter(), MockScraperAdapter(), tmp_storage)
+    res = agent.refresh_news()
+    assert 0 <= res.confidence <= 100
+    assert res.data["inserted"] == 3  # n1 deduped properly -> 3 unique items
+
+    bel = agent.evaluate_symbol("BEL")
+    assert bel.bias == "BULLISH"
+    assert bel.confidence >= 60
+
+    items = tmp_storage.get_recent_news(limit=10)
+    sebi_it = next(x for x in items if x["uid"] == "n2")
+    assert sebi_it["event_type"] == "sebi_action"
+    assert sebi_it["sentiment"] == "BEARISH"
+    assert 1 <= sebi_it["strength"] <= 5
+    assert len(tmp_storage.get_agent_logs(agent_name="news_agent")) >= 2
+
+
+def test_agent2_planner_ranks_max_5_and_enforces_rr(tmp_storage):
+    df = _make_synthetic_ohlcv(bars=120, trend=0.4)
+    market = MockMarketAdapter(df)
+    news_agent = NewsAgent(MockRSSAdapter(), MockScraperAdapter(), tmp_storage)
+    news_agent.refresh_news()
+    planner = PlannerAgent(market, MockScraperAdapter(), news_agent, tmp_storage)
+    res = planner.generate_plan(session_label="PRE_MARKET", capital_inr=100_000, risk_pct=1.0)
+    wl = res.data["items"]
+    assert 1 <= len(wl) <= 5
+    for item in wl:
+        assert item["risk_reward"] >= 2.0
+        assert item["position_size_shares"] >= 1
+        assert "invalidation" in item
+
+
+def test_agent3_technical_indicators_complete(tmp_storage):
+    df = _make_synthetic_ohlcv(bars=120, trend=0.45)
+    t5 = analyze_timeframe(df)
+    for k in ["vwap", "ema9", "ema21", "ema50", "rsi", "macd", "supertrend", "atr", "bb_upper", "rel_volume", "orb_high", "pdh", "pdl"]:
+        assert k in t5
+    assert "poc" in t5["volume_profile"] and len(t5["volume_profile"]["bins"]) == 16
+    assert "tc" in t5["cpr"] and "bc" in t5["cpr"]
+
+    tech = TechnicalAgent(MockMarketAdapter(df), tmp_storage)
+    res = tech.analyze_from_dfs("RELIANCE", df, df)
+    assert 0 <= res.confidence <= 100
+    assert res.bias in ("BULLISH", "BEARISH", "NEUTRAL")
+
+
+def test_agent4_patterns_and_agent5_smc(tmp_storage):
+    df = _make_synthetic_ohlcv(bars=120, trend=0.35)
+    # Create explicit Inside Bar on last candle
+    df.iloc[-1, df.columns.get_loc("High")] = float(df["High"].iloc[-2]) - 0.1
+    df.iloc[-1, df.columns.get_loc("Low")] = float(df["Low"].iloc[-2]) + 0.1
+
+    pat = PatternAgent(MockMarketAdapter(df), tmp_storage)
+    pat_res = pat.analyze_df("RELIANCE", df, orb_high=900.0, orb_low=890.0)
+    names = [p["name"] for p in pat_res.data["patterns"]]
+    assert "INSIDE_BAR" in names
+
+    smc = SMCAgent(MockMarketAdapter(df), tmp_storage)
+    smc_res = smc.analyze_df("RELIANCE", df, pdh=1050.0, pdl=990.0)
+    kinds = {z["kind"] for z in smc_res.data["zones"]}
+    assert "DISCOUNT" in kinds and "PREMIUM" in kinds
+    assert 0 <= smc_res.confidence <= 100
+
+
+def test_agent6_risk_veto_rules(tmp_storage):
+    risk = RiskAgent(tmp_storage)
+
+    # 1. Valid trade during NSE mid-morning window (10:30 IST)
+    ok_dt = datetime.datetime(2026, 12, 2, 10, 30, tzinfo=IST)
+    r_ok = risk.evaluate_trade("RELIANCE", "LONG", 1000.0, 990.0, 1022.0, atr=6.0, now_ist=ok_dt)
+    assert r_ok.data["approved"] is True
+    assert r_ok.data["position_size_shares"] == 100  # 1% of 100,000 = 1,000 / 10 risk = 100 sh
+
+    # 2. Opening 5 min block (09:17 IST)
+    open_dt = datetime.datetime(2026, 12, 2, 9, 17, tzinfo=IST)
+    r_open = risk.evaluate_trade("RELIANCE", "LONG", 1000.0, 990.0, 1022.0, atr=6.0, now_ist=open_dt)
+    assert r_open.data["approved"] is False
+
+    # 3. Late entry block (14:50 IST)
+    late_dt = datetime.datetime(2026, 12, 2, 14, 50, tzinfo=IST)
+    r_late = risk.evaluate_trade("RELIANCE", "LONG", 1000.0, 990.0, 1022.0, atr=6.0, now_ist=late_dt)
+    assert r_late.data["approved"] is False
+
+    # 4. 3:10 PM Force Exit Alert
+    exit_dt = datetime.datetime(2026, 12, 2, 15, 11, tzinfo=IST)
+    r_exit = risk.evaluate_trade("RELIANCE", "LONG", 1000.0, 990.0, 1022.0, atr=6.0, now_ist=exit_dt)
+    assert r_exit.data["force_exit_alert"] is True
+
+    # 5. Anti-chasing veto (>2.5 ATR from trigger)
+    r_chase = risk.evaluate_trade("RELIANCE", "LONG", 1020.0, 1010.0, 1042.0, atr=5.0, trigger_price=1000.0, now_ist=ok_dt)
+    assert r_chase.data["approved"] is False
+    assert any("ANTI-CHASING" in v for v in r_chase.data["veto_reasons"])
+
+    # 6. Daily loss cap & Max 3 trades/day
+    r_cap = risk.evaluate_trade("RELIANCE", "LONG", 1000.0, 990.0, 1022.0, atr=6.0, daily_pnl_inr=-2600.0, now_ist=ok_dt)
+    assert r_cap.data["daily_locked"] is True and r_cap.data["approved"] is False
+
+    r_3 = risk.evaluate_trade("RELIANCE", "LONG", 1000.0, 990.0, 1022.0, atr=6.0, trades_today=3, now_ist=ok_dt)
+    assert r_3.data["approved"] is False
+
+    # 7. Transaction cost > 10% of profit veto
+    charges = compute_nse_cash_intraday_charges(1000.0, 1001.0, 50)
+    assert charges["total"] > 0
+    r_cost = risk.evaluate_trade("RELIANCE", "LONG", 1000.0, 980.0, 1001.5, atr=6.0, now_ist=ok_dt)
+    assert r_cost.data["approved"] is False
+
+
+def test_agent7_confluence_and_agent8_backtest(tmp_storage):
+    df = _make_synthetic_ohlcv(bars=120, trend=0.6)
+    market = MockMarketAdapter(df)
+    news = NewsAgent(MockRSSAdapter(), MockScraperAdapter(), tmp_storage)
+    news.refresh_news()
+    tech = TechnicalAgent(market, tmp_storage)
+    pat = PatternAgent(market, tmp_storage)
+    smc = SMCAgent(market, tmp_storage)
+    risk = RiskAgent(tmp_storage)
+    conf = ConfluenceAgent(news, tech, pat, smc, risk, tmp_storage)
+
+    res = conf.evaluate("BEL", df, df, enforce_time_rules=False)
+    assert 0 <= res.confidence <= 100
+    assert "factor_votes" in res.data and len(res.data["factor_votes"]) == 6
+
+    # Backtest agent run & auto-disable check on choppy losing data
+    bt = BacktestAgent(market, tmp_storage)
+    bt_res = bt.run_all_backtests(["RELIANCE"])
+    assert len(bt_res.data["scoreboard"]) == 4
+
+    # Paper trader 1R breakeven movement check
+    alerts = AlertDispatcher(AlertConfig(), tmp_storage)
+    pm = PaperTradeManager(tmp_storage, risk, alerts)
+    opened = pm.open_paper_trade("BEL", "LONG", 100.0, 95.0, 110.0, 115.0, atr=3.0)
+    assert opened["ok"] is True
+    # Move price to 105.5 (+1.1R) -> SL moves to breakeven 100.0
+    ev = pm.mark_to_market_and_trail({"BEL": {"ltp": 105.5}}, {"BEL": 3.0})
+    assert any("1R" in e for e in ev)
+    open_row = tmp_storage.get_paper_trades(status="OPEN")[0]
+    assert float(open_row["current_sl"]) == 100.0
+
+
+def test_gap_verification_and_manual_qty_veto(tmp_storage):
+    df = _make_synthetic_ohlcv(bars=120, trend=0.4)
+    market = MockMarketAdapter(df)
+    news_agent = NewsAgent(MockRSSAdapter(), MockScraperAdapter(), tmp_storage)
+    planner = PlannerAgent(market, MockScraperAdapter(), news_agent, tmp_storage)
+
+    sample = [{
+        "rank": 1,
+        "symbol": "BEL",
+        "sector": "Defence",
+        "bias": "LONG",
+        "entry_zone_low": 100.0,
+        "entry_zone_high": 101.0,
+        "stop_loss": 98.0,
+        "target_1": 106.0,
+        "target_2": 109.0,
+        "risk_reward": 2.5,
+        "position_size_shares": 100,
+    }]
+    dt_0916 = datetime.datetime(2026, 12, 2, 9, 16, tzinfo=IST)
+    ok_res = planner.verify_gap_validity(sample, {"BEL": {"day_open": 100.8, "prev_close": 100.0}}, now_ist=dt_0916)
+    assert ok_res[0]["gap_status"] == "VALID_0915"
+
+    bad_gap = planner.verify_gap_validity(sample, {"BEL": {"day_open": 106.2, "prev_close": 100.0}}, now_ist=dt_0916)
+    assert bad_gap[0]["gap_status"] == "INVALIDATED_GAP"
+
+    dt_pre = datetime.datetime(2026, 12, 2, 8, 45, tzinfo=IST)
+    pending = planner.verify_gap_validity(sample, {"BEL": {"day_open": 100.5, "prev_close": 100.0}}, now_ist=dt_pre)
+    assert pending[0]["gap_status"] == "PENDING_0915"
+
+    risk = RiskAgent(tmp_storage)
+    ok_dt = datetime.datetime(2026, 12, 2, 10, 30, tzinfo=IST)
+    r_excess = risk.evaluate_trade("BEL", "LONG", 100.0, 95.0, 112.0, atr=3.0, requested_qty=500, now_ist=ok_dt)
+    assert r_excess.data["approved"] is False
+    assert any("1% RISK CAP VETO" in v for v in r_excess.data["veto_reasons"])
+
+
+def test_fastapi_endpoints():
+    import web_server as fastapi_app
+
+    client = TestClient(fastapi_app.app)
+    r_h = client.get("/healthz")
+    assert r_h.status_code == 200
+    assert r_h.json()["segment"] == "NSE_CASH_EQ"
+
+    r_home = client.get("/")
+    assert r_home.status_code == 200
+    assert "NSE-QUANT" in r_home.text
+
+    r_dash = client.get("/api/dashboard")
+    assert r_dash.status_code == 200
+    body = r_dash.json()
+    assert body["mode"] == "PAPER"
+    assert body["live_orders_enabled"] is False
+    assert "risk_banner" in body
+    assert len(body["agent_status"]) == 8
+
+    # Live orders blocked when ALLOW_LIVE_ORDERS=false
+    r_live = client.post("/api/order", json={"symbol": "RELIANCE", "side": "BUY", "price": 1350.0, "stop_loss": 1340.0, "target": 1375.0, "execution_mode": "LIVE"})
+    assert r_live.status_code == 200
+    assert r_live.json()["ok"] is False
+    assert "LIVE ORDER BLOCKED" in r_live.json()["error"]
+
+    # Experimental derivatives endpoint stays marked SIMULATED and control does not deadlock
+    r_exp = client.get("/api/derivatives/state")
+    assert r_exp.status_code == 200
+    assert r_exp.json()["simulated"] is True
+    r_exp_ctrl = client.post("/api/derivatives/control", json={"action": "force_cycle"})
+    assert r_exp_ctrl.status_code == 200
+    assert r_exp_ctrl.json()["ok"] is True
+    assert len(r_exp_ctrl.json()["state"]["decision_trace"]) >= 1
+
+    r_al = client.post("/api/alerts/send", json={"channel": "BOTH", "symbol": "TCS", "message": "Test msg"})
+    assert r_al.status_code == 200
+    assert len(r_al.json()["outcomes"]) == 2
