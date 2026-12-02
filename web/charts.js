@@ -1,6 +1,6 @@
 /**
  * web/charts.js
- * High-DPI 2D HTML5 Canvas charts aligned to NSE-QUANT Obsidian & Bullion Gold theme.
+ * High-DPI 2D HTML5 Canvas charts strictly aligned to OLD NSE-QUANT cockpit colors.
  */
 
 function prepCanvas(canvas) {
@@ -21,7 +21,7 @@ function prepCanvas(canvas) {
 }
 
 function drawGrid(ctx, w, h, rows = 3, cols = 5) {
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
   ctx.lineWidth = 1;
   for (let r = 1; r < rows; r++) {
     const y = Math.round((h / rows) * r) + 0.5;
@@ -52,21 +52,21 @@ export function drawConfluenceBars(canvas, votes = {}, candidateDir = "LONG") {
     { key: "news",      lbl: "NEWS",    wt: 12 },
   ];
   const rowH = h / rows.length;
-  ctx.font = "bold 8.5px 'JetBrains Mono', monospace";
+  ctx.font = "bold 8.5px monospace";
 
   rows.forEach((r, idx) => {
     const vote = votes[r.key] || "NEUTRAL";
     const y = idx * rowH + 2;
     const bh = Math.max(4, rowH - 4);
-    ctx.fillStyle = "#D4AF37";
+    ctx.fillStyle = "#7dd3fc";
     ctx.fillText(r.lbl, 2, y + bh * 0.78);
 
     const tx = 48;
     const tw = Math.max(20, w - 92);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+    ctx.fillStyle = "rgba(56, 189, 248, 0.08)";
     ctx.fillRect(tx, y, tw, bh);
 
-    const col = vote === "BULLISH" ? "#10B981" : vote === "BEARISH" ? "#F43F5E" : "#A3A3A3";
+    const col = vote === "BULLISH" ? "#10f59d" : vote === "BEARISH" ? "#ff3b5c" : "#5d7392";
     const fillRatio = vote === "NEUTRAL" ? 0.22 : (r.wt / 20) * 0.92 + 0.08;
     ctx.fillStyle = col;
     ctx.fillRect(tx, y, tw * fillRatio, bh);
@@ -81,8 +81,8 @@ export function drawTechSpark(canvas, candles = [], vwapArr = []) {
   if (!prep) return;
   const { ctx, w, h } = prep;
   if (!candles.length) {
-    ctx.fillStyle = "#A3A3A3";
-    ctx.font = "9px 'JetBrains Mono', monospace";
+    ctx.fillStyle = "#5d7392";
+    ctx.font = "9px monospace";
     ctx.fillText("Waiting 5m/15m bars...", 6, h / 2);
     return;
   }
@@ -100,13 +100,13 @@ export function drawTechSpark(canvas, candles = [], vwapArr = []) {
   if (vwSub.length === sub.length) {
     ctx.beginPath();
     vwSub.forEach((v, i) => (i === 0 ? ctx.moveTo(toX(i), toY(v)) : ctx.lineTo(toX(i), toY(v))));
-    ctx.strokeStyle = "#F59E0B";
+    ctx.strokeStyle = "#ffb830";
     ctx.lineWidth = 1.2;
     ctx.stroke();
   }
   ctx.beginPath();
   closes.forEach((v, i) => (i === 0 ? ctx.moveTo(toX(i), toY(v)) : ctx.lineTo(toX(i), toY(v))));
-  ctx.strokeStyle = "#FFD700";
+  ctx.strokeStyle = "#22d3ee";
   ctx.lineWidth = 1.6;
   ctx.stroke();
 }
@@ -116,30 +116,30 @@ export function drawBacktestBars(canvas, scoreboard = []) {
   if (!prep) return;
   const { ctx, w, h } = prep;
   if (!scoreboard.length) {
-    ctx.fillStyle = "#A3A3A3";
-    ctx.font = "9.5px 'JetBrains Mono', monospace";
+    ctx.fillStyle = "#5d7392";
+    ctx.font = "9.5px monospace";
     ctx.fillText("Click RUN BACKTEST to evaluate 6-12M strategies...", 8, h / 2 + 3);
     return;
   }
   const rowH = h / scoreboard.length;
-  ctx.font = "bold 8.5px 'JetBrains Mono', monospace";
+  ctx.font = "bold 8.5px monospace";
   scoreboard.forEach((s, idx) => {
     const y = idx * rowH + 2;
     const bh = Math.max(5, rowH - 5);
-    const label = s.strategy.replaceAll("_", " ").slice(0, 14);
-    ctx.fillStyle = s.enabled ? "#10B981" : "#F43F5E";
+    const label = s.strategy.replaceAll("_", " ").slice(0, 16);
+    ctx.fillStyle = s.enabled ? "#10f59d" : "#ff3b5c";
     ctx.fillText(label, 2, y + bh * 0.78);
 
-    const tx = 114;
-    const tw = Math.max(30, w - 204);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+    const tx = 108;
+    const tw = Math.max(30, w - 196);
+    ctx.fillStyle = "rgba(56, 189, 248, 0.08)";
     ctx.fillRect(tx, y, tw, bh);
 
     const wr = Math.max(0.05, Math.min(1, Number(s.win_rate_pct || 0) / 100));
-    ctx.fillStyle = s.enabled ? "#10B981" : "rgba(244, 63, 94, 0.8)";
+    ctx.fillStyle = s.enabled ? "#10f59d" : "rgba(255, 59, 92, 0.78)";
     ctx.fillRect(tx, y, tw * wr, bh);
 
-    ctx.fillStyle = "#F5F5F5";
+    ctx.fillStyle = "#d8e6f8";
     ctx.fillText(`${s.win_rate_pct}% ${s.avg_r}R`, tx + tw + 6, y + bh * 0.78);
   });
 }
@@ -149,8 +149,8 @@ export function drawUniverseHeatmap(canvas, stocks = []) {
   if (!prep) return;
   const { ctx, w, h } = prep;
   if (!stocks.length) {
-    ctx.fillStyle = "#A3A3A3";
-    ctx.font = "9.5px 'JetBrains Mono', monospace";
+    ctx.fillStyle = "#5d7392";
+    ctx.font = "9.5px monospace";
     ctx.fillText("Syncing live NSE cash universe...", 8, h / 2);
     return;
   }
@@ -159,7 +159,7 @@ export function drawUniverseHeatmap(canvas, stocks = []) {
   const rows = Math.ceil(items.length / cols);
   const cw = w / cols;
   const ch = h / Math.max(1, rows);
-  ctx.font = "bold 8.5px 'JetBrains Mono', monospace";
+  ctx.font = "bold 8.5px monospace";
 
   items.forEach((s, i) => {
     const r = Math.floor(i / cols);
@@ -169,16 +169,16 @@ export function drawUniverseHeatmap(canvas, stocks = []) {
     const bw = Math.max(10, cw - 3);
     const bh = Math.max(10, ch - 3);
     const pct = Number(s.pct_change || 0);
-    const alpha = Math.min(0.45, 0.12 + Math.abs(pct) * 0.09);
+    const alpha = Math.min(0.45, 0.1 + Math.abs(pct) * 0.09);
 
-    ctx.fillStyle = pct > 0.1 ? `rgba(16, 185, 129, ${alpha})` : pct < -0.1 ? `rgba(244, 63, 94, ${alpha})` : "rgba(212, 175, 55, 0.1)";
+    ctx.fillStyle = pct > 0.1 ? `rgba(16, 245, 157, ${alpha})` : pct < -0.1 ? `rgba(255, 59, 92, ${alpha})` : "rgba(34, 211, 238, 0.1)";
     ctx.fillRect(x, y, bw, bh);
-    ctx.strokeStyle = "rgba(56, 56, 56, 0.85)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
     ctx.strokeRect(x, y, bw, bh);
 
-    ctx.fillStyle = "#F5F5F5";
+    ctx.fillStyle = "#f8fafc";
     ctx.fillText(s.symbol.slice(0, 11), x + 4, y + 11);
-    ctx.fillStyle = pct >= 0 ? "#10B981" : "#F43F5E";
+    ctx.fillStyle = pct >= 0 ? "#10f59d" : "#ff3b5c";
     ctx.fillText(`${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% ${s.vol_surge}x`, x + 4, y + Math.min(bh - 3, 21));
   });
 }
@@ -189,8 +189,8 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
   const { ctx, w, h } = prep;
   const candles = analysis?.candles || [];
   if (!candles.length) {
-    ctx.fillStyle = "#A3A3A3";
-    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillStyle = "#5d7392";
+    ctx.font = "11px monospace";
     ctx.fillText("Waiting for live or cached 5m/15m bars...", 16, 36);
     return;
   }
@@ -218,9 +218,9 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
   const toX = (i) => padL + (i + 0.5) * stepX;
 
   // Grid & Price Axis
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
-  ctx.fillStyle = "#A3A3A3";
-  ctx.font = "9.5px 'JetBrains Mono', monospace";
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
+  ctx.fillStyle = "#5d7392";
+  ctx.font = "9.5px monospace";
   for (let g = 0; g <= 5; g++) {
     const p = minP + (g / 5) * (maxP - minP);
     const y = toY(p);
@@ -237,12 +237,12 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
       const y1 = toY(b.high);
       const y2 = toY(b.low);
       const bw = b.norm * 54;
-      ctx.fillStyle = b.is_poc ? "rgba(255, 215, 0, 0.5)" : "rgba(212, 175, 55, 0.18)";
+      ctx.fillStyle = b.is_poc ? "rgba(255, 184, 48, 0.48)" : "rgba(56, 189, 248, 0.18)";
       ctx.fillRect(w - padR + 4, y1, bw, Math.max(2, y2 - y1 - 1));
     }
     if (ind.volume_profile.poc) {
       const py = toY(ind.volume_profile.poc);
-      ctx.strokeStyle = "rgba(255, 215, 0, 0.48)";
+      ctx.strokeStyle = "rgba(255, 184, 48, 0.45)";
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
       ctx.moveTo(padL, py);
@@ -260,7 +260,7 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
       const yHi = toY(z.high);
       const yLo = toY(z.low);
       if (z.kind === "BOS" || z.kind === "CHOCH") {
-        ctx.strokeStyle = z.direction === "BULLISH" ? "#10B981" : "#F43F5E";
+        ctx.strokeStyle = z.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
         ctx.setLineDash([5, 3]);
         ctx.beginPath();
         ctx.moveTo(x1, yHi);
@@ -270,15 +270,15 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
         ctx.fillStyle = ctx.strokeStyle;
         ctx.fillText(z.label, x1 + 4, yHi - 3);
       } else if (z.kind === "PREMIUM" || z.kind === "DISCOUNT") {
-        ctx.fillStyle = z.kind === "DISCOUNT" ? "rgba(16, 185, 129, 0.045)" : "rgba(244, 63, 94, 0.045)";
+        ctx.fillStyle = z.kind === "DISCOUNT" ? "rgba(16, 245, 157, 0.04)" : "rgba(255, 59, 92, 0.04)";
         ctx.fillRect(x1, yHi, Math.max(8, x2 - x1), Math.max(4, yLo - yHi));
       } else {
         ctx.fillStyle =
           z.kind === "FVG"
-            ? z.direction === "BULLISH" ? "rgba(212, 175, 55, 0.14)" : "rgba(192, 132, 252, 0.15)"
-            : z.direction === "BULLISH" ? "rgba(16, 185, 129, 0.16)" : "rgba(244, 63, 94, 0.16)";
+            ? z.direction === "BULLISH" ? "rgba(34, 211, 238, 0.14)" : "rgba(167, 139, 250, 0.16)"
+            : z.direction === "BULLISH" ? "rgba(16, 245, 157, 0.16)" : "rgba(255, 59, 92, 0.16)";
         ctx.fillRect(x1, yHi, Math.max(8, x2 - x1), Math.max(4, yLo - yHi));
-        ctx.fillStyle = z.direction === "BULLISH" ? "#10B981" : "#F43F5E";
+        ctx.fillStyle = z.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
         ctx.fillText(z.label, x1 + 3, yHi + 10);
       }
     }
@@ -305,10 +305,10 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
       usedYs.push(labelY);
       ctx.fillText(`${txt} ${p}`, w - padR + 6, labelY);
     };
-    drawHLine(ind.pdh, "rgba(244, 63, 94, 0.78)", "PDH");
-    drawHLine(ind.pdl, "rgba(16, 185, 129, 0.78)", "PDL");
-    drawHLine(ind.orb_high, "rgba(212, 175, 55, 0.82)", "ORB-H");
-    drawHLine(ind.orb_low, "rgba(212, 175, 55, 0.82)", "ORB-L");
+    drawHLine(ind.pdh, "rgba(255, 59, 92, 0.72)", "PDH");
+    drawHLine(ind.pdl, "rgba(16, 245, 157, 0.72)", "PDL");
+    drawHLine(ind.orb_high, "rgba(34, 211, 238, 0.75)", "ORB-H");
+    drawHLine(ind.orb_low, "rgba(34, 211, 238, 0.75)", "ORB-L");
   }
 
   const ser = analysis.series || {};
@@ -322,15 +322,15 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
     ctx.lineWidth = 1;
   };
   if (toggles.vwap) {
-    drawLine(ser.vwap, "#FFD700", 1.7);
-    drawLine(ser.ema9, "#D4AF37", 1.1);
-    drawLine(ser.ema21, "#C084FC", 1.1);
-    drawLine(ser.ema50, "#A3A3A3", 1.0);
+    drawLine(ser.vwap, "#ffb830", 1.7);
+    drawLine(ser.ema9, "#22d3ee", 1.1);
+    drawLine(ser.ema21, "#a78bfa", 1.1);
+    drawLine(ser.ema50, "#5d7392", 1.0);
   }
   if (toggles.bbst) {
-    drawLine(ser.bb_upper, "rgba(163, 163, 163, 0.45)", 0.9);
-    drawLine(ser.bb_lower, "rgba(163, 163, 163, 0.45)", 0.9);
-    drawLine(ser.supertrend, "#F59E0B", 1.1);
+    drawLine(ser.bb_upper, "rgba(93, 115, 146, 0.45)", 0.9);
+    drawLine(ser.bb_lower, "rgba(93, 115, 146, 0.45)", 0.9);
+    drawLine(ser.supertrend, "#38bdf8", 1.1);
   }
 
   // Candlesticks
@@ -338,8 +338,8 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
   candles.forEach((c, i) => {
     const x = toX(i);
     const up = c.close >= c.open;
-    ctx.strokeStyle = up ? "#10B981" : "#F43F5E";
-    ctx.fillStyle = up ? "#10B981" : "#F43F5E";
+    ctx.strokeStyle = up ? "#10f59d" : "#ff3b5c";
+    ctx.fillStyle = up ? "#10f59d" : "#ff3b5c";
     ctx.beginPath();
     ctx.moveTo(x, toY(c.high));
     ctx.lineTo(x, toY(c.low));
@@ -354,7 +354,7 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
     for (const p of analysis.patterns.slice(0, 4)) {
       const px = toX(Math.min(candles.length - 1, Math.max(0, p.end_idx)));
       const py = toY(p.trigger_price);
-      ctx.fillStyle = p.direction === "BULLISH" ? "#10B981" : "#F43F5E";
+      ctx.fillStyle = p.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
       ctx.beginPath();
       ctx.arc(px, py, 3.8, 0, Math.PI * 2);
       ctx.fill();
@@ -377,15 +377,15 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
       ctx.fillStyle = col;
       ctx.fillText(`${label} ${price}`, padL + 6, y - 3);
     };
-    drawTradeLvl(dec.entry, "#FFD700", "ENTRY");
-    drawTradeLvl(dec.sl, "#F43F5E", "SL");
-    drawTradeLvl(dec.t1, "#10B981", "T1");
+    drawTradeLvl(dec.entry, "#22d3ee", "ENTRY");
+    drawTradeLvl(dec.sl, "#ff3b5c", "SL");
+    drawTradeLvl(dec.t1, "#10f59d", "T1");
   }
 
   // Crosshair
   if (hoverIdx >= 0 && hoverIdx < candles.length) {
     const hx = toX(hoverIdx);
-    ctx.strokeStyle = "rgba(245, 245, 245, 0.35)";
+    ctx.strokeStyle = "rgba(216, 230, 248, 0.35)";
     ctx.setLineDash([2, 2]);
     ctx.beginPath();
     ctx.moveTo(hx, padT);
@@ -410,11 +410,11 @@ export function drawExpMonteCarloFan(canvas, hist = [], paths = []) {
 
   ctx.beginPath();
   hist.forEach((v, i) => (i === 0 ? ctx.moveTo(toX(i), toY(v)) : ctx.lineTo(toX(i), toY(v))));
-  ctx.strokeStyle = "#F5F5F5";
+  ctx.strokeStyle = "#f8fafc";
   ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  const colors = ["#F43F5E", "#F59E0B", "#FFD700", "#10B981", "#C084FC"];
+  const colors = ["#ff3b5c", "#ffb830", "#22d3ee", "#10f59d", "#a78bfa"];
   const startIdx = hist.length - 1;
   paths.forEach((p, idx) => {
     ctx.beginPath();

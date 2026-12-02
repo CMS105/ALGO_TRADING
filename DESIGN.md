@@ -1,57 +1,54 @@
-# Design System: NSE-QUANT Obsidian Gold Cockpit
+# Design System: NSE-QUANT 3D Neural Cockpit
 
-High-density NSE cash-equity intraday multi-agent trading terminal inspired by institutional command terminals (`OpenTerminalUI`, `OpenBB Workspace`) with a zero-blue obsidian/carbon surface stack and Brushed Bullion Gold interactive hierarchy.
+Dark cyber-quant NSE cash-equity intraday multi-agent trading terminal preserving the original `NSE-QUANT // 3D NEURAL COCKPIT` aesthetic (`#03060c` void, `#0a1528` radial core, `#22d3ee` cyan telemetry accents, `#38bdf8` structural hairlines, and `JetBrains Mono` tabular precision).
 
 ## 1. Visual Theme & Atmosphere
 
-Dark institutional quant workstation (`#0B0B0B` obsidian canvas with `#121212` chrome, `#1A1A1A` cards, and `#262626` elevated surfaces). Zero-blue warm neutral temperature engineered to reduce eye strain during continuous NSE market hours (`09:15–15:30 IST`), paired with crisp `1px` `#383838` structural hairlines, tabular monospace precision telemetry, and restrained Brushed Bullion Gold (`#D4AF37` / `#FFD700`) focal highlights over a live 3D WebGL Watchlist Topology canvas.
+High-density dark cybernetic mission-control cockpit (`#03060c`–`#07101f` deep space surfaces) with subtle electric-cyan atmospheric glow (`rgba(34, 211, 238, 0.35)` hero border and `rgba(56, 189, 248, 0.14)` panel hairlines). Monospaced tabular typography throughout for aligned prices, timestamps, indicators, and 8-agent statuses during active NSE cash market hours (`09:15–15:30 IST`).
 
 ## 2. Color Palette & Roles
 
 ### Primary Foundation
-- **Obsidian Void (`#0B0B0B` / `--background`)**: Deepest viewport backdrop and recessed chart plot ground.
-- **Carbon Chrome (`#121212` / `--sidebar`)**: Top bar, ticker strip, persistent risk banner, agent status strip, and footer chrome.
-- **Elevated Card (`#1A1A1A` / `--card`)**: Bento modules, data tables, scanner panels, and intraday chart container.
-- **Charcoal Surface (`#262626` / `--surface`)**: Control hover fills, progress/range tracks, and secondary recessed wells.
-- **Structural Graphite (`#383838` / `--border`)**: Crisp `1px` card borders, table dividers, and input frames.
+- **Deep Void (`#03060c` / `--bg-void`)**: Root viewport backdrop and `--bg-body-radial` (`#0a1528` -> `#03060c`) ambient halo.
+- **Cockpit Chrome (`#050911` to `#07101f`)**: Top header bar gradient, ticker strip, table headers, and bottom disclaimer bar.
+- **Panel Glass (`rgba(8, 14, 26, 0.96)` -> `rgba(4, 8, 15, 0.98)`)**: Card containers (`#060b14` solid, `#08101d` inner wells, `#091322` controls).
+- **Hairline Frame (`rgba(56, 189, 248, 0.14)` / `--border-dim`)**: Crisp semi-translucent cyan-slate dividers and card edges (`rgba(34, 211, 238, 0.35)` on hero 3D panel).
 
 ### Accent & Interactive
-- **Brushed Bullion Gold (`#D4AF37` / `--primary`)**: Card titles, primary interactive borders, active symbol pills, 3D geodesic shell wireframe, VWAP/EMA9 lines, and quick qty chips.
-- **Gold Glow (`#FFD700` / `--gold-glow`)**: Active view indicators, active 3D target ring, VWAP emphasis, and active tab highlights.
+- **Electric Cyan (`#22d3ee` / `--cyan`)**: Active tabs, active symbol pills, confluence highlights, ORB bounds, EMA-9 line, and radar inner reticle (`0x22d3ee`).
+- **Sky Telemetry (`#38bdf8` / `--blue`)**: Geodesic 3D wireframe dome (`0x38bdf8`), topological ridge web, Supertrend line, and scrollbars.
+- **Brand Badge Gradient (`linear-gradient(135deg, #0ea5e9, #2563eb)`)**: `NSE` brand badge fill with subtle glow.
 
 ### Typography & Text Hierarchy
-- **Ivory Ink (`#F5F5F5` / `--text-primary`)**: Primary numeric figures, prices, active headings, and table symbols.
-- **Ash Muted (`#A3A3A3` / `--text-secondary`)**: Field labels, secondary descriptions, axes, timestamps, and metadata.
-- **Dim Graphite (`#6E6E6E` / `--text-muted`)**: Inactive legacy tab text and disabled states.
+- **Ice White (`#d8e6f8` / `#f8fafc` / `--text-main`)**: Primary figures, LTP prices, table values, and headings (`#f0f7ff`).
+- **Sky Label (`#7dd3fc` / `#93c5fd`)**: Card titles and scrolling LIVE FEED ticker copy.
+- **Slate Muted (`#5d7392` / `#3d506b`)**: Field labels, axes, timestamps, and collapsed tab text.
 
 ### Functional States
-- **Bullish Emerald (`#10B981` / `--green`)**: Long signals, bullish candlesticks, profit P&L, approved status, and Paper Buy action.
-- **Bearish Crimson (`#F43F5E` / `--red`)**: Short signals, bearish candlesticks, stop-loss levels, Risk Agent veto lock, and Paper Sell action.
-- **Warning Amber (`#F59E0B` / `--amber`)**: Paper simulation badge, Supertrend line, caution states, and collapsed experimental derivatives warning bar.
-- **Amethyst (`#C084FC` / `--violet`)**: Secondary EMA-21 moving average and bearish FVG chart differentiation.
+- **Signal Emerald (`#10f59d` / `--green`)**: Bullish setups, LONG candles, T1 target, approved status, Paper Buy button, and profit P&L.
+- **Alert Crimson (`#ff3b5c` / `--red`)**: Bearish setups, SHORT candles, stop-loss line, Risk Agent veto lock, Paper Sell button, and live feed badge.
+- **Warning Amber (`#ffb830` / `--amber`)**: VWAP overlay, Paper Simulation pill, POC highlights, active 3D target ring, and experimental warning strip.
+- **Amethyst (`#a78bfa` / `--violet`)**: Secondary EMA-21 average and bearish FVG zone fill.
 
 ## 3. Typography Rules
 
-- **Inter (`--font-ui`)**: Structural panel titles (`9.5px`, `700` weight, `0.08em` tracking), brand header (`12.5px`, `800` weight), news headlines (`9.5px`, `700` weight, `1.35` line-height), risk status notes, and disclaimer footer.
-- **JetBrains Mono (`--font-mono`, `tabular-nums`)**: All price telemetry, P&L hero figures (`20px`, `800` weight), top KPI readouts (`11.5px`, `800` weight), order ticket inputs, 8-agent status chips (`8.5px`), and scanner table cells (`9.5px`–`10px`).
+- **JetBrains Mono (`'JetBrains Mono', 'Cascadia Mono', 'Fira Code', 'Consolas', monospace`, `tabular-nums`)**: Unified terminal font family across headers (`12.5px`, `800` weight), hero P&L (`20px`, `800` weight), KPIs (`11.5px`), card headers (`9.5px`, `0.09em` tracking), scanner tables (`9.5px`), and micro labels (`7.5px–8.5px`).
 
 ## 4. Component Stylings
 
-- **Top Command Bar & Navigation Tabs**: Full-width `#121212` bar with metallic Brushed Gold `NSE` badge (`#0B0B0B` label text), pill-grouped view tabs (`4px` outer radius, `#D4AF37`–`#FFD700` active wash with `rgba(255, 215, 0, 0.52)` inset border), quick symbol selector (`RELIANCE`, `TCS`, `HDFCBANK`, `BEL`, `HAL`, `TATASTEEL`), inline ticker search form, and KPI strip.
-- **Persistent Risk Veto Banner**: Full-width `#161616` strip anchored with a `3px` left accent bar (`#D4AF37` normal, `#F59E0B` caution, `#F43F5E` veto/locked) summarizing daily trades (`X/3`), daily loss cap, and live Risk Agent gate reasons.
-- **Cards & Panels**: `linear-gradient(180deg, rgba(26, 26, 26, 0.96), rgba(18, 18, 18, 0.99))`, `1px` `#383838` border (`rgba(212, 175, 55, 0.34)` on hover), `6px` corner radius (`--r-4`), subtle top specular inset highlight, and compact `5px–8px` internal padding.
-- **3D Watchlist Topology Hero**: Two-column spanning WebGL viewport (`radial-gradient` `#1D180F` -> `#0B0B0B`) framed by `rgba(212, 175, 55, 0.44)` hairline glow, rendering Relative Volume × % Change × ATR bars, Gold geodesic dome, concentric radar reticle, and live Bezier signal filaments.
-- **Order Desk & Scanner Controls**: `#0F0F0F` inputs with `#383838` border, sticky `#1A1A1A` table header with `rgba(212, 175, 55, 0.25)` underline, and Emerald/Crimson split execution toggles (`SIMULATED` badge honesty enforced across all simulated figures).
+- **Top Command Bar & View Switcher**: Full-width `#07101f`–`#050a14` bar with `NSE` cyan-blue gradient badge, bordered tab switcher (`4px` radius, `#22d3ee`–`#10f59d` active gradient wash), quick NSE symbol bar (`RELIANCE`, `TCS`, `HDFCBANK`, `BEL`, `HAL`, `TATASTEEL`), inline ticker lookup, KPI strip, and `PAPER · SIM` pulse indicator.
+- **Persistent Risk Veto Banner**: `#08101d` banner with `3px` cyan left accent bar (`#ff3b5c` when locked, `#ffb830` when cautioned) enforcing Risk Agent limits (`1%` risk cap, max `3/day`, `<=2.5 ATR` anti-chasing, `<=10%` cost cap, `15:10 IST` square-off guard).
+- **3D Watchlist Topology Hero**: Two-column WebGL scene (`#09172e` -> `#040811` -> `#02050a` radial backdrop) bordered in `rgba(34, 211, 238, 0.35)` plotting Relative Volume × % Change × ATR pillars, cyan geodesic dome, radar reticle, and Bezier filaments linking Signal/Paper Fills to 3D nodes.
+- **Intraday Chart & Scanner Cards**: Crisp `3px–4px` sharp corners, sticky `#07101f` table headers, `#040912` inputs, and high-contrast Emerald/Crimson split paper execution buttons.
 
 ## 5. Layout Principles
 
-- **Desktop Viewport (`1280×800+`)**: Full-height flex cockpit with top header bar, persistent risk banner, scrolling live news ticker, bento grid (`1.08fr 1.12fr 1.12fr` across 3 rows for Paper Equity + Confluence + Risk Budget, 3D Watchlist Topology, Watchlist Feed, and Quick Strategy Scoreboard), 8-agent status strip (`repeat(8, minmax(0, 1fr))`), and `"Decision-support only. Not financial advice."` disclaimer footer.
-- **Secondary Views**: Tab-switched Chart/SMC Workstation, Next-Day Planner + Order Desk + Live RSS News, Backtest + Signal Journal + Telegram/WhatsApp Dispatch, and collapsed Experimental Derivatives (`EXP (DERIV · SIM)` off by default).
-- **Responsive Mobile (`<= 900px`)**: Single-column scroll stack with `4`-column / `2`-column agent grid wrap and fixed `5`-tab bottom navigation bar (`#1A1A1A` surface with Gold `#FFD700` active tab indicator).
+- **Desktop Bento Cockpit (`100vh`)**: Three-column grid (`1.08fr 1.12fr 1.12fr`) across three rows (`118px minmax(0, 1fr) 136px`) housing Paper Wallet, Confluence, Planner Top 5, Technical/SMC micro-cards, Confluence Ticket & Paper Fills, 3D Watchlist Topology, Backtest Guard, Universe Heatmap, Agent Log Console, Journal Accuracy, 8-Agent Status Strip, and `"Decision-support only. Not financial advice."` footer.
+- **Multi-View Tabs & Responsive Mobile (`<= 900px`)**: Switched views (`3D COCKPIT`, `TECH · SMC CHART`, `PLANNER · DESK · NEWS`, `BACKTEST · JOURNAL`, and collapsed `EXP (DERIV · SIM)`) stacking to single column on mobile with fixed 5-tab `.mobile-bottom-nav`.
 
 ## 6. Design System Notes for Stitch Generation
 
-- **Atmosphere keywords**: Obsidian carbon cockpit, zero blue backgrounds, Brushed Bullion Gold (`#D4AF37`, `#FFD700`) structural glow, `#0B0B0B`/`#121212`/`#1A1A1A`/`#262626` charcoal hierarchy, `#383838` crisp hairline borders, institutional Indian equities terminal (`NSE-QUANT`).
+- **Atmosphere keywords**: Deep-space cyber cockpit, `#03060c` void, `#0a1528` radial core, electric cyan `#22d3ee` and sky `#38bdf8` wireframes, Emerald `#10f59d` / Crimson `#ff3b5c` signals, monospace `JetBrains Mono` telemetry.
 - **Component prompts**:
-  1. Multi-panel NSE cash-equity intraday dashboard on `#0B0B0B` obsidian ground with `#1A1A1A` cards bordered in `1px` `#383838`, gold `#D4AF37` section headers, persistent top Risk Agent veto bar, and central 3D Watchlist Topology cylinder field with Emerald `#10B981` and Crimson `#F43F5E` telemetry pillars connected by glowing gold Bezier filaments.
-  2. Technical + Smart Money Concepts (SMC) intraday candlestick chart workstation on `#0E0E0E` plot canvas displaying Gold `#FFD700` VWAP, EMA overlays, Emerald/Crimson Order Blocks & Fair Value Gaps, Volume Profile POC histogram, and tabular confluence breakdown cards.
+  1. Multi-agent NSE cash-equity 3D trading cockpit on `#03060c` dark radial backdrop with `#07101f` top header, glowing `rgba(34, 211, 238, 0.35)` central Three.js topology orb connected via Bezier curves to Paper Fill rows.
+  2. Intraday Smart Money Concepts (SMC) chart panel displaying candlesticks (`#10f59d`/`#ff3b5c`), amber VWAP (`#ffb830`), cyan ORB levels (`#22d3ee`), Volume Profile histogram, and confluence factor bars.

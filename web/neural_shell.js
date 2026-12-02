@@ -16,8 +16,8 @@ function createGlowSpriteTexture() {
   const ctx = c.getContext("2d");
   const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
   grad.addColorStop(0.0, "rgba(255, 255, 255, 1.0)");
-  grad.addColorStop(0.25, "rgba(255, 215, 0, 0.85)");
-  grad.addColorStop(0.55, "rgba(212, 175, 55, 0.28)");
+  grad.addColorStop(0.25, "rgba(165, 243, 252, 0.85)");
+  grad.addColorStop(0.55, "rgba(56, 189, 248, 0.28)");
   grad.addColorStop(1.0, "rgba(0, 0, 0, 0.0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
@@ -26,7 +26,7 @@ function createGlowSpriteTexture() {
   return tex;
 }
 
-function makeLabelSprite(text, colorHex = "#F5F5F5") {
+function makeLabelSprite(text, colorHex = "#d8e6f8") {
   const c = document.createElement("canvas");
   c.width = 160;
   c.height = 42;
@@ -34,9 +34,9 @@ function makeLabelSprite(text, colorHex = "#F5F5F5") {
   ctx.font = "bold 16px 'JetBrains Mono', Consolas, monospace";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = "rgba(18, 18, 18, 0.88)";
+  ctx.fillStyle = "rgba(4, 9, 18, 0.78)";
   ctx.fillRect(10, 6, 140, 28);
-  ctx.strokeStyle = "rgba(212, 175, 55, 0.42)";
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.32)";
   ctx.strokeRect(10, 6, 140, 28);
   ctx.fillStyle = colorHex;
   ctx.fillText(text, 80, 20);
@@ -59,8 +59,8 @@ export class NeuralShell3D {
     const h = mountEl?.clientHeight || 420;
 
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 100);
-    this.camera.position.set(0, 1.55, 6.45);
-    this.camera.lookAt(0, -0.05, 0);
+    this.camera.position.set(0, 1.45, 6.1);
+    this.camera.lookAt(0, 0.0, 0);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -113,9 +113,9 @@ export class NeuralShell3D {
       }
       const geom = new THREE.BufferGeometry().setFromPoints(pts);
       const mat = new THREE.LineBasicMaterial({
-        color: idx === 1 ? 0xd4af37 : 0x383838,
+        color: idx === 1 ? 0x22d3ee : 0x1e3a5f,
         transparent: true,
-        opacity: idx === 1 ? 0.36 : 0.28,
+        opacity: idx === 1 ? 0.32 : 0.22,
       });
       this.reticleGroup.add(new THREE.Line(geom, mat));
     });
@@ -134,20 +134,20 @@ export class NeuralShell3D {
     this.reticleGroup.add(
       new THREE.LineSegments(
         tickGeom,
-        new THREE.LineBasicMaterial({ color: 0xd4af37, transparent: true, opacity: 0.36 })
+        new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.36 })
       )
     );
     this.rootGroup.add(this.reticleGroup);
   }
 
   _buildAmbientShell() {
-    // Subtle wireframe geodesic dome in Obsidian & Gold to elevate cockpit depth
+    // Subtle wireframe geodesic dome in the background to retain the signature cockpit shell feel
     const ico = new THREE.IcosahedronGeometry(2.35, 1);
     const wire = new THREE.WireframeGeometry(ico);
     const mat = new THREE.LineBasicMaterial({
-      color: 0xd4af37,
+      color: 0x38bdf8,
       transparent: true,
-      opacity: 0.1,
+      opacity: 0.08,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -196,7 +196,7 @@ export class NeuralShell3D {
       const metricMag = Math.max(0.28, Math.min(1.75, (relVol * atrPct * 0.42) + Math.abs(pct) * 0.14));
       const isUp = pct >= 0.15;
       const isDown = pct <= -0.15;
-      const colorHex = item.placeholder ? 0x6e6e6e : (isUp ? 0x10b981 : isDown ? 0xf43f5e : 0xd4af37);
+      const colorHex = item.placeholder ? 0x5d7392 : (isUp ? 0x10f59d : isDown ? 0xff3b5c : 0x22d3ee);
       const dirSign = isDown ? -1 : 1;
 
       const barW = item.is_active ? 0.13 : 0.085;
@@ -231,12 +231,11 @@ export class NeuralShell3D {
         this.anchorNodes.push(new THREE.Vector3(x, tipY, z));
       }
 
-      // Label top movers & active stock cleanly without dipping below bottom HUD
+      // Label top movers & active stock cleanly
       if (!item.placeholder && (item.is_active || idx < 5)) {
-        const lblCol = isUp ? "#10B981" : isDown ? "#F43F5E" : "#D4AF37";
+        const lblCol = isUp ? "#10f59d" : isDown ? "#ff3b5c" : "#22d3ee";
         const sp = makeLabelSprite(`${item.symbol} ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`, lblCol);
-        const lblY = isDown ? Math.max(-0.92, tipY - 0.14) : tipY + 0.21;
-        sp.position.set(x, lblY, z);
+        sp.position.set(x, tipY + dirSign * 0.22, z);
         this.barsGroup.add(sp);
       }
 
@@ -249,21 +248,21 @@ export class NeuralShell3D {
         const rGeom = new THREE.BufferGeometry().setFromPoints(ringPts);
         this.activeRing = new THREE.Line(
           rGeom,
-          new THREE.LineBasicMaterial({ color: 0xffd700, transparent: true, opacity: 0.92 })
+          new THREE.LineBasicMaterial({ color: 0xffb830, transparent: true, opacity: 0.9 })
         );
         this.activeRing.position.set(x, -0.10, z);
         this.barsGroup.add(this.activeRing);
       }
     });
 
-    // Connect pillar tips with glowing Bullion Gold topological ridge web
+    // Connect pillar tips with glowing topological ridge web
     if (meshPts.length >= 2) {
       const linePts = [...meshPts, meshPts[0]];
       const webGeom = new THREE.BufferGeometry().setFromPoints(linePts);
       this.barsGroup.add(
         new THREE.Line(
           webGeom,
-          new THREE.LineBasicMaterial({ color: 0xd4af37, transparent: true, opacity: 0.36 })
+          new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.34 })
         )
       );
     }
@@ -351,10 +350,10 @@ export class NeuralShell3D {
 
       const tone = row.dataset.tone || "green";
       const strokeCol =
-        tone === "amber" ? "rgba(255, 215, 0, 0.72)" :
-        tone === "red"   ? "rgba(244, 63, 94, 0.6)" :
-        tone === "cyan"  ? "rgba(212, 175, 55, 0.7)" :
-                           "rgba(16, 185, 129, 0.68)";
+        tone === "amber" ? "rgba(255, 184, 48, 0.65)" :
+        tone === "red"   ? "rgba(255, 59, 92, 0.55)" :
+        tone === "cyan"  ? "rgba(34, 211, 238, 0.65)" :
+                           "rgba(16, 245, 157, 0.65)";
 
       const cp1X = startX + (endX - startX) * 0.42;
       const cp1Y = startY + Math.sin(elapsed * 1.4 + i) * 12;
