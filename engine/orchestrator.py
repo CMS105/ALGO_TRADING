@@ -868,6 +868,23 @@ class MultiAgentOrchestrator:
             max_price=settings.trading.MAX_AFFORDABLE_PICK_PRICE,
             top_n=5,
         )
+        news_rows = self.storage.get_recent_news(limit=40)
+        scoreboard = self.storage.get_strategy_stats()
+        journal = self.storage.get_signals_journal(limit=40)
+        alert_channels = self.alerts.channel_status()
+        agents_directory = self.build_agents_directory(
+            analysis=analysis,
+            scanner=scanner,
+            news=news_rows,
+            wl=wl,
+            scoreboard=scoreboard,
+            journal=journal,
+            daily_risk=daily_risk,
+            daily_picks=daily_picks,
+            agent_status_list=agent_status_list,
+            adapters_health=adapters_health,
+            alert_channels=alert_channels,
+        )
 
         # Build 3D Cash Watchlist Topology: Relative Volume x % Change x ATR across watchlist
         topology_3d = [
@@ -906,20 +923,164 @@ class MultiAgentOrchestrator:
             },
             "topology_3d": topology_3d,
             "daily_picks": daily_picks,
-            "alert_channels": self.alerts.channel_status(),
+            "alert_channels": alert_channels,
             "gemini_enabled": bool((settings.ai.GEMINI_API_KEY or "").strip()),
-            "news": self.storage.get_recent_news(limit=40),
+            "news": news_rows,
             "watchlist": wl,
-            "scoreboard": self.storage.get_strategy_stats(),
+            "scoreboard": scoreboard,
             "agent_accuracy": self.backtest_agent.compute_per_agent_accuracy(),
-            "journal": self.storage.get_signals_journal(limit=40),
+            "journal": journal,
             "daily_risk": daily_risk,
             "risk_banner": self._compute_risk_banner(daily_risk, decision),
             "agent_status": agent_status_list,
+            "agents_directory": agents_directory,
             "adapters_health": adapters_health,
             "agent_logs": self.storage.get_agent_logs(limit=60),
             "alerts": self.storage.get_alerts(limit=25),
         }
+
+    def build_agents_directory(
+        self,
+        analysis: Optional[Dict[str, Any]],
+        scanner: List[Dict[str, Any]],
+        news: List[Dict[str, Any]],
+        wl: Dict[str, Any],
+        scoreboard: List[Dict[str, Any]],
+        journal: List[Dict[str, Any]],
+        daily_risk: Dict[str, Any],
+        daily_picks: List[Dict[str, Any]],
+        agent_status_list: List[Dict[str, Any]],
+        adapters_health: Dict[str, Dict[str, Any]],
+        alert_channels: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """Builds rich per-agent live telemetry describing exactly what each agent is doing."""
+        status_map = {a["agent_name"]: dict(a) for a in agent_status_list}
+        a_obj = analysis or {}
+        active_sym = a_obj.get("symbol") or self.active_symbol
+        ind = a_obj.get("indicators") or {}
+        decision = a_obj.get("decision") or {}
+        patterns = a_obj.get("patterns") or []
+        smc_zones = a_obj.get("smc_zones") or []
+        wl_items = wl.get("items") or []
+        today_str = datetime.datetime.now(IST).strftime("%Y-%m-%d")
+        monitored = self.storage.get_monitored_picks(today_str)
+
+        bull_news = sum(1 for n in news if n.get("sentiment") == "BULLISH")
+        bear_news = sum(1 for n in news if n.get("sentiment") == "BEARISH")
+        valid_wl = sum(1 for x in wl_items if x.get("gap_status") == "VALID")
+        active_strats = sum(1 for s in scoreboard if not s.get("auto_disabled"))
+        disabled_strats = sum(1 for s in scoreboard if s.get("auto_disabled"))
+        vetoes = decision.get("risk_vetoes") or []
+
+        meta = {
+            "news_agent": {
+                "role": "RSS (ET Markets, Moneycontrol, Livemint, Business Standard) & NSE/BSE filings scorer",
+                "data_sources": "Live RSS + Public NSE Pages",
+                "currently_doing": f"Polling financial RSS & NSE announcements; {len(news)} articles scored ({bull_news} Bullish / {bear_news} Bearish).",
+                "inputs": {"Active Symbol": active_sym, "RSS Health": (adapters_health.get("rss") or {}).get("status", "IDLE"), "Scraper": (adapters_health.get("scraper") or {}).get("status", "IDLE")},
+                "outputs": {"Stored Headlines": len(news), "Bullish / Bearish": f"{bull_news} / {bear_news}", "Latest": news[0]["title"][:60] if news else "None yet"},
+                "action": {"id": "sync_news", "label": "SYNC NEWS NOW"},
+            },
+            "planner_agent": {
+                "role": "08:30 & 15:30 IST Top-5 Setup Ranker (R:R >= 1:2) & 09:15 Opening Gap Verifier",
+                "data_sources": "yfinance Daily/5m + News Catalysts + Risk Sizing",
+                "currently_doing": f"Monitoring {len(wl_items)} Top-5 planned setups ({valid_wl} verified VALID post-09:15) from session {wl.get('session') or 'AUTO'}.",
+                "inputs": {"Universe": f"{len(scanner)} NSE Cash EQ", "Min R:R": f"1:{settings.trading.MIN_PLANNER_RR}", "Session": wl.get("session") or "SCHEDULED"},
+                "outputs": {"Ranked Setups": len(wl_items), "Top Planned": wl_items[0]["symbol"] if wl_items else "None", "Gap Verified Valid": valid_wl},
+                "action": {"id": "run_planner", "label": "RUN TOP-5 PLANNER"},
+            },
+            "technical_agent": {
+                "role": "5m/15m Multi-Timeframe VWAP, EMA 9/21/50, RSI14, MACD, Supertrend, ATR, ORB & CPR",
+                "data_sources": "yfinance Real Intraday Bars",
+                "currently_doing": f"Tracking {active_sym} ({self.active_timeframe}) at LTP ₹{ind.get('ltp', '—')} vs VWAP ₹{ind.get('vwap', '—')} (RSI {ind.get('rsi', '—')}).",
+                "inputs": {"Symbol": active_sym, "Timeframe": self.active_timeframe, "Feed": (adapters_health.get("yfinance") or {}).get("status", "IDLE")},
+                "outputs": {"LTP": f"₹{ind['ltp']}" if ind.get("ltp") else "—", "VWAP": f"₹{ind['vwap']}" if ind.get("vwap") else "—", "EMA 9/21": f"{ind.get('ema9', '—')} / {ind.get('ema21', '—')}", "RelVol / ATR": f"{ind.get('rel_volume', '—')}x / ₹{ind.get('atr', '—')}"},
+                "action": {"id": "analyze_active", "label": "ANALYZE ACTIVE SYMBOL"},
+            },
+            "pattern_agent": {
+                "role": "Candlestick & Structure Patterns (ORB, Flags, Triangles, Double Top/Bottom, Engulfing, Gaps)",
+                "data_sources": "5m Intraday OHLC Bars",
+                "currently_doing": f"Scanning {active_sym} candles for breakout/reversal setups; detected {len(patterns)} active pattern(s).",
+                "inputs": {"Symbol": active_sym, "15m ORB": f"{ind.get('orb_low', '—')} – {ind.get('orb_high', '—')}"},
+                "outputs": {"Patterns Detected": len(patterns), "Lead Pattern": f"{patterns[0].get('name')} ({patterns[0].get('bias')})" if patterns else "None", "PDH / PDL": f"{ind.get('pdh', '—')} / {ind.get('pdl', '—')}"},
+                "action": {"id": "analyze_active", "label": "RESCAN PATTERNS"},
+            },
+            "smc_agent": {
+                "role": "Smart Money Concepts (BOS, CHoCH, Order Blocks, FVG, Liquidity Sweeps, Premium/Discount)",
+                "data_sources": "5m Institutional Swing Structure",
+                "currently_doing": f"Overlaying institutional liquidity zones on {active_sym}: {len(smc_zones)} active zones computed.",
+                "inputs": {"Symbol": active_sym, "Timeframe": self.active_timeframe},
+                "outputs": {
+                    "Zones Marked": len(smc_zones),
+                    "Primary Zone": (
+                        f"{smc_zones[0].get('kind')} {smc_zones[0].get('direction')} "
+                        f"({float(smc_zones[0].get('low') or 0):.2f}–{float(smc_zones[0].get('high') or 0):.2f})"
+                        if smc_zones else "None"
+                    ),
+                },
+                "action": {"id": "open_chart", "label": "VIEW SMC CHART"},
+            },
+            "risk_agent": {
+                "role": "Capital & Rule Enforcer with Veto Power (1% risk, 3/day cap, anti-chase, time guard, <=10% charges)",
+                "data_sources": "Account Ledger + NSE MIS Statutory Cost Model",
+                "currently_doing": f"Enforcing {settings.trading.MAX_RISK_PER_TRADE_PCT}% max risk (₹{daily_risk.get('risk_budget_per_trade_inr', 1000):,.0f}) & 15:10 IST exit guard on {active_sym}.",
+                "inputs": {"Capital": f"₹{daily_risk.get('capital_inr', 100000):,.0f}", "Max Trades/Day": settings.trading.MAX_TRADES_PER_DAY, "Exit Guard": f"{settings.trading.FORCE_EXIT_ALERT_TIME} IST"},
+                "outputs": {"Daily Lock": "LOCKED" if daily_risk.get("daily_locked") else "UNLOCKED", "Vetoes Active": len(vetoes), "Est Charges": f"₹{decision.get('brokerage_taxes_inr', 0)}"},
+                "action": {"id": "validate_risk", "label": "VALIDATE SETUP RISK"},
+            },
+            "confluence_agent": {
+                "role": "Weighted 6-Factor Scorer (Trend, Momentum, Structure, Pattern, Volume, News) >= 4/6 + Risk OK",
+                "data_sources": "Agents 1, 3, 4, 5 & 6 Real Outputs",
+                "currently_doing": f"Evaluating {active_sym}: {decision.get('agreeing_factors', 0)}/6 aligned ({decision.get('candidate_direction', 'NEUTRAL')}); confidence {a_obj.get('confidence', 0)}%.",
+                "inputs": {"Threshold": f"{settings.trading.MIN_AGREEING_FACTORS}/6 + Risk OK", "Symbol": active_sym},
+                "outputs": {"Decision": f"{decision.get('direction', 'NO_SIGNAL')} ({decision.get('agreeing_factors', 0)}/6)", "Entry / SL": f"{decision.get('entry', '—')} / {decision.get('sl', '—')}", "T1 / R:R": f"{decision.get('t1', '—')} (1:{decision.get('rr', '—')})"},
+                "action": {"id": "open_chart", "label": "OPEN CONFLUENCE VIEW"},
+            },
+            "backtest_agent": {
+                "role": "6–12 Month 5m Historical Backtester, Live Journal Evaluator & Underperformer Auto-Disable Guard",
+                "data_sources": "yfinance Historical 5m Bars + SQLite Signals Journal",
+                "currently_doing": f"Tracking {len(scoreboard)} strategies ({active_strats} active, {disabled_strats} auto-disabled) and {len(journal)} live journal signals.",
+                "inputs": {"Tracked Strategies": len(scoreboard), "Journal Signals": len(journal)},
+                "outputs": {"Active / Disabled": f"{active_strats} / {disabled_strats}", "Win Rate": f"{daily_risk['win_rate_pct']}%" if daily_risk.get("win_rate_pct") is not None else "—"},
+                "action": {"id": "run_backtest", "label": "RUN 6-12M BACKTEST"},
+            },
+        }
+
+        directory: List[Dict[str, Any]] = []
+        for agent_key, info in meta.items():
+            st = status_map.get(agent_key, {})
+            directory.append({
+                "agent_name": agent_key,
+                "label": st.get("label", agent_key),
+                "state": st.get("state", "IDLE"),
+                "last_run_ist": st.get("last_run_ist") or "—",
+                "confidence": st.get("confidence"),
+                "last_error": st.get("last_error"),
+                "summary": st.get("summary") or "Ready",
+                **info,
+            })
+
+        ai_model = settings.ai.GEMINI_MODEL if (settings.ai.GEMINI_API_KEY or "").strip() else "QUANT_LOCAL_ENGINE"
+        directory.append({
+            "agent_name": "assistant_agent",
+            "label": "9. AI Assistant & Alert Watcher",
+            "state": "RUNNING" if alert_channels.get("ntfy_configured") or alert_channels.get("telegram_configured") else "READY",
+            "last_run_ist": self.scanner_updated_ist or now_ist_str(),
+            "confidence": daily_picks[0]["confidence"] if daily_picks else None,
+            "last_error": None,
+            "summary": f"{len(daily_picks)} <=₹{settings.trading.MAX_AFFORDABLE_PICK_PRICE:.0f} picks ready · {len(monitored)} monitored for exit/SL alerts.",
+            "role": "09:10 IST <=₹500 Ascending Selector, Gemini 4 / Quant Q&A & TERMINATE NOW Push Monitor",
+            "data_sources": f"{ai_model} + Live Scanner + ntfy iPhone Push + Telegram Bot",
+            "currently_doing": f"Watching {len(monitored)} active picks for 09:15 gap fail, SL breach, +1R, T1 & 15:10 exit; serving iPhone/Telegram Q&A.",
+            "inputs": {"Default Capital": f"₹{settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR:,.0f}", "Price Ceiling": f"<= ₹{settings.trading.MAX_AFFORDABLE_PICK_PRICE:.0f}", "Daily Auto-Push": f"{settings.trading.DAILY_TOP_PICKS_IST} IST"},
+            "outputs": {
+                "Top Pick #1": f"{daily_picks[0]['symbol']} ₹{daily_picks[0]['ltp']} ({daily_picks[0]['direction']})" if daily_picks else "Waiting scanner",
+                "Monitored Picks": len(monitored),
+                "Push Channels": f"ntfy:{'ON' if alert_channels.get('ntfy_configured') else 'OFF'} · TG:{'ON' if alert_channels.get('telegram_configured') else 'OFF'}",
+            },
+            "action": {"id": "open_ai_bot", "label": "OPEN AI BOT"},
+        })
+        return directory
 
     def broadcast_state(self):
         if not self.sse_clients:

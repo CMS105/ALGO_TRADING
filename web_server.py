@@ -125,6 +125,17 @@ def get_state():
     return ORCH.get_dashboard_state()
 
 
+@app.get("/api/agents")
+def get_agents_directory():
+    st = ORCH.get_dashboard_state()
+    return {
+        "ok": True,
+        "updated_ist": st["updated_ist"],
+        "agents": st.get("agents_directory", []),
+        "logs": st.get("agent_logs", []),
+    }
+
+
 @app.get("/api/analyze/{symbol}")
 def analyze_symbol(symbol: str, timeframe: str = Query("5m", pattern="^(5m|15m)$")):
     res = ORCH.analyze_symbol(symbol, timeframe=timeframe, enforce_time_rules=False)

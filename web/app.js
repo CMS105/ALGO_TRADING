@@ -52,11 +52,14 @@ class UnifiedCockpitApp {
     this.selectedStock = null;
     this.orderSide = "BUY";
     this.aiHasCustomQuery = false;
+    this.selectedAgentName = "news_agent";
 
+    this._initExtendableCards();
     this._bindNavigation();
     this._bindHeaderAndCharts();
     this._bindDeskControls();
     this._bindJournalControls();
+    this._bindAgentsView();
     this._bindAssistantDrawer();
     this._connectStream();
   }
@@ -67,7 +70,7 @@ class UnifiedCockpitApp {
       b.classList.toggle("active", b.dataset.view === view);
     });
 
-    ["cockpit", "chart", "desk", "journal"].forEach((v) => {
+    ["cockpit", "chart", "desk", "journal", "agents"].forEach((v) => {
       const el = $(`view-${v}`);
       if (el) el.classList.toggle("hidden", v !== view);
     });
@@ -78,6 +81,8 @@ class UnifiedCockpitApp {
         if (this.state) this._renderCockpitCanvases(this.state);
       } else if (view === "chart" && this.state?.analysis) {
         this._drawFullChart();
+      } else if (view === "agents" && this.state) {
+        this._renderAgentsDirectory(this.state.agents_directory || [], this.state.agent_logs || []);
       }
     }, 30);
   }
@@ -565,10 +570,11 @@ class UnifiedCockpitApp {
     if (!this.aiHasCustomQuery && Array.isArray(state.daily_picks)) {
       this._renderAssistantPicks(state.daily_picks);
     }
-    // Logs & Status Strip
+    // Logs & Status Strip & Agents Directory
     this._renderCockpitLogs(state.agent_logs || []);
     this._renderFullLogs(state.agent_logs || []);
     this._renderAgentStatusStrip(state.agent_status || []);
+    this._renderAgentsDirectory(state.agents_directory || [], state.agent_logs || []);
 
     // Footer Live Telemetry
     $("ftr-pnl").textContent = `LIVE FEED · ${activeSym} ${decision.agreeing_factors ?? "—"}/6 (${analysis.confidence ?? 0}%) · ${state.updated_ist || ""}`;
@@ -1167,18 +1173,25 @@ class UnifiedCockpitApp {
   }
 
   _renderAgentStatusStrip(statusList) {
-    $("agent-status-strip").innerHTML = (statusList || [])
+    const strip = $("agent-status-strip");
+    strip.innerHTML = (statusList || [])
       .map((ag) => {
         const cls = ag.state === "ERROR" ? "ag-err" : ag.state === "RUNNING" ? "ag-run" : "";
         const tsShort = ag.last_run_ist ? (ag.last_run_ist.split(" ")[1] || "") : "—";
         const confTxt = ag.confidence !== null && ag.confidence !== undefined ? `${ag.confidence}%` : "—";
         return `
-        <div class="ag-chip ${cls}" title="${esc(ag.summary || "")}${ag.last_error ? ` | ERROR: ${esc(ag.last_error)}` : ""}">
+        <div class="ag-chip ${cls}" data-agent="${esc(ag.agent_name)}" style="cursor:pointer" title="${esc(ag.summary || "")} · Click to inspect in AGENTS tab">
           <span><span class="ag-dot"></span> ${esc(ag.label.split(". ")[1] || ag.label)}</span>
           <span class="mono-id">${esc(ag.state)} · ${confTxt} · ${esc(tsShort)}</span>
         </div>`;
       })
       .join("");
+    strip.querySelectorAll(".ag-chip[data-agent]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        this.selectedAgentName = chip.dataset.agent;
+        this._switchView("agents");
+      });
+    });
   }
 
   _renderCockpitCanvases(state) {
@@ -1352,6 +1365,209 @@ class UnifiedCockpitApp {
     } finally {
       $("btn-ai-push-iphone").disabled = false;
     }
+  }
+
+  _initExtendableCards() {
+    const rootCockpit = document.querySelector(".cockpit");
+    const syncCockpitScroll = () => {
+      if (!rootCockpit) return;
+      const anyExt = !!document.querySelector(".card.card-tall, .card.card-wide");
+      rootCockpit.classList.toggle("has-extended-card", anyExt);
+    };
+    const redrawCardVisuals = (card) => {
+      if (card.querySelector("#neural-canvas") && this.shell3d) this.shell3d.resize();
+      if (card.querySelector("#stock-chart")) this._drawFullChart();
+      if (this.state && (card.querySelector("#canvas-conf-bars") || card.querySelector("#canvas-tech-spark") || card.querySelector("#canvas-bt-bars") || card.querySelector("#canvas-sector-heatmap"))) {
+        this._renderCockpitCanvases(this.state);
+      }
+    };
+
+    const ro = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver((entries) => {
+          for (const ent of entries) redrawCardVisuals(ent.target);
+        })
+      : null;
+
+    document.querySelectorAll(".cockpit > main .card").forEach((card) => {
+      const head = card.querySelector(".card-head");
+      if (!head || head.querySelector(".card-ext-bar")) return;
+
+      const actions = document.createElement("div");
+      actions.className = "card-head-actions";
+      const childrenAfterFirst = Array.from(head.children).slice(1);
+      childrenAfterFirst.forEach((el) => actions.appendChild(el));
+
+      const extBar = document.createElement("div");
+      extBar.className = "card-ext-bar";
+      extBar.innerHTML = `
+        <button type="button" class="card-ext-btn card-btn-wide" title="Extend Horizontally" aria-label="Extend Horizontally">↔</button>
+        <button type="button" class="card-ext-btn card-btn-tall" title="Extend Vertically" aria-label="Extend Vertically">↕</button>
+        <button type="button" class="card-ext-btn card-btn-full" title="Expand Fullscreen (H + V)" aria-label="Expand Fullscreen">⤢</button>`;
+      actions.appendChild(extBar);
+      head.appendChild(actions);
+
+      const btnW = extBar.querySelector(".card-btn-wide");
+      const btnT = extBar.querySelector(".card-btn-tall");
+      const btnF = extBar.querySelector(".card-btn-full");
+
+      btnW.addEventListener("click", (e) => {
+        e.stopPropagation();
+        card.classList.remove("card-expanded");
+        btnF.classList.remove("active");
+        const on = card.classList.toggle("card-wide");
+        btnW.classList.toggle("active", on);
+        syncCockpitScroll();
+        setTimeout(() => redrawCardVisuals(card), 20);
+      });
+      btnT.addEventListener("click", (e) => {
+        e.stopPropagation();
+        card.classList.remove("card-expanded");
+        btnF.classList.remove("active");
+        const on = card.classList.toggle("card-tall");
+        btnT.classList.toggle("active", on);
+        syncCockpitScroll();
+        setTimeout(() => redrawCardVisuals(card), 20);
+      });
+      btnF.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const on = card.classList.toggle("card-expanded");
+        btnF.classList.toggle("active", on);
+        if (on) {
+          card.classList.remove("card-wide", "card-tall");
+          btnW.classList.remove("active");
+          btnT.classList.remove("active");
+        }
+        syncCockpitScroll();
+        setTimeout(() => redrawCardVisuals(card), 20);
+      });
+      if (ro) ro.observe(card);
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        document.querySelectorAll(".card.card-expanded").forEach((c) => {
+          c.classList.remove("card-expanded");
+          c.querySelector(".card-btn-full")?.classList.remove("active");
+          redrawCardVisuals(c);
+        });
+      }
+    });
+  }
+
+  _bindAgentsView() {
+    const btn = $("btn-ag-run-action");
+    if (!btn) return;
+    btn.addEventListener("click", async () => {
+      const actionId = btn.dataset.actionId || "";
+      const note = $("ag-insp-action-note");
+      btn.disabled = true;
+      if (note) note.textContent = "Running agent action...";
+      try {
+        if (actionId === "sync_news") await this._triggerNewsRefresh();
+        else if (actionId === "run_planner") await this._triggerPlanner();
+        else if (actionId === "run_backtest") await this._triggerBacktest();
+        else if (actionId === "validate_risk") await this._validateAnalysisWithRisk();
+        else if (actionId === "analyze_active") await this.analyzeSymbol(this.state?.active_symbol || "RELIANCE");
+        else if (actionId === "open_chart") this._switchView("chart");
+        else if (actionId === "open_ai_bot") $("btn-ai-bot").click();
+        if (note) note.textContent = "Completed.";
+      } catch (err) {
+        if (note) note.textContent = `Error: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
+  _renderAgentsDirectory(directory, logs) {
+    const listEl = $("agents-dir-list");
+    if (!listEl) return;
+    const agents = Array.isArray(directory) ? directory : [];
+    $("agents-dir-count").textContent = `${agents.length} AGENTS`;
+    if (!agents.length) {
+      listEl.innerHTML = `<div class="pos-empty">Loading live agent pipeline...</div>`;
+      return;
+    }
+    if (!agents.some((a) => a.agent_name === this.selectedAgentName)) {
+      this.selectedAgentName = agents[0].agent_name;
+    }
+    listEl.innerHTML = agents
+      .map((ag) => {
+        const activeCls = ag.agent_name === this.selectedAgentName ? "active" : "";
+        const bCls = ag.state === "ERROR" ? "badge-red" : ag.state === "RUNNING" ? "badge-green" : "badge-cyan";
+        const confTxt = ag.confidence !== null && ag.confidence !== undefined ? `${ag.confidence}%` : "—";
+        const tsShort = ag.last_run_ist ? (ag.last_run_ist.split(" ")[1] || ag.last_run_ist) : "—";
+        return `
+        <div class="agent-dir-item ${activeCls}" data-agent="${esc(ag.agent_name)}">
+          <div class="agent-dir-top">
+            <span class="agent-dir-name">${esc(ag.label)}</span>
+            <span class="badge ${bCls}">${esc(ag.state)} · ${confTxt}</span>
+          </div>
+          <div class="mono-id">${esc(ag.currently_doing || ag.summary)}</div>
+          <div class="agent-dir-top">
+            <span class="mono-id">${esc(ag.data_sources || "")}</span>
+            <span class="mono-id">${esc(tsShort)}</span>
+          </div>
+        </div>`;
+      })
+      .join("");
+
+    listEl.querySelectorAll(".agent-dir-item").forEach((row) => {
+      row.addEventListener("click", () => {
+        this.selectedAgentName = row.dataset.agent;
+        this._renderAgentsDirectory(agents, logs);
+      });
+    });
+
+    const selected = agents.find((a) => a.agent_name === this.selectedAgentName) || agents[0];
+    this._renderAgentInspector(selected, logs || []);
+  }
+
+  _renderAgentInspector(ag, logs) {
+    if (!ag) return;
+    $("ag-insp-title").textContent = ag.label;
+    const stBadge = $("ag-insp-state");
+    stBadge.textContent = `${ag.state}${ag.confidence !== null && ag.confidence !== undefined ? ` · ${ag.confidence}%` : ""}`;
+    stBadge.className = `badge ${ag.state === "ERROR" ? "badge-red" : ag.state === "RUNNING" ? "badge-green" : "badge-cyan"}`;
+
+    $("ag-insp-meta").textContent = `${ag.role || ""} · Sources: ${ag.data_sources || "Live"} · Last run: ${ag.last_run_ist || "—"}`;
+    $("ag-insp-doing").textContent = ag.currently_doing || ag.summary || "Active and monitoring live NSE data.";
+
+    const renderKv = (obj) => {
+      const entries = Object.entries(obj || {});
+      return entries.length
+        ? entries.map(([k, v]) => `<div class="ag-kv-row"><span class="ag-kv-k">${esc(k)}</span><span class="ag-kv-v">${esc(String(v ?? "—"))}</span></div>`).join("")
+        : `<div class="mono-id">—</div>`;
+    };
+    $("ag-insp-inputs").innerHTML = renderKv(ag.inputs);
+    $("ag-insp-outputs").innerHTML = renderKv(ag.outputs);
+
+    const actionBtn = $("btn-ag-run-action");
+    if (ag.action?.id) {
+      actionBtn.classList.remove("hidden");
+      actionBtn.dataset.actionId = ag.action.id;
+      actionBtn.textContent = ag.action.label || "RUN ACTION";
+    } else {
+      actionBtn.classList.add("hidden");
+    }
+
+    const filteredLogs = (logs || []).filter((l) => l.agent_name === ag.agent_name);
+    $("ag-insp-log-count").textContent = `${filteredLogs.length} EVENTS`;
+    $("ag-insp-logs-tbody").innerHTML = filteredLogs.length
+      ? filteredLogs
+          .slice(0, 20)
+          .map(
+            (l) => `
+        <tr>
+          <td>${esc(l.created_ist)}</td>
+          <td><strong>${esc(l.symbol)}</strong></td>
+          <td class="${l.bias === "BULLISH" || l.bias === "APPROVED" ? "green" : l.bias === "BEARISH" || l.bias === "VETOED" ? "red" : "cyan"}">${esc(l.bias)}</td>
+          <td class="num">${l.confidence}</td>
+          <td>${esc(l.summary)}</td>
+        </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="5" class="pos-empty">No execution logs recorded yet for ${esc(ag.agent_name)}.</td></tr>`;
   }
 }
 

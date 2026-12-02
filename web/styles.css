@@ -350,6 +350,15 @@ html, body {
 .ticker-health { display: flex; gap: var(--sp-3); align-items: center; flex-shrink: 0; }
 
 /* ═══════════════ SHARED CARDS & BADGES ═══════════════ */
+.cockpit.has-extended-card {
+  height: auto;
+  min-height: 100vh;
+  overflow-y: auto;
+}
+.cockpit.has-extended-card .grid-cockpit {
+  grid-template-rows: auto auto auto;
+}
+
 .card {
   background: var(--bg-card);
   border: 1px solid var(--border-dim);
@@ -358,10 +367,75 @@ html, body {
   display: flex;
   flex-direction: column;
   position: relative;
-  overflow: hidden;
+  overflow: auto;
+  resize: both;
   min-width: 0;
   min-height: 0;
+  max-width: 100%;
   box-shadow: var(--shadow-card-inset);
+}
+.card::-webkit-resizer {
+  background: linear-gradient(135deg, transparent 55%, var(--cyan) 100%);
+  border-radius: 0 0 var(--r-4) 0;
+}
+.card.card-wide {
+  grid-column: 1 / -1 !important;
+  width: 100% !important;
+}
+.card.card-tall {
+  min-height: 460px !important;
+  height: auto !important;
+  max-height: 78vh;
+}
+.card.card-expanded {
+  position: fixed !important;
+  inset: 10px !important;
+  z-index: 82 !important;
+  width: calc(100vw - 20px) !important;
+  height: calc(100vh - 20px) !important;
+  max-width: none !important;
+  max-height: none !important;
+  resize: none !important;
+  overflow: auto !important;
+  box-shadow: var(--shadow-neural), 0 0 0 1px var(--border-glow);
+}
+
+.card-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.card-ext-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.card-ext-btn {
+  background: var(--bg-control);
+  border: 1px solid var(--border-dim);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: var(--r-2);
+  cursor: pointer;
+  line-height: 1.25;
+  transition: var(--tr-fast);
+}
+.card-ext-btn:hover,
+.card-ext-btn.active {
+  border-color: var(--cyan);
+  color: var(--cyan);
+  background: var(--tint-cyan-bg);
+}
+
+.table-wrap {
+  overflow-x: auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .card-head {
@@ -1132,6 +1206,121 @@ html, body {
 
 .mobile-bottom-nav { display: none; }
 
+/* ═══════════════ VIEW 5: AGENTS DIRECTORY & LIVE INSPECTOR ═══════════════ */
+.grid-agents {
+  display: grid;
+  grid-template-columns: 0.95fr 1.25fr;
+  gap: var(--sp-5);
+  flex: 1;
+  min-height: 0;
+}
+.agents-list-card, .agents-inspector-card { min-height: 0; }
+.agents-dir-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+.agent-dir-item {
+  background: var(--bg-card-inner);
+  border: 1px solid var(--border-card-inner);
+  border-radius: var(--r-3);
+  padding: var(--sp-4) var(--sp-5);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  transition: var(--tr-fast);
+}
+.agent-dir-item:hover {
+  border-color: var(--border-glow);
+  background: var(--bg-card-row);
+}
+.agent-dir-item.active {
+  border-color: var(--cyan);
+  background: var(--tint-cyan-bg);
+  box-shadow: var(--shadow-idx-active);
+}
+.agent-dir-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.agent-dir-name {
+  font-size: var(--fs-body);
+  font-weight: 800;
+  color: var(--text-bright);
+}
+.ag-insp-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ag-insp-meta {
+  font-size: var(--fs-md-sm);
+  color: var(--text-dim);
+  line-height: 1.4;
+}
+.ag-doing-box {
+  background: var(--bg-card-inner);
+  border: 1px solid var(--tint-cyan-border);
+  border-left: 3px solid var(--cyan);
+  border-radius: var(--r-3);
+  padding: var(--sp-4) var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.ag-doing-txt {
+  font-size: var(--fs-body);
+  color: var(--text-bright);
+  line-height: 1.45;
+  font-weight: 700;
+}
+.ag-io-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-4);
+}
+.ag-io-panel {
+  background: var(--bg-card-inner);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-3);
+  padding: var(--sp-4) var(--sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.ag-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.ag-kv-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--sp-3);
+  font-size: var(--fs-md-sm);
+  border-bottom: 1px solid var(--border-row-hairline);
+  padding-bottom: 2px;
+}
+.ag-kv-k { color: var(--text-dim); }
+.ag-kv-v { color: var(--text-bright); font-weight: 700; text-align: right; word-break: break-word; }
+.ag-action-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+.ag-logs-wrap { flex: 1; min-height: 140px; }
+
 /* ═══════════════ AI INTRADAY ASSISTANT DRAWER ═══════════════ */
 .ctrl-btn.ai-btn {
   border-color: var(--tint-cyan-border);
@@ -1331,10 +1520,12 @@ html, body {
 
 @media (max-width: 1180px) {
   .cockpit { height: auto; min-height: 100vh; overflow: visible; padding-bottom: 52px; }
-  .grid-cockpit, .grid-chart, .grid-desk, .grid-journal {
+  .grid-cockpit, .grid-chart, .grid-desk, .grid-journal, .grid-agents {
     grid-template-columns: 1fr;
     grid-template-rows: auto;
   }
+  .ag-io-grid { grid-template-columns: 1fr; }
+  .card { resize: none; }
   .mid-left-col, .card-neural-shell, .card-fill-arrival, .card-decision-trace, .card-edge-sig {
     grid-column: 1 / -1;
     grid-row: auto;
@@ -1361,7 +1552,7 @@ html, body {
   .bottom-bar { flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
   .mobile-bottom-nav {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     position: fixed;
     left: 0;
     right: 0;

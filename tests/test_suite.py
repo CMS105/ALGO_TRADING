@@ -352,6 +352,14 @@ def test_fastapi_endpoints():
     assert body["live_orders_enabled"] is False
     assert "risk_banner" in body
     assert len(body["agent_status"]) == 8
+    assert len(body["agents_directory"]) == 9
+    assert all("currently_doing" in a and "inputs" in a and "outputs" in a for a in body["agents_directory"])
+
+    r_ag = client.get("/api/agents")
+    assert r_ag.status_code == 200
+    assert r_ag.json()["ok"] is True
+    assert len(r_ag.json()["agents"]) == 9
+    assert "assistant_agent" in {a["agent_name"] for a in r_ag.json()["agents"]}
 
     # Simulated derivatives & paper order routes are completely removed
     assert client.get("/api/derivatives/state").status_code == 404
