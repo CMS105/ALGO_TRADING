@@ -70,7 +70,7 @@ class UnifiedCockpitApp {
       b.classList.toggle("active", b.dataset.view === view);
     });
 
-    ["cockpit", "chart", "desk", "journal", "agents"].forEach((v) => {
+    ["cockpit", "signals", "chart", "desk", "journal", "agents"].forEach((v) => {
       const el = $(`view-${v}`);
       if (el) el.classList.toggle("hidden", v !== view);
     });
@@ -79,6 +79,8 @@ class UnifiedCockpitApp {
       if (view === "cockpit") {
         this.shell3d.resize();
         if (this.state) this._renderCockpitCanvases(this.state);
+      } else if (view === "signals" && this.state) {
+        this._renderCockpitCanvases(this.state);
       } else if (view === "chart" && this.state?.analysis) {
         this._drawFullChart();
       } else if (view === "agents" && this.state) {
@@ -92,6 +94,15 @@ class UnifiedCockpitApp {
       btn.addEventListener("click", () => this._switchView(btn.dataset.view));
     });
     $("btn-quick-order").addEventListener("click", () => this._switchView("desk"));
+    const mobToolsBtn = $("btn-mob-tools");
+    if (mobToolsBtn) {
+      mobToolsBtn.addEventListener("click", () => {
+        const topBar = document.querySelector(".top-bar");
+        const on = topBar?.classList.toggle("mob-tools-open");
+        mobToolsBtn.classList.toggle("active", !!on);
+        mobToolsBtn.setAttribute("aria-expanded", on ? "true" : "false");
+      });
+    }
   }
 
   _bindHeaderAndCharts() {
@@ -580,7 +591,7 @@ class UnifiedCockpitApp {
     $("ftr-pnl").textContent = `LIVE FEED · ${activeSym} ${decision.agreeing_factors ?? "—"}/6 (${analysis.confidence ?? 0}%) · ${state.updated_ist || ""}`;
     $("ftr-pnl").className = "cyan";
 
-    if (this.activeView === "cockpit") this._renderCockpitCanvases(state);
+    if (this.activeView === "cockpit" || this.activeView === "signals") this._renderCockpitCanvases(state);
     if (this.activeView === "chart") this._drawFullChart();
   }
 

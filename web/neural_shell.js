@@ -337,7 +337,7 @@ export class NeuralShell3D {
       const row = tradeRows[i];
       const rowRect = row.getBoundingClientRect();
       const containerRect = document.getElementById("live-trades-list")?.getBoundingClientRect();
-      if (containerRect && (rowRect.top < containerRect.top - 4 || rowRect.bottom > containerRect.bottom + 4)) {
+      if (!containerRect || containerRect.width < 10 || rowRect.width < 10 || rowRect.top < containerRect.top - 4 || rowRect.bottom > containerRect.bottom + 4) {
         continue;
       }
       const startX = rowRect.right - 2;

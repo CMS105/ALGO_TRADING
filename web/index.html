@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
   <title>NSE-QUANT // CASH EQUITY 3D NEURAL COCKPIT</title>
-  <link rel="stylesheet" href="/tokens.css?v=cyber5" />
-  <link rel="stylesheet" href="/styles.css?v=cyber5" />
+  <link rel="stylesheet" href="/tokens.css?v=cyber6" />
+  <link rel="stylesheet" href="/styles.css?v=cyber6" />
 </head>
 <body>
   <!-- Full-viewport 2D overlay canvas for live Bezier threads linking LIVE SIGNALS -> 3D WATCHLIST TOPOLOGY -->
@@ -31,6 +31,7 @@
 
       <nav class="view-tabs" id="view-tabs" aria-label="Primary Views">
         <button type="button" class="view-btn active" data-view="cockpit">3D COCKPIT</button>
+        <button type="button" class="view-btn" data-view="signals">SIGNALS · TECH</button>
         <button type="button" class="view-btn" data-view="chart">TECH · SMC CHART</button>
         <button type="button" class="view-btn" data-view="desk">PLANNER · DESK · NEWS</button>
         <button type="button" class="view-btn" data-view="journal">BACKTEST · JOURNAL</button>
@@ -77,6 +78,7 @@
 
       <div class="top-controls">
         <button type="button" id="btn-ai-bot" class="ctrl-btn ai-btn">AI BOT</button>
+        <button type="button" id="btn-mob-tools" class="ctrl-btn btn-mob-tools-only" aria-expanded="false">TOOLS</button>
         <button type="button" id="btn-quick-order" class="ctrl-btn cyan-btn">RISK DESK</button>
         <button type="button" id="btn-run-planner-top" class="ctrl-btn accent">PLAN TOP 5</button>
         <button type="button" id="btn-sync-news-top" class="ctrl-btn">SYNC NEWS</button>
@@ -116,130 +118,13 @@
       </div>
     </div>
 
-    <!-- ═══════════════ VIEW 1: 3D COCKPIT (CASH EQUITY FIRST) ═══════════════ -->
+    <!-- ═══════════════ VIEW 1: SIMPLIFIED 3D COCKPIT (HERO SPHERE FIRST ON MOBILE) ═══════════════ -->
     <main class="grid-cockpit" id="view-cockpit">
-      <!-- ROW 1 LEFT: CAPITAL & RISK BUDGET (SINGLE SOURCE OF TRUTH) -->
-      <section class="card card-wallet">
-        <div class="card-head">
-          <span class="card-title">CAPITAL &amp; RISK BUDGET</span>
-          <span class="mono-id" id="wallet-mode-label">NSE EQ · 1X CASH</span>
-          <span class="badge badge-cyan" id="wallet-sim-badge">REAL DATA</span>
-        </div>
-        <div class="wallet-pnl-row">
-          <div class="pnl-label">MAX 1% RISK PER SETUP</div>
-          <div class="pnl-value cyan" id="wallet-pnl">₹1,000.00</div>
-        </div>
-        <div class="wallet-subgrid">
-          <div><span class="sub-k">BASE CAPITAL</span><span class="sub-v" id="w-capital">₹1,00,000</span></div>
-          <div><span class="sub-k">DAILY LOSS CAP</span><span class="sub-v" id="w-used">-₹2,500</span></div>
-          <div><span class="sub-k">SIGNALS TODAY</span><span class="sub-v cyan" id="w-trades">0/3</span></div>
-          <div><span class="sub-k">SIGNAL WIN RATE</span><span class="sub-v" id="w-winrate">—</span></div>
-          <div><span class="sub-k">RESOLVED W/L</span><span class="sub-v" id="w-wl">0 / 0</span></div>
-          <div><span class="sub-k">SIGNALS LOGGED</span><span class="sub-v" id="w-mtm">0</span></div>
-        </div>
-      </section>
-
-      <!-- ROW 1 MID: 6-FACTOR CONFLUENCE ENGINE -->
-      <section class="card card-oscillator">
-        <div class="card-head">
-          <span class="card-title" id="conf-card-title">CONFLUENCE MATRIX (6 FACTORS)</span>
-          <span class="badge badge-cyan" id="conf-status-badge">WAIT</span>
-        </div>
-        <div class="chart-split">
-          <canvas id="canvas-conf-bars"></canvas>
-          <div class="side-readouts">
-            <div class="sr-row cyan"><span class="sr-k">AGREE</span><span class="sr-v" id="c-agree">—/6</span></div>
-            <div class="sr-row green"><span class="sr-k">SCORE</span><span class="sr-v" id="c-score">—/100</span></div>
-            <div class="sr-row amber"><span class="sr-k">R:R</span><span class="sr-v" id="c-rr">—</span></div>
-            <div class="sr-row red"><span class="sr-k">COST%</span><span class="sr-v" id="c-cost">—</span></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ROW 1 RIGHT: NEXT-DAY PLANNER RADAR (MAX 5 + 09:15 GAP CHECK) -->
-      <section class="card card-ladder-walk">
-        <div class="card-head">
-          <span class="card-title">PLANNER TOP 5 (R:R &ge; 1:2)</span>
-          <span class="badge badge-amber" id="planner-mini-session">08:30 / 15:35 IST</span>
-        </div>
-        <div class="mini-planner-list" id="mini-planner-list">
-          <div class="skeleton-line"></div>
-          <div class="skeleton-line"></div>
-          <div class="skeleton-line"></div>
-        </div>
-      </section>
-
-      <!-- MIDDLE LEFT STACK -->
-      <div class="mid-left-col">
-        <div class="mid-left-top">
-          <section class="card card-liq">
-            <div class="card-head">
-              <span class="card-title">TECHNICAL (5m/15m)</span>
-              <span class="badge badge-cyan" id="tech-mini-bias">—</span>
-            </div>
-            <div class="chart-split compact">
-              <canvas id="canvas-tech-spark"></canvas>
-              <div class="side-readouts narrow">
-                <div class="sr-row cyan"><span class="sr-k">VWAP</span><span class="sr-v" id="tm-vwap">—</span></div>
-                <div class="sr-row green"><span class="sr-k">RSI14</span><span class="sr-v" id="tm-rsi">—</span></div>
-                <div class="sr-row amber"><span class="sr-k">ATR14</span><span class="sr-v" id="tm-atr">—</span></div>
-              </div>
-            </div>
-          </section>
-
-          <section class="card card-late">
-            <div class="card-head">
-              <span class="card-title">SMC &amp; PATTERNS</span>
-              <span class="badge badge-violet" id="smc-mini-bias">—</span>
-            </div>
-            <div class="smc-pat-mini" id="smc-pat-mini">
-              <div class="sr-row"><span class="sr-k">PATTERNS</span><span class="sr-v cyan" id="sp-pat-cnt">—</span></div>
-              <div class="sr-row"><span class="sr-k">SMC ZONES</span><span class="sr-v violet" id="sp-smc-cnt">—</span></div>
-              <div class="sr-row"><span class="sr-k">15m ORB</span><span class="sr-v amber" id="sp-orb">—</span></div>
-              <div class="sr-row"><span class="sr-k">POC VA</span><span class="sr-v green" id="sp-poc">—</span></div>
-            </div>
-          </section>
-        </div>
-
-        <!-- LIVE CONFLUENCE SIGNALS & SCANNER TRIGGERS (linked by Bezier threads to 3D WATCHLIST TOPOLOGY) -->
-        <section class="card card-live-trades" id="card-live-trades">
-          <div class="card-head">
-            <span class="card-title">LIVE CONFLUENCE SIGNALS</span>
-            <span class="badge badge-cyan" id="lt-mode-badge">&ge;4/6 + RISK OK</span>
-          </div>
-          <div class="cockpit-ticket-strip" id="cockpit-ticket-strip">
-            <span>ENTRY <strong id="ct-entry">—</strong></span>
-            <span>SL <strong class="red" id="ct-sl">—</strong></span>
-            <span>T1 <strong class="green" id="ct-t1">—</strong></span>
-            <span>QTY <strong class="cyan" id="ct-qty">—</strong></span>
-            <button type="button" class="mini-btn accent" id="btn-cockpit-paper">VIEW CHART</button>
-          </div>
-          <div class="trades-list" id="live-trades-list">
-            <div class="skeleton-line"></div>
-            <div class="skeleton-line"></div>
-          </div>
-        </section>
-
-        <!-- STRATEGY BACKTEST HEALTH PREVIEW -->
-        <section class="card card-quant-metrics">
-          <div class="card-head">
-            <span class="card-title">BACKTEST STRATEGY GUARD (6–12M 5M)</span>
-            <button type="button" class="mini-btn" id="btn-cockpit-bt">RUN BACKTEST</button>
-          </div>
-          <div class="qm-grid single-row">
-            <div class="qm-cell qm-wide">
-              <div class="qm-sub">STRATEGY WIN RATE &amp; AUTO-DISABLE STATUS</div>
-              <canvas id="canvas-bt-bars"></canvas>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <!-- ═══════════════ HERO 3D SCENE: WATCHLIST TOPOLOGY (RELVOL x %CHG x ATR) ═══════════════ -->
+      <!-- ═══════════════ HERO 3D SCENE: WATCHLIST TOPOLOGY (FIRST ON IPHONE/MOBILE) ═══════════════ -->
       <section class="card card-neural-shell" id="card-neural-shell">
         <div class="card-head overlay-head">
           <span class="card-title">3D CASH WATCHLIST TOPOLOGY</span>
-          <span class="mono-id">RELVOL &times; % CHG &times; ATR · DRAG TO ORBIT · SCROLL TO ZOOM</span>
+          <span class="mono-id mob-hide-sub">RELVOL &times; % CHG &times; ATR · DRAG TO ORBIT · SCROLL TO ZOOM</span>
           <span class="badge badge-cyan" id="ns-regime">CASH EQUITY</span>
         </div>
 
@@ -263,7 +148,41 @@
         </div>
       </section>
 
-      <!-- ROW 4 BOTTOM ANALYTICS -->
+      <!-- ROW 1 LEFT: CAPITAL & RISK BUDGET (SINGLE SOURCE OF TRUTH) -->
+      <section class="card card-wallet">
+        <div class="card-head">
+          <span class="card-title">CAPITAL &amp; RISK BUDGET</span>
+          <span class="mono-id" id="wallet-mode-label">NSE EQ · 1X CASH</span>
+          <span class="badge badge-cyan" id="wallet-sim-badge">REAL DATA</span>
+        </div>
+        <div class="wallet-pnl-row">
+          <div class="pnl-label">MAX 1% RISK PER SETUP</div>
+          <div class="pnl-value cyan" id="wallet-pnl">₹1,000.00</div>
+        </div>
+        <div class="wallet-subgrid">
+          <div><span class="sub-k">BASE CAPITAL</span><span class="sub-v" id="w-capital">₹1,00,000</span></div>
+          <div><span class="sub-k">DAILY LOSS CAP</span><span class="sub-v" id="w-used">-₹2,500</span></div>
+          <div><span class="sub-k">SIGNALS TODAY</span><span class="sub-v cyan" id="w-trades">0/3</span></div>
+          <div><span class="sub-k">SIGNAL WIN RATE</span><span class="sub-v" id="w-winrate">—</span></div>
+          <div><span class="sub-k">RESOLVED W/L</span><span class="sub-v" id="w-wl">0 / 0</span></div>
+          <div><span class="sub-k">SIGNALS LOGGED</span><span class="sub-v" id="w-mtm">0</span></div>
+        </div>
+      </section>
+
+      <!-- ROW 2 LEFT: NEXT-DAY PLANNER RADAR (MAX 5 + 09:15 GAP CHECK) -->
+      <section class="card card-ladder-walk">
+        <div class="card-head">
+          <span class="card-title">PLANNER TOP 5 (R:R &ge; 1:2)</span>
+          <span class="badge badge-amber" id="planner-mini-session">08:30 / 15:35 IST</span>
+        </div>
+        <div class="mini-planner-list" id="mini-planner-list">
+          <div class="skeleton-line"></div>
+          <div class="skeleton-line"></div>
+          <div class="skeleton-line"></div>
+        </div>
+      </section>
+
+      <!-- ROW 3 BOTTOM ANALYTICS -->
       <section class="card card-fill-arrival">
         <div class="card-head">
           <span class="card-title">UNIVERSE RELATIVE STRENGTH HEATMAP</span>
@@ -272,10 +191,100 @@
         <canvas id="canvas-sector-heatmap"></canvas>
       </section>
 
+      <section class="card card-quant-metrics">
+        <div class="card-head">
+          <span class="card-title">BACKTEST STRATEGY GUARD (6–12M 5M)</span>
+          <button type="button" class="mini-btn" id="btn-cockpit-bt">RUN BACKTEST</button>
+        </div>
+        <div class="qm-grid single-row">
+          <div class="qm-cell qm-wide">
+            <div class="qm-sub">STRATEGY WIN RATE &amp; AUTO-DISABLE STATUS</div>
+            <canvas id="canvas-bt-bars"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <section class="card card-edge-sig">
+        <div class="card-head">
+          <span class="card-title">JOURNAL &amp; AGENT ACCURACY</span>
+          <span class="badge badge-green" id="acc-count-badge">0 SIGNALS</span>
+        </div>
+        <div class="acc-mini-grid" id="cockpit-acc-grid">
+          <div class="empty-msg">No closed confluence signals recorded yet.</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ═══════════════════════════════════════════════════════════════════════
+         VIEW 1B: SIGNALS · CONFLUENCE · TECHNICAL · SMC · AGENT LOG CONSOLE
+         ═══════════════════════════════════════════════════════════════════════ -->
+    <main class="grid-signals hidden" id="view-signals">
+      <section class="card card-oscillator">
+        <div class="card-head">
+          <span class="card-title" id="conf-card-title">CONFLUENCE MATRIX (6 FACTORS)</span>
+          <span class="badge badge-cyan" id="conf-status-badge">WAIT</span>
+        </div>
+        <div class="chart-split">
+          <canvas id="canvas-conf-bars"></canvas>
+          <div class="side-readouts">
+            <div class="sr-row cyan"><span class="sr-k">AGREE</span><span class="sr-v" id="c-agree">—/6</span></div>
+            <div class="sr-row green"><span class="sr-k">SCORE</span><span class="sr-v" id="c-score">—/100</span></div>
+            <div class="sr-row amber"><span class="sr-k">R:R</span><span class="sr-v" id="c-rr">—</span></div>
+            <div class="sr-row red"><span class="sr-k">COST%</span><span class="sr-v" id="c-cost">—</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card card-liq">
+        <div class="card-head">
+          <span class="card-title">TECHNICAL (5m/15m)</span>
+          <span class="badge badge-cyan" id="tech-mini-bias">—</span>
+        </div>
+        <div class="chart-split compact">
+          <canvas id="canvas-tech-spark"></canvas>
+          <div class="side-readouts narrow">
+            <div class="sr-row cyan"><span class="sr-k">VWAP</span><span class="sr-v" id="tm-vwap">—</span></div>
+            <div class="sr-row green"><span class="sr-k">RSI14</span><span class="sr-v" id="tm-rsi">—</span></div>
+            <div class="sr-row amber"><span class="sr-k">ATR14</span><span class="sr-v" id="tm-atr">—</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card card-late">
+        <div class="card-head">
+          <span class="card-title">SMC &amp; PATTERNS</span>
+          <span class="badge badge-violet" id="smc-mini-bias">—</span>
+        </div>
+        <div class="smc-pat-mini" id="smc-pat-mini">
+          <div class="sr-row"><span class="sr-k">PATTERNS</span><span class="sr-v cyan" id="sp-pat-cnt">—</span></div>
+          <div class="sr-row"><span class="sr-k">SMC ZONES</span><span class="sr-v violet" id="sp-smc-cnt">—</span></div>
+          <div class="sr-row"><span class="sr-k">15m ORB</span><span class="sr-v amber" id="sp-orb">—</span></div>
+          <div class="sr-row"><span class="sr-k">POC VA</span><span class="sr-v green" id="sp-poc">—</span></div>
+        </div>
+      </section>
+
+      <section class="card card-live-trades" id="card-live-trades">
+        <div class="card-head">
+          <span class="card-title">LIVE CONFLUENCE SIGNALS &amp; TICKET</span>
+          <span class="badge badge-cyan" id="lt-mode-badge">&ge;4/6 + RISK OK</span>
+        </div>
+        <div class="cockpit-ticket-strip" id="cockpit-ticket-strip">
+          <span>ENTRY <strong id="ct-entry">—</strong></span>
+          <span>SL <strong class="red" id="ct-sl">—</strong></span>
+          <span>T1 <strong class="green" id="ct-t1">—</strong></span>
+          <span>QTY <strong class="cyan" id="ct-qty">—</strong></span>
+          <button type="button" class="mini-btn accent" id="btn-cockpit-paper">VIEW CHART</button>
+        </div>
+        <div class="trades-list" id="live-trades-list">
+          <div class="skeleton-line"></div>
+          <div class="skeleton-line"></div>
+        </div>
+      </section>
+
       <section class="card card-decision-trace">
         <div class="card-head">
           <span class="card-title">AGENT LOG CONSOLE</span>
-          <select id="cockpit-log-filter" class="mini-select" aria-label="Filter Cockpit Logs">
+          <select id="cockpit-log-filter" class="mini-select" aria-label="Filter Agent Logs">
             <option value="">ALL AGENTS</option>
             <option value="news_agent">1. NEWS</option>
             <option value="planner_agent">2. PLANNER</option>
@@ -293,13 +302,14 @@
         </div>
       </section>
 
-      <section class="card card-edge-sig">
+      <section class="card card-reserved-empty" id="card-custom-slot">
         <div class="card-head">
-          <span class="card-title">JOURNAL &amp; AGENT ACCURACY</span>
-          <span class="badge badge-green" id="acc-count-badge">0 SIGNALS</span>
+          <span class="card-title">CUSTOM WORKSPACE SLOT</span>
+          <span class="badge badge-cyan">EMPTY · RESERVED</span>
         </div>
-        <div class="acc-mini-grid" id="cockpit-acc-grid">
-          <div class="empty-msg">No closed confluence signals recorded yet.</div>
+        <div class="reserved-empty-body">
+          <span class="cyan">RESERVED EMPTY MODULE SLOT</span>
+          <span class="mono-id">Kept intentionally empty so we can add your custom panels or modules here later.</span>
         </div>
       </section>
     </main>
@@ -830,13 +840,14 @@
 
   <!-- ═══════════════ MOBILE BOTTOM NAVIGATION BAR ═══════════════ -->
   <nav class="mobile-bottom-nav" id="mobile-nav" aria-label="Mobile View Switcher">
-    <button type="button" class="mob-btn active" data-view="cockpit">COCKPIT</button>
+    <button type="button" class="mob-btn active" data-view="cockpit">3D</button>
+    <button type="button" class="mob-btn" data-view="signals">SIGNALS</button>
     <button type="button" class="mob-btn" data-view="chart">CHART</button>
     <button type="button" class="mob-btn" data-view="desk">DESK</button>
     <button type="button" class="mob-btn" data-view="journal">JOURNAL</button>
     <button type="button" class="mob-btn" data-view="agents">AGENTS</button>
   </nav>
 
-  <script type="module" src="/app.js?v=cyber5"></script>
+  <script type="module" src="/app.js?v=cyber6"></script>
 </body>
 </html>
