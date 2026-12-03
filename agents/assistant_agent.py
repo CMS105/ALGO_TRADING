@@ -374,6 +374,20 @@ class AssistantAdvisorAgent(BaseAgent):
         lines.append("Exit all intraday positions before 15:10 IST. Decision-support only.")
         return "\n".join(lines)
 
+    def _get_genai_client(self, api_key: str):
+        cached_key = getattr(self, "_genai_api_key", None)
+        cached_client = getattr(self, "_genai_client", None)
+        if cached_client is not None and cached_key == api_key:
+            return cached_client
+        # http_options.timeout is in MILLISECONDS; retry attempts=1 avoids slow stalls before local quant fallback
+        client = genai.Client(
+            api_key=api_key,
+            http_options={"timeout": 8_000, "retry_options": {"attempts": 1}},
+        )
+        self._genai_api_key = api_key
+        self._genai_client = client
+        return client
+
     def _call_gemini(self, prompt_context: str, question: str, more_info: bool) -> Optional[str]:
         api_key = (settings.ai.GEMINI_API_KEY or "").strip()
         if not api_key or genai is None:
@@ -389,16 +403,23 @@ class AssistantAdvisorAgent(BaseAgent):
             f"{style}"
         )
         try:
-            client = genai.Client(api_key=api_key)
+            client = self._get_genai_client(api_key)
             interaction = client.interactions.create(
                 model=settings.ai.GEMINI_MODEL or "gemini-4-hydrogen",
                 system_instruction=system_inst,
                 input=f"LIVE_CONTEXT:\n{prompt_context}\n\nUSER_QUESTION: {question}",
                 store=False,
+                timeout=7.5,
             )
             txt = getattr(interaction, "output_text", None)
-            if txt and txt.strip():
-                return txt.strip()
+            if not (txt and str(txt).strip()):
+                for step in reversed(getattr(interaction, "steps", None) or []):
+                    val = getattr(step, "text", None) or getattr(step, "content", None)
+                    if isinstance(val, str) and val.strip():
+                        txt = val
+                        break
+            if txt and str(txt).strip():
+                return str(txt).strip()
         except Exception as exc:
             logger.warning(f"Gemini interaction fallback to local quant response: {exc}")
         return None

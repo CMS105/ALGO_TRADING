@@ -541,3 +541,88 @@ def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):
     assert ml_res.data["bars_trained"] > 50
     assert 10.0 <= ml_res.data["ml_bull_prob"] <= 90.0
     assert ml_res.data["ml_direction"] in ("LONG", "SHORT", "NEUTRAL")
+
+
+def test_alert_adapters_telegram_plain_ntfy_cooldown_and_gemini_timeout(tmp_storage, monkeypatch):
+    import time
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from config import AlertConfig, settings
+    from adapters.alert_adapter import TelegramAlertAdapter, NtfyPushAdapter
+    from agents.assistant_agent import AssistantAdvisorAgent
+    from engine.orchestrator import MultiAgentOrchestrator
+
+    # 1. Telegram sends plain UTF-8 text (no parse_mode=Markdown so underscores/brackets never trigger HTTP 400) & surfaces error description
+    captured_tg = []
+
+    def fake_tg_post(url, json=None, timeout=None):
+        captured_tg.append((url, json, timeout))
+        return MagicMock(status_code=200, json=lambda: {"ok": True}, text="{}")
+
+    monkeypatch.setattr("adapters.alert_adapter.requests.post", fake_tg_post)
+    tg = TelegramAlertAdapter(AlertConfig(TELEGRAM_BOT_TOKEN="tok123", TELEGRAM_CHAT_ID="999"), tmp_storage)
+    res_ok = tg.send_message("5m Focus [RELIANCE]: RANGE_MEAN_REVERT", symbol="5M_AI_PULSE")
+    assert res_ok["ok"] is True and res_ok["delivered"] is True
+    assert "parse_mode" not in captured_tg[0][1]
+
+    def fake_tg_fail(url, json=None, timeout=None):
+        return MagicMock(status_code=400, json=lambda: {"ok": False, "description": "Bad Request: chat not found"}, text="")
+
+    monkeypatch.setattr("adapters.alert_adapter.requests.post", fake_tg_fail)
+    res_fail = tg.send_message("hello", symbol="TEST")
+    assert res_fail["ok"] is False and "chat not found" in res_fail["note"]
+
+    # 2. Ntfy sanitizes non-ASCII headers (₹ -> Rs.) and backs off on HTTP 429
+    captured_ntfy = []
+
+    def fake_ntfy_429(url, data=None, headers=None, timeout=None):
+        captured_ntfy.append(headers)
+        return MagicMock(status_code=429, headers={"Retry-After": "45"}, text="too many requests")
+
+    monkeypatch.setattr("adapters.alert_adapter.requests.post", fake_ntfy_429)
+    ntfy = NtfyPushAdapter(AlertConfig(NTFY_TOPIC="chirag_test_topic"), tmp_storage)
+    r_429 = ntfy.send_message("Top Picks", title="NSE-QUANT <=₹500 Alert", priority="high")
+    assert r_429["delivered"] is False and "429" in r_429["note"]
+    assert captured_ntfy[0]["Title"] == "NSE-QUANT <=Rs.500 Alert"
+    # Subsequent call during cooldown short-circuits without blasting ntfy.sh
+    r_cd = ntfy.send_message("Second try", title="Second")
+    assert r_cd["delivered"] is False and "cooldown" in r_cd["note"] and len(captured_ntfy) == 1
+
+    # 3. push_5m_telegram_update routes exclusively to TELEGRAM (does not trigger ntfy rate limits)
+    orch = MultiAgentOrchestrator(storage=tmp_storage)
+    orch.scanner_stocks = [
+        {"symbol": "IDEA", "ltp": 9.5, "pct_change": 4.4, "vol_surge": 1.8, "atr_14": 0.4, "rsi_14": 60.0, "bias": "BULLISH", "setup": "ORB_BREAKOUT", "sector": "TELECOM", "change": 0.4, "day_low": 9.1, "expected_high": 10.2, "r1": 10.0, "s1": 9.1},
+    ]
+    orch.scanner_last_refresh_ts = time.time()
+    seen_channels = []
+    monkeypatch.setattr(
+        orch.alerts,
+        "broadcast",
+        lambda msg, symbol="", channels=None, title="", priority="default": (seen_channels.extend(channels or []) or [{"ok": True, "delivered": True, "channel": "TELEGRAM", "note": "ok"}]),
+    )
+    pulse_out = orch.push_5m_telegram_update(force=True)
+    assert pulse_out["ok"] is True and seen_channels == ["TELEGRAM"]
+
+    # 4. _call_gemini enforces timeout + attempts=1 retry policy & falls back cleanly on timeout/error
+    adv = AssistantAdvisorAgent(tmp_storage)
+    seen_client_opts = {}
+    seen_create_kwargs = {}
+
+    class FakeClient:
+        def __init__(self, api_key=None, http_options=None):
+            seen_client_opts["api_key"] = api_key
+            seen_client_opts["http_options"] = http_options
+            self.interactions = self
+
+        def create(self, **kwargs):
+            seen_create_kwargs.update(kwargs)
+            return SimpleNamespace(output_text=None, steps=[SimpleNamespace(text="Gemini Step Fallback Answer")])
+
+    monkeypatch.setattr(settings.ai, "GEMINI_API_KEY", "fake-key-test")
+    monkeypatch.setattr("agents.assistant_agent.genai", SimpleNamespace(Client=FakeClient))
+    ans_g = adv._call_gemini('{"ltp": 100}', "which stock?", False)
+    assert ans_g == "Gemini Step Fallback Answer"
+    assert seen_client_opts["http_options"]["timeout"] == 8_000
+    assert seen_client_opts["http_options"]["retry_options"]["attempts"] == 1
+    assert seen_create_kwargs["timeout"] == 7.5
+    monkeypatch.setattr(settings.ai, "GEMINI_API_KEY", "")

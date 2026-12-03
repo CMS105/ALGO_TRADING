@@ -912,7 +912,7 @@ class MultiAgentOrchestrator:
             capital_inr=prof["capital_inr"],
             leverage_x=prof["leverage_x"],
         )
-        channels = ["TELEGRAM", "NTFY"] if force else ["TELEGRAM"]
+        channels = ["TELEGRAM"]
         outcomes = self.alerts.broadcast(
             msg,
             symbol="5M_AI_PULSE",
@@ -1032,11 +1032,13 @@ class MultiAgentOrchestrator:
     ) -> Dict[str, Any]:
         now_ts = time.time()
         q_low = (question or "").lower()
-        # Keep live quotes & news fresh on every assistant question (never serve stale local cache)
-        if not self.scanner_stocks or (now_ts - self.scanner_last_refresh_ts) > 20.0:
+        # Background planner loop already refreshes every 60s; avoid blocking interactive HTTP chat with 40-stock scans on low-CPU hosts
+        if not self.scanner_stocks or (now_ts - self.scanner_last_refresh_ts) > 180.0:
             self.refresh_cash_scanner(force=True)
-            self.refresh_trending_picks(max_picks=6, deep_analyze_count=3)
-        if (now_ts - self.news_last_refresh_ts) > 90.0 or any(k in q_low for k in ("news", "headline", "catalyst", "announcement", "why ")):
+            if not self.trending_picks:
+                self.refresh_trending_picks(max_picks=6, deep_analyze_count=1)
+        asking_news = any(k in q_low for k in ("news", "headline", "catalyst", "announcement", "why "))
+        if (asking_news and (now_ts - self.news_last_refresh_ts) > 60.0) or (now_ts - self.news_last_refresh_ts) > 300.0:
             self.refresh_news_tracked()
 
         st = self.get_dashboard_state()
@@ -1044,7 +1046,7 @@ class MultiAgentOrchestrator:
             question,
             state=st,
             symbol_analysis_fn=lambda sym: self.analyze_symbol(
-                sym, timeframe=self.active_timeframe, enforce_time_rules=False, set_active=False, prefer_cache=False
+                sym, timeframe=self.active_timeframe, enforce_time_rules=False, set_active=False, prefer_cache=True
             ),
             symbol_lookup_fn=lambda sym: self.lookup_stock(sym),
             capital_override=capital_inr,

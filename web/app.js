@@ -1458,11 +1458,15 @@ class UnifiedCockpitApp {
     this.aiHasCustomQuery = true;
     this._appendAiMessage("user", `YOU · ₹${cap} (<= ₹${maxP})`, question);
     $("btn-ai-send").disabled = true;
+    $("ai-window-status").textContent = "Querying live market data & AI engine...";
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 18000);
     try {
       const res = await fetch("/api/assistant/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question, capital_inr: cap, max_price: maxP, detailed }),
+        signal: ctrl.signal,
       });
       const json = await res.json();
       if (Array.isArray(json.picks)) this._renderAssistantPicks(json.picks);
@@ -1471,8 +1475,11 @@ class UnifiedCockpitApp {
       $("ai-window-status").textContent = json.window?.note || "Ready";
       this._appendAiMessage("bot", modeLbl, json.answer || "No response.");
     } catch (err) {
-      this._appendAiMessage("bot", "ERROR", `Assistant request failed: ${err.message}`);
+      const msg = err.name === "AbortError" ? "Request timed out after 18s — please retry." : `Assistant request failed: ${err.message}`;
+      $("ai-window-status").textContent = "Ready";
+      this._appendAiMessage("bot", "ERROR", msg);
     } finally {
+      clearTimeout(timer);
       $("btn-ai-send").disabled = false;
     }
   }

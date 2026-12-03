@@ -16,12 +16,20 @@ from config import AlertConfig
 from core.storage import AssistantStorage
 
 
+def _ascii_header(value: str, limit: int = 120) -> str:
+    """Sanitize HTTP header values to pure ASCII (prevents latin-1 UnicodeEncodeError on symbols like ₹)."""
+    cleaned = " ".join((value or "NSE-QUANT Alert").replace("₹", "Rs.").split())
+    ascii_only = cleaned.encode("ascii", "ignore").decode("ascii").strip() or "NSE-QUANT Alert"
+    return ascii_only[:limit]
+
+
 class NtfyPushAdapter(AlertAdapter):
     """Zero-cost instant iPhone & Android push notifications via the free ntfy app."""
 
     def __init__(self, cfg: AlertConfig, storage: Optional[AssistantStorage] = None):
         self.cfg = cfg
         self.storage = storage
+        self._cooldown_until: float = 0.0
 
     def send_message(
         self,
@@ -37,10 +45,18 @@ class NtfyPushAdapter(AlertAdapter):
                 self.storage.log_alert("NTFY", symbol, text, False, note)
             return {"ok": True, "delivered": False, "channel": "NTFY", "note": note}
 
+        now = time.time()
+        if now < self._cooldown_until:
+            rem = max(1, int(round(self._cooldown_until - now)))
+            note = f"ntfy cooldown active ({rem}s remaining after HTTP 429)"
+            if self.storage:
+                self.storage.log_alert("NTFY", symbol, text, False, note)
+            return {"ok": False, "delivered": False, "channel": "NTFY", "note": note}
+
         server = (self.cfg.NTFY_SERVER or "https://ntfy.sh").rstrip("/")
         url = f"{server}/{topic}"
         headers = {
-            "Title": title[:120],
+            "Title": _ascii_header(title, 120),
             "Priority": priority if priority in ("min", "low", "default", "high", "urgent") else "default",
             "Tags": "rotating_light" if priority == "urgent" else "chart_with_upwards_trend",
         }
@@ -50,7 +66,20 @@ class NtfyPushAdapter(AlertAdapter):
         try:
             resp = requests.post(url, data=text.encode("utf-8"), headers=headers, timeout=6)
             ok = resp.status_code in (200, 201, 204)
-            note = f"Pushed to ntfy ({topic})" if ok else f"ntfy HTTP {resp.status_code}"
+            if ok:
+                self._cooldown_until = 0.0
+                note = f"Pushed to ntfy ({topic})"
+            elif resp.status_code == 429:
+                try:
+                    retry_sec = int(float(resp.headers.get("Retry-After", "60") or "60"))
+                except Exception:
+                    retry_sec = 60
+                retry_sec = max(15, min(300, retry_sec))
+                self._cooldown_until = time.time() + retry_sec
+                note = f"ntfy HTTP 429 rate-limited (cooldown {retry_sec}s)"
+            else:
+                snippet = (resp.text or "").strip().replace("\n", " ")[:80]
+                note = f"ntfy HTTP {resp.status_code}: {snippet}" if snippet else f"ntfy HTTP {resp.status_code}"
             if self.storage:
                 self.storage.log_alert("NTFY", symbol, text, ok, note)
             return {"ok": ok, "delivered": ok, "channel": "NTFY", "note": note}
@@ -78,9 +107,20 @@ class TelegramAlertAdapter(AlertAdapter):
 
         try:
             url = f"https://api.telegram.org/bot{token}/sendMessage"
-            resp = requests.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}, timeout=6)
+            # Send plain UTF-8 text: legacy Markdown rejects underscores (RANGE_MEAN_REVERT) & brackets with HTTP 400
+            resp = requests.post(url, json={"chat_id": chat_id, "text": text[:4096]}, timeout=6)
             ok = resp.status_code == 200
-            note = "Sent via Telegram Bot API" if ok else f"Telegram HTTP {resp.status_code}"
+            desc = ""
+            if not ok:
+                try:
+                    desc = str((resp.json() or {}).get("description") or "").strip()
+                except Exception:
+                    desc = (resp.text or "").strip()[:100]
+            note = (
+                "Sent via Telegram Bot API"
+                if ok
+                else (f"Telegram HTTP {resp.status_code}: {desc}" if desc else f"Telegram HTTP {resp.status_code}")
+            )
             if self.storage:
                 self.storage.log_alert("TELEGRAM", symbol, text, ok, note)
             return {"ok": ok, "delivered": ok, "channel": "TELEGRAM", "note": note}
