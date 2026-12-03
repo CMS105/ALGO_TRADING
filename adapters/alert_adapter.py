@@ -200,7 +200,7 @@ class AlertDispatcher:
             "ntfy_configured": bool((self.cfg.NTFY_TOPIC or "").strip()),
             "ntfy_topic": (self.cfg.NTFY_TOPIC or "").strip() or None,
             "telegram_configured": bool((self.cfg.TELEGRAM_BOT_TOKEN or "").strip() and (self.cfg.TELEGRAM_CHAT_ID or "").strip()),
-            "whatsapp_configured": (self.cfg.WHATSAPP_PROVIDER or "NONE").strip().upper() != "NONE",
+            "whatsapp_configured": False,
         }
 
     def broadcast(
@@ -211,11 +211,11 @@ class AlertDispatcher:
         title: str = "NSE-QUANT Signal",
         priority: str = "default",
     ) -> list[Dict[str, Any]]:
-        raw_targets = [c.upper() for c in (channels or ["NTFY", "TELEGRAM", "WHATSAPP"])]
+        raw_targets = [c.upper() for c in (channels or ["NTFY", "TELEGRAM"])]
         targets = []
         for t in raw_targets:
             if t == "ALL":
-                targets.extend(["NTFY", "TELEGRAM", "WHATSAPP"])
+                targets.extend(["NTFY", "TELEGRAM"])
             else:
                 targets.append(t)
         seen = []

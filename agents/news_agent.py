@@ -10,6 +10,7 @@ from adapters.base import NewsFeedAdapter, PublicScraperAdapter
 from agents.base import BaseAgent
 from config import CASH_UNIVERSE, SYMBOL_ALIASES
 from core.models import AgentResult, NewsItem
+from core.nse_universe import match_tickers_in_text
 from core.storage import AssistantStorage
 
 KNOWN_SYMBOLS = {x["symbol"] for x in CASH_UNIVERSE}
@@ -53,25 +54,7 @@ class NewsAgent(BaseAgent):
 
     @staticmethod
     def extract_tickers(text: str, explicit: str = "") -> List[str]:
-        found: List[str] = []
-        if explicit and explicit.upper() in KNOWN_SYMBOLS:
-            found.append(explicit.upper())
-
-        upper = re.sub(r"[^A-Z0-9&\s]", " ", text.upper())
-        padded = f" {upper} "
-        for sym in KNOWN_SYMBOLS:
-            if f" {sym} " in padded and sym not in found:
-                found.append(sym)
-        for alias, sym in SYMBOL_ALIASES.items():
-            if alias in upper and sym not in found:
-                found.append(sym)
-
-        if not found:
-            for macro in ["NIFTY", "SENSEX", "BANKING", "INDIA", "RBI"]:
-                if macro in upper:
-                    found.append("MARKET")
-                    break
-        return (found or ["MARKET"])[:4]
+        return match_tickers_in_text(text, explicit=explicit)
 
     @staticmethod
     def classify_event_and_sentiment(text: str) -> Tuple[str, str, int, str]:

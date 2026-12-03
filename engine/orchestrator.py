@@ -35,6 +35,7 @@ from agents.risk_agent import RiskAgent
 from agents.smc_agent import SMCAgent
 from agents.technical_agent import TechnicalAgent, analyze_timeframe
 from config import CASH_UNIVERSE, SYMBOL_TO_SECTOR, settings
+from core.nse_universe import get_nse_universe
 from core.storage import AssistantStorage, IST, now_ist_str
 
 
@@ -216,102 +217,179 @@ class MultiAgentOrchestrator:
             self._set_agent_state("backtest_agent", "ERROR", summary=f"Backtest failed: {exc}", error=str(exc))
             return {"ok": False, "error": str(exc)}
 
+    def _score_to_scanner_row(self, meta: Dict[str, Any], q: Dict[str, Any], df_1d: Any) -> Optional[Dict[str, Any]]:
+        sym = meta["symbol"]
+        ltp = float(q.get("ltp") or 0.0)
+        if ltp <= 0:
+            return None
+        tf_m = analyze_timeframe(df_1d) if df_1d is not None and not df_1d.empty and len(df_1d) >= 10 else {}
+        atr = round(float(tf_m.get("atr") or max(0.5, ltp * 0.015)), 2)
+        rsi = round(float(tf_m.get("rsi") or 50.0), 1)
+        day_high = float(q.get("day_high") or ltp)
+        day_low = float(q.get("day_low") or ltp)
+        day_open = float(q.get("day_open") or ltp)
+        prev_close = float(q.get("prev_close") or ltp)
+        pct = float(q.get("pct_change") or 0.0)
+        vol_surge = float(q.get("volume_ratio_20d") or 1.0)
+        pdh = float(q.get("prev_day_high") or day_high)
+        pdl = float(q.get("prev_day_low") or day_low)
+        pivot = round((pdh + pdl + prev_close) / 3.0, 2)
+        r1 = round(2 * pivot - pdl, 2)
+        s1 = round(2 * pivot - pdh, 2)
+
+        expected_high = round(max(day_high, day_open + 1.2 * atr, ltp + 0.8 * atr, r1), 2)
+        expected_low = round(min(day_low, day_open - 1.2 * atr, ltp - 0.8 * atr, s1), 2)
+        upside_pct = round(((expected_high - ltp) / ltp) * 100.0, 2) if ltp > 0 else 0.0
+        span = max(0.05, day_high - day_low)
+        range_pos = round(min(100.0, max(0.0, ((ltp - day_low) / span) * 100.0)), 1)
+        atr_pct = round((atr / ltp) * 100.0, 2) if ltp > 0 else 0.0
+
+        is_upcoming = (vol_surge >= 1.15 and 0.3 <= pct <= 4.5 and upside_pct >= 1.1 and range_pos >= 50.0)
+        if pct >= 1.8 and vol_surge >= 1.25 and range_pos >= 65.0:
+            setup, bias = "BREAKOUT ▲", "BULLISH"
+        elif is_upcoming:
+            setup, bias = "UPCOMING SURGE", "BULLISH"
+        elif pct >= 0.8:
+            setup, bias = "MOMENTUM ▲", "BULLISH"
+        elif pct <= -1.6 and vol_surge >= 1.2:
+            setup, bias = "SHORT FADE ▼", "BEARISH"
+        elif pct <= -0.8:
+            setup, bias = "WEAKNESS ▼", "BEARISH"
+        else:
+            setup, bias = "RANGE BUILD", ("BULLISH" if pct >= 0 else "BEARISH")
+
+        stop_loss = round(max(0.5, ltp - 0.85 * atr) if bias != "BEARISH" else ltp + 0.85 * atr, 2)
+        priority_score = round(min(100.0, abs(pct) * 7.5 + vol_surge * 14.0 + atr_pct * 6.0 + max(0.0, upside_pct) * 3.0), 1)
+        return {
+            "symbol": sym,
+            "name": meta.get("name", sym),
+            "sector": meta.get("sector", "NSE EQ"),
+            "is_new": bool(meta.get("is_new", False)),
+            "ltp": round(ltp, 2),
+            "prev_close": round(prev_close, 2),
+            "change": round(ltp - prev_close, 2),
+            "pct_change": round(pct, 2),
+            "day_open": round(day_open, 2),
+            "day_high": round(day_high, 2),
+            "day_low": round(day_low, 2),
+            "volume": int(q.get("volume") or 0),
+            "avg_vol_20d": int(q.get("avg_vol_20d") or 0),
+            "vol_surge": round(vol_surge, 2),
+            "atr_14": atr,
+            "atr_pct": atr_pct,
+            "rsi_14": rsi,
+            "pivot": pivot,
+            "r1": r1,
+            "s1": s1,
+            "pdh": pdh,
+            "pdl": pdl,
+            "expected_high": expected_high,
+            "expected_low": expected_low,
+            "breakout_trigger": round(max(day_high, pivot) * 1.001, 2),
+            "stop_loss": stop_loss,
+            "upside_pct": upside_pct,
+            "range_pos": range_pos,
+            "setup": setup,
+            "bias": bias,
+            "is_upcoming": is_upcoming,
+            "priority_score": priority_score,
+        }
+
     def refresh_cash_scanner(self, force: bool = False) -> List[Dict[str, Any]]:
         if not force and self.scanner_stocks:
             return self.scanner_stocks
 
-        def _fetch_item(meta: Dict[str, str]) -> Optional[Dict[str, Any]]:
-            sym = meta["symbol"]
-            try:
-                q = self.market_adapter.get_quote(sym)
-                ltp = float(q.get("ltp") or 0.0)
-                if ltp <= 0:
-                    return None
-                df_1d = self.market_adapter.get_ohlcv(sym, interval="1d", period="1mo")
-                tf_m = analyze_timeframe(df_1d) if not df_1d.empty and len(df_1d) >= 10 else {}
-                atr = round(float(tf_m.get("atr") or max(0.5, ltp * 0.015)), 2)
-                rsi = round(float(tf_m.get("rsi") or 50.0), 1)
-                day_high = float(q.get("day_high") or ltp)
-                day_low = float(q.get("day_low") or ltp)
-                day_open = float(q.get("day_open") or ltp)
-                prev_close = float(q.get("prev_close") or ltp)
-                pct = float(q.get("pct_change") or 0.0)
-                vol_surge = float(q.get("volume_ratio_20d") or 1.0)
-                pdh = float(q.get("prev_day_high") or day_high)
-                pdl = float(q.get("prev_day_low") or day_low)
-                pivot = round((pdh + pdl + prev_close) / 3.0, 2)
-                r1 = round(2 * pivot - pdl, 2)
-                s1 = round(2 * pivot - pdh, 2)
-
-                expected_high = round(max(day_high, day_open + 1.2 * atr, ltp + 0.8 * atr, r1), 2)
-                expected_low = round(min(day_low, day_open - 1.2 * atr, ltp - 0.8 * atr, s1), 2)
-                upside_pct = round(((expected_high - ltp) / ltp) * 100.0, 2) if ltp > 0 else 0.0
-                span = max(0.05, day_high - day_low)
-                range_pos = round(min(100.0, max(0.0, ((ltp - day_low) / span) * 100.0)), 1)
-                atr_pct = round((atr / ltp) * 100.0, 2) if ltp > 0 else 0.0
-
-                is_upcoming = (vol_surge >= 1.15 and 0.3 <= pct <= 4.5 and upside_pct >= 1.1 and range_pos >= 50.0)
-                if pct >= 1.8 and vol_surge >= 1.25 and range_pos >= 65.0:
-                    setup, bias = "BREAKOUT ▲", "BULLISH"
-                elif is_upcoming:
-                    setup, bias = "UPCOMING SURGE", "BULLISH"
-                elif pct >= 0.8:
-                    setup, bias = "MOMENTUM ▲", "BULLISH"
-                elif pct <= -1.6 and vol_surge >= 1.2:
-                    setup, bias = "SHORT FADE ▼", "BEARISH"
-                elif pct <= -0.8:
-                    setup, bias = "WEAKNESS ▼", "BEARISH"
-                else:
-                    setup, bias = "RANGE BUILD", ("BULLISH" if pct >= 0 else "BEARISH")
-
-                stop_loss = round(max(0.5, ltp - 0.85 * atr) if bias != "BEARISH" else ltp + 0.85 * atr, 2)
-                priority_score = round(min(100.0, abs(pct) * 7.5 + vol_surge * 14.0 + atr_pct * 6.0 + max(0.0, upside_pct) * 3.0), 1)
-                return {
-                    "symbol": sym,
-                    "name": meta["name"],
-                    "sector": meta["sector"],
-                    "ltp": round(ltp, 2),
-                    "prev_close": round(prev_close, 2),
-                    "change": round(ltp - prev_close, 2),
-                    "pct_change": round(pct, 2),
-                    "day_open": round(day_open, 2),
-                    "day_high": round(day_high, 2),
-                    "day_low": round(day_low, 2),
-                    "volume": int(q.get("volume") or 0),
-                    "avg_vol_20d": int(q.get("avg_vol_20d") or 0),
-                    "vol_surge": round(vol_surge, 2),
-                    "atr_14": atr,
-                    "atr_pct": atr_pct,
-                    "rsi_14": rsi,
-                    "pivot": pivot,
-                    "r1": r1,
-                    "s1": s1,
-                    "pdh": pdh,
-                    "pdl": pdl,
-                    "expected_high": expected_high,
-                    "expected_low": expected_low,
-                    "breakout_trigger": round(max(day_high, pivot) * 1.001, 2),
-                    "stop_loss": stop_loss,
-                    "upside_pct": upside_pct,
-                    "range_pos": range_pos,
-                    "setup": setup,
-                    "bias": bias,
-                    "is_upcoming": is_upcoming,
-                    "priority_score": priority_score,
-                }
-            except Exception:
-                return None
-
         rows: List[Dict[str, Any]] = []
         err_msg: Optional[str] = None
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-                futs = [pool.submit(_fetch_item, meta) for meta in CASH_UNIVERSE]
-                for f in concurrent.futures.as_completed(futs):
-                    r = f.result()
-                    if r:
-                        rows.append(r)
-            rows.sort(key=lambda x: x["priority_score"], reverse=True)
+            reg = get_nse_universe()
+            meta_by_sym = reg["meta_by_sym"]
+            all_eq = reg["symbols"]
+
+            # Vectorized whole-market scan across Small/Mid/Large/New IPOs + live news tickers
+            if hasattr(self.market_adapter, "get_batch_daily_frames") and hasattr(self.market_adapter, "discover_nse_market_symbols"):
+                candidates: List[str] = []
+                seen_sym = set()
+
+                def _push(sym_list: List[str]):
+                    for raw_s in sym_list:
+                        s = str(raw_s or "").strip().upper().replace(".NS", "")
+                        if s and s != "MARKET" and s not in seen_sym:
+                            seen_sym.add(s)
+                            candidates.append(s)
+
+                # 1. Live exchange-wide NSE movers (gainers, volume surges, losers across ALL caps)
+                _push(self.market_adapter.discover_nse_market_symbols(max_per_bucket=70))
+                # 2. Stocks actively mentioned in today's market news (all 2,600+ matched)
+                news_tickers: List[str] = []
+                for item in self.storage.get_recent_news(limit=40):
+                    news_tickers.extend(item.get("tickers") or [])
+                _push(news_tickers)
+                # 3. Newly listed NSE IPOs + core benchmarks
+                _push([x["symbol"] for x in reg["recent_ipos"][:18]])
+                _push([x["symbol"] for x in CASH_UNIVERSE])
+                # 4. Rotating slice across ALL 2,600+ listed NSE stocks so every stock is periodically scanned
+                if len(all_eq) > 40:
+                    cur = int(getattr(self, "_universe_cursor", 0)) % len(all_eq)
+                    slice_size = 75
+                    rot = all_eq[cur : cur + slice_size]
+                    if len(rot) < slice_size:
+                        rot = rot + all_eq[: slice_size - len(rot)]
+                    self._universe_cursor = (cur + slice_size) % len(all_eq)
+                    _push(rot)
+
+                batch_syms = candidates[:190]
+                frames = self.market_adapter.get_batch_daily_frames(batch_syms, period="1mo")
+                news_set = {t.upper() for t in news_tickers}
+                for sym in batch_syms:
+                    df_1d = frames.get(sym)
+                    if df_1d is None or df_1d.empty:
+                        continue
+                    ltp = float(df_1d["Close"].iloc[-1])
+                    prev_close = float(df_1d["Close"].iloc[-2]) if len(df_1d) >= 2 else ltp
+                    vol = float(df_1d["Volume"].iloc[-1])
+                    avg_vol = float(df_1d["Volume"].tail(20).mean()) if len(df_1d) >= 2 else max(1.0, vol)
+                    # Filter illiquid micro-noise unless explicitly in news or core universe
+                    if ltp <= 1.0 or (vol < 10_000 and sym not in news_set and sym not in SYMBOL_TO_SECTOR):
+                        continue
+                    q = {
+                        "symbol": sym,
+                        "ltp": round(ltp, 2),
+                        "prev_close": round(prev_close, 2),
+                        "day_open": round(float(df_1d["Open"].iloc[-1]), 2),
+                        "day_high": round(float(df_1d["High"].iloc[-1]), 2),
+                        "day_low": round(float(df_1d["Low"].iloc[-1]), 2),
+                        "prev_day_high": round(float(df_1d["High"].iloc[-2]) if len(df_1d) >= 2 else float(df_1d["High"].iloc[-1]), 2),
+                        "prev_day_low": round(float(df_1d["Low"].iloc[-2]) if len(df_1d) >= 2 else float(df_1d["Low"].iloc[-1]), 2),
+                        "pct_change": round(((ltp - prev_close) / prev_close * 100.0) if prev_close > 0 else 0.0, 2),
+                        "volume": int(vol),
+                        "avg_vol_20d": int(avg_vol),
+                        "volume_ratio_20d": round(vol / max(1.0, avg_vol), 2),
+                    }
+                    meta = meta_by_sym.get(sym, {"symbol": sym, "name": sym, "sector": SYMBOL_TO_SECTOR.get(sym, "NSE EQ"), "is_new": False})
+                    row = self._score_to_scanner_row(meta, q, df_1d)
+                    if row:
+                        rows.append(row)
+                rows.sort(key=lambda x: x["priority_score"], reverse=True)
+                rows = rows[:110]
+            else:
+                def _fetch_item(meta: Dict[str, str]) -> Optional[Dict[str, Any]]:
+                    sym = meta["symbol"]
+                    try:
+                        q = self.market_adapter.get_quote(sym)
+                        df_1d = self.market_adapter.get_ohlcv(sym, interval="1d", period="1mo")
+                        return self._score_to_scanner_row(meta, q, df_1d)
+                    except Exception:
+                        return None
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                    futs = [pool.submit(_fetch_item, meta) for meta in CASH_UNIVERSE]
+                    for f in concurrent.futures.as_completed(futs):
+                        r = f.result()
+                        if r:
+                            rows.append(r)
+                rows.sort(key=lambda x: x["priority_score"], reverse=True)
+
             if not rows:
                 err_msg = "No live NSE quotes returned by yfinance (rate limit or market feed unavailable)."
         except Exception as exc:
@@ -478,7 +556,8 @@ class MultiAgentOrchestrator:
             sym = s["symbol"]
             n_hits = news_counts.get(sym, 0)
             upcoming_bonus = 14.0 if (s.get("is_upcoming") or (float(s.get("vol_surge") or 0) >= 1.2 and abs(float(s.get("pct_change") or 0)) >= 0.7)) else 0.0
-            trend_score = float(s.get("priority_score") or 0.0) + upcoming_bonus + min(30.0, n_hits * 10.0)
+            new_ipo_bonus = 8.0 if s.get("is_new") else 0.0
+            trend_score = float(s.get("priority_score") or 0.0) + upcoming_bonus + new_ipo_bonus + min(35.0, n_hits * 10.0)
             ranked.append({**s, "_trend_score": trend_score, "_news_hits": n_hits, "_catalyst": news_headline.get(sym, "")})
         ranked.sort(key=lambda x: x["_trend_score"], reverse=True)
         return ranked[:max(1, max_picks)]
@@ -912,7 +991,7 @@ class MultiAgentOrchestrator:
             capital_inr=prof["capital_inr"],
             leverage_x=prof["leverage_x"],
         )
-        channels = ["TELEGRAM"]
+        channels = ["NTFY", "TELEGRAM"]
         outcomes = self.alerts.broadcast(
             msg,
             symbol="5M_AI_PULSE",

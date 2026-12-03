@@ -761,7 +761,7 @@ class UnifiedCockpitApp {
     const tgAutoBtn = $("btn-tg-auto-toggle");
     if (tgAutoBtn) {
       const tgOn = Boolean(risk.telegram_live_enabled ?? true);
-      tgAutoBtn.textContent = `AUTO 5M TG: ${tgOn ? "ON" : "PAUSED"}`;
+      tgAutoBtn.textContent = `AUTO 5M TG+NTFY: ${tgOn ? "ON" : "PAUSED"}`;
       tgAutoBtn.className = `mini-btn ${tgOn ? "accent" : ""}`;
     }
 
@@ -1244,8 +1244,7 @@ class UnifiedCockpitApp {
     if (hintEl) {
       const ntfyTxt = channels.ntfy_configured ? `iPhone ntfy: ${channels.ntfy_topic}` : "iPhone ntfy: set NTFY_TOPIC";
       const tgTxt = channels.telegram_configured ? "Telegram: READY" : "Telegram: unset";
-      const waTxt = channels.whatsapp_configured ? "WhatsApp: READY" : "WhatsApp: unset";
-      hintEl.textContent = `${ntfyTxt} · ${tgTxt} · ${waTxt}`;
+      hintEl.textContent = `${ntfyTxt} · ${tgTxt}`;
     }
     $("alerts-list").innerHTML = alerts.length
       ? alerts
@@ -1257,7 +1256,7 @@ class UnifiedCockpitApp {
         </div>`
           )
           .join("")
-      : `<div class="pos-empty">No iPhone / Telegram / WhatsApp alerts sent yet.</div>`;
+      : `<div class="pos-empty">No iPhone ntfy / Telegram alerts sent yet.</div>`;
   }
 
   _renderCockpitLogs(logs) {

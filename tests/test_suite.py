@@ -588,7 +588,7 @@ def test_alert_adapters_telegram_plain_ntfy_cooldown_and_gemini_timeout(tmp_stor
     r_cd = ntfy.send_message("Second try", title="Second")
     assert r_cd["delivered"] is False and "cooldown" in r_cd["note"] and len(captured_ntfy) == 1
 
-    # 3. push_5m_telegram_update routes exclusively to TELEGRAM (does not trigger ntfy rate limits)
+    # 3. push_5m_telegram_update & default AlertDispatcher.broadcast target NTFY + TELEGRAM (never WHATSAPP)
     orch = MultiAgentOrchestrator(storage=tmp_storage)
     orch.scanner_stocks = [
         {"symbol": "IDEA", "ltp": 9.5, "pct_change": 4.4, "vol_surge": 1.8, "atr_14": 0.4, "rsi_14": 60.0, "bias": "BULLISH", "setup": "ORB_BREAKOUT", "sector": "TELECOM", "change": 0.4, "day_low": 9.1, "expected_high": 10.2, "r1": 10.0, "s1": 9.1},
@@ -601,7 +601,23 @@ def test_alert_adapters_telegram_plain_ntfy_cooldown_and_gemini_timeout(tmp_stor
         lambda msg, symbol="", channels=None, title="", priority="default": (seen_channels.extend(channels or []) or [{"ok": True, "delivered": True, "channel": "TELEGRAM", "note": "ok"}]),
     )
     pulse_out = orch.push_5m_telegram_update(force=True)
-    assert pulse_out["ok"] is True and seen_channels == ["TELEGRAM"]
+    assert pulse_out["ok"] is True and seen_channels == ["NTFY", "TELEGRAM"]
+
+    from adapters.alert_adapter import AlertDispatcher
+    disp = AlertDispatcher(AlertConfig(NTFY_TOPIC="t", TELEGRAM_BOT_TOKEN="tok", TELEGRAM_CHAT_ID="999", WHATSAPP_PROVIDER="CALLMEBOT"), tmp_storage)
+    assert disp.channel_status()["whatsapp_configured"] is False
+    monkeypatch.setattr("adapters.alert_adapter.requests.post", fake_tg_post)
+    def_outs = disp.broadcast("Broadcast test", symbol="TEST")
+    assert [o["channel"] for o in def_outs] == ["NTFY", "TELEGRAM"]
+
+    # 3b. All-NSE Universe registry parses small/mid/large/new IPOs & extracts news tickers beyond top-40
+    from core.nse_universe import _build_registry_from_rows
+    reg = _build_registry_from_rows([
+        {"SYMBOL": "DREAMFOLKS", "NAME OF COMPANY": "Dreamfolks Services Limited", "SERIES": "EQ", "DATE OF LISTING": "06-SEP-2022"},
+        {"SYMBOL": "FRESHNEWIPO", "NAME OF COMPANY": "Fresh New Solar Limited", "SERIES": "EQ", "DATE OF LISTING": datetime.datetime.now().strftime("%d-%b-%Y")},
+    ])
+    assert "DREAMFOLKS" in reg["eq_set"] and "FRESHNEWIPO" in reg["eq_set"]
+    assert any(x["symbol"] == "FRESHNEWIPO" and x["is_new"] for x in reg["recent_ipos"])
 
     # 4. _call_gemini enforces timeout + attempts=1 retry policy & falls back cleanly on timeout/error
     adv = AssistantAdvisorAgent(tmp_storage)

@@ -294,10 +294,11 @@ def evaluate_risk_setup(req: RiskEvaluateRequest):
 @app.post("/api/alerts/send")
 def send_alert(req: AlertTestRequest):
     up = req.channel.strip().upper()
-    if up == "BOTH":
-        ch = ["TELEGRAM", "WHATSAPP"]
-    elif up == "ALL":
-        ch = ["NTFY", "TELEGRAM", "WHATSAPP"]
+    if up in ("BOTH", "ALL"):
+        ch = ["NTFY", "TELEGRAM"]
+    elif up == "WHATSAPP":
+        outcomes = [{"ok": False, "delivered": False, "channel": "WHATSAPP", "note": "WhatsApp disabled — notifications use iPhone ntfy app + Telegram only."}]
+        return {"ok": True, "outcomes": outcomes, "alerts": ORCH.storage.get_alerts(limit=25), "state": ORCH.get_dashboard_state()}
     else:
         ch = [up]
     outcomes = ORCH.alerts.broadcast(

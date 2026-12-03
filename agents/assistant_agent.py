@@ -13,6 +13,7 @@ from agents.base import BaseAgent
 from agents.risk_agent import compute_nse_cash_intraday_charges
 from config import CASH_UNIVERSE, SYMBOL_ALIASES, settings
 from core.models import AgentResult
+from core.nse_universe import get_nse_universe
 from core.storage import AssistantStorage, IST
 
 try:
@@ -681,7 +682,7 @@ class AssistantAdvisorAgent(BaseAgent):
 
         analyzed_symbols: Dict[str, Dict[str, Any]] = {}
         valid_symbols: List[str] = []
-        known_set = {s.get("symbol") for s in stocks} | KNOWN_SYMBOLS
+        known_set = {s.get("symbol") for s in stocks} | KNOWN_SYMBOLS | get_nse_universe()["eq_set"]
         for raw_sym in parsed["symbols"]:
             sym = raw_sym.upper()
             is_known = sym in known_set

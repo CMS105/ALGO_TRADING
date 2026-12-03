@@ -5,12 +5,14 @@ Persists fetched 5m/15m bars into SQLite cache so BacktestAgent builds up multi-
 """
 
 import datetime
-from typing import Any, Dict, Optional
+import re
+from typing import Any, Dict, List, Optional
 import pandas as pd
 import yfinance as yf
 from loguru import logger
 
 from adapters.base import MarketDataAdapter
+from core.nse_universe import get_nse_universe
 from core.storage import AssistantStorage, IST
 
 
@@ -168,3 +170,91 @@ class YFinanceMarketAdapter(MarketDataAdapter):
             except Exception:
                 cues[key] = {"value": 0.0, "pct": 0.0}
         return cues
+
+    def discover_nse_market_symbols(self, max_per_bucket: int = 80) -> List[str]:
+        """Query Yahoo Finance live exchange-wide NSI screeners (all caps: small, mid, large, new IPOs)."""
+        eq_set = get_nse_universe()["eq_set"]
+        discovered: List[str] = []
+        seen = set()
+        try:
+            q_active = yf.EquityQuery("and", [yf.EquityQuery("is-in", ["exchange", "NSI"]), yf.EquityQuery("gt", ["dayvolume", 75000])])
+            buckets = [
+                ("percentchange", False, max_per_bucket),   # Top NSE gainers across all caps
+                ("dayvolume", False, max_per_bucket),       # Top volume / news buzz across all caps
+                ("percentchange", True, max(40, max_per_bucket // 2)),  # Top breakdown shorts
+            ]
+            for sort_field, sort_asc, sz in buckets:
+                try:
+                    res = yf.screen(q_active, size=sz, sortField=sort_field, sortAsc=sort_asc)
+                    for row in (res or {}).get("quotes", []):
+                        raw = str(row.get("symbol") or "").upper()
+                        if not raw.endswith(".NS"):
+                            continue
+                        sym = raw[:-3]
+                        # Skip SME lots (-SM) and block-deal series (-BL)
+                        if sym.endswith(("-SM", "-BL", "-IT", "-BZ")):
+                            continue
+                        if not re.match(r"^[A-Z0-9&-]{2,20}$", sym):
+                            continue
+                        if eq_set and len(eq_set) > 100 and sym not in eq_set:
+                            continue
+                        if sym not in seen:
+                            seen.add(sym)
+                            discovered.append(sym)
+                except Exception as b_exc:
+                    logger.debug(f"NSI screener bucket {sort_field} skipped: {b_exc}")
+        except Exception as exc:
+            logger.debug(f"NSI exchange-wide screener skipped: {exc}")
+        return discovered
+
+    def get_batch_daily_frames(self, symbols: List[str], period: str = "1mo") -> Dict[str, pd.DataFrame]:
+        """Vectorized batch yf.download for up to hundreds of .NS cash equities in ~2-4 seconds."""
+        clean = [s.strip().upper().replace(".NS", "") for s in symbols if s and s.strip()]
+        out: Dict[str, pd.DataFrame] = {}
+        now_ts = datetime.datetime.now().timestamp()
+
+        missing: List[str] = []
+        for sym in clean:
+            cache_key = f"{sym}.NS:1d:{period}"
+            if cache_key in self._cache:
+                ts, cached_df = self._cache[cache_key]
+                if (now_ts - ts) < 300.0 and not cached_df.empty:
+                    out[sym] = cached_df.copy()
+                    continue
+            missing.append(sym)
+
+        # Fetch missing tickers in chunks of 90 to avoid Yahoo URI length limits
+        for i in range(0, len(missing), 90):
+            chunk = missing[i : i + 90]
+            tickers = [f"{s}.NS" for s in chunk]
+            try:
+                raw = yf.download(
+                    tickers=tickers,
+                    period=period,
+                    interval="1d",
+                    group_by="ticker",
+                    progress=False,
+                    auto_adjust=True,
+                    threads=True,
+                )
+                if raw is None or raw.empty:
+                    continue
+                if len(chunk) == 1:
+                    sym = chunk[0]
+                    norm = self._normalize_df(raw)
+                    if not norm.empty:
+                        self._cache[f"{sym}.NS:1d:{period}"] = (now_ts, norm)
+                        out[sym] = norm.copy()
+                elif isinstance(raw.columns, pd.MultiIndex):
+                    top_level = set(raw.columns.get_level_values(0))
+                    for sym in chunk:
+                        ns = f"{sym}.NS"
+                        if ns not in top_level:
+                            continue
+                        norm = self._normalize_df(raw[ns])
+                        if not norm.empty:
+                            self._cache[f"{ns}:1d:{period}"] = (now_ts, norm)
+                            out[sym] = norm.copy()
+            except Exception as exc:
+                logger.debug(f"Batch 1d download chunk skipped: {exc}")
+        return out

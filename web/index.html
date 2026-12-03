@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
   <title>NSE-QUANT // CASH EQUITY 3D NEURAL COCKPIT</title>
-  <link rel="stylesheet" href="/tokens.css?v=cyber11" />
-  <link rel="stylesheet" href="/styles.css?v=cyber11" />
+  <link rel="stylesheet" href="/tokens.css?v=cyber12" />
+  <link rel="stylesheet" href="/styles.css?v=cyber12" />
 </head>
 <body>
   <!-- Full-viewport 2D overlay canvas for live Bezier threads linking LIVE SIGNALS -> 3D WATCHLIST TOPOLOGY -->
@@ -439,7 +439,7 @@
 
         <section class="card desk-scanner-card">
           <div class="card-head">
-            <span class="card-title">NSE CASH INTRADAY SCANNER (NO F&amp;O)</span>
+            <span class="card-title">ALL-NSE CASH SCANNER (SMALL · MID · LARGE · NEW)</span>
             <div class="desk-head-actions">
               <span class="mono-id" id="scanner-ts">SYNCING...</span>
               <button type="button" class="mini-btn" id="btn-refresh-scanner">REFRESH</button>
@@ -677,25 +677,23 @@
       <div class="journal-col">
         <section class="card journal-alerts-card">
           <div class="card-head">
-            <span class="card-title">IPHONE PUSH · TELEGRAM · WHATSAPP ALERTS</span>
+            <span class="card-title">IPHONE NTFY APP · TELEGRAM ALERTS</span>
             <span class="badge badge-cyan">SQLITE LOGGED</span>
           </div>
           <form id="alert-test-form" class="alert-form">
             <select id="alert-channel" aria-label="Alert Channel">
-              <option value="ALL" selected>iPhone Push + Telegram + WA</option>
-              <option value="NTFY">iPhone Push (ntfy) Only</option>
-              <option value="BOTH">Telegram + WhatsApp</option>
+              <option value="ALL" selected>iPhone ntfy App + Telegram</option>
+              <option value="NTFY">iPhone ntfy App Only</option>
               <option value="TELEGRAM">Telegram Only</option>
-              <option value="WHATSAPP">WhatsApp Only</option>
             </select>
             <input type="text" id="alert-msg" value="NSE Cash Assistant: Alert test from multi-agent cockpit." />
             <button type="submit" class="mini-btn cyan-btn">SEND ALERT</button>
-            <button type="button" id="btn-tg-pulse-now" class="mini-btn accent">PUSH 5M TG</button>
-            <button type="button" id="btn-tg-auto-toggle" class="mini-btn">AUTO 5M TG: ON</button>
+            <button type="button" id="btn-tg-pulse-now" class="mini-btn accent">PUSH 5M ALERTS</button>
+            <button type="button" id="btn-tg-auto-toggle" class="mini-btn">AUTO 5M TG+NTFY: ON</button>
           </form>
-          <div class="mono-id hint-line" id="alert-channel-hint">Set NTFY_TOPIC (iPhone ntfy app), TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID, or WHATSAPP_PROVIDER=CALLMEBOT in .env.</div>
+          <div class="mono-id hint-line" id="alert-channel-hint">Set NTFY_TOPIC (iPhone ntfy app) &amp; TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in .env.</div>
           <div class="alert-log-list" id="alerts-list">
-            <div class="pos-empty">No alerts dispatched yet.</div>
+            <div class="pos-empty">No iPhone ntfy / Telegram alerts sent yet.</div>
           </div>
         </section>
 
@@ -864,6 +862,6 @@
     <button type="button" class="mob-btn" data-view="agents">AGENTS</button>
   </nav>
 
-  <script type="module" src="/app.js?v=cyber11"></script>
+  <script type="module" src="/app.js?v=cyber12"></script>
 </body>
 </html>
