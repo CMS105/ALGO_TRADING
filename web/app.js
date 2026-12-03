@@ -309,6 +309,52 @@ class UnifiedCockpitApp {
       const json = await res.json();
       if (json.state) this.render(json.state);
     });
+
+    $("wallet-cap-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const capital_inr = Math.max(1000, Number($("w-cap-input").value) || 10000);
+      const leverage_x = Math.max(1, Math.min(5, Number($("w-lev-select").value) || 5));
+      $("btn-w-apply").disabled = true;
+      try {
+        const res = await fetch("/api/capital", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ capital_inr, leverage_x }),
+        });
+        const json = await res.json();
+        if ($("ai-capital-input")) $("ai-capital-input").value = capital_inr;
+        if (json.state) this.render(json.state);
+      } finally {
+        $("btn-w-apply").disabled = false;
+      }
+    });
+
+    $("w-top-5x-row").addEventListener("click", () => {
+      const sym = $("w-top-5x-sym").dataset.sym;
+      if (sym) this.analyzeSymbol(sym, null, true);
+    });
+
+    $("btn-tg-pulse-now").addEventListener("click", async () => {
+      $("btn-tg-pulse-now").disabled = true;
+      try {
+        const res = await fetch("/api/alerts/pulse-now", { method: "POST" });
+        const json = await res.json();
+        if (json.state) this.render(json.state);
+      } finally {
+        $("btn-tg-pulse-now").disabled = false;
+      }
+    });
+
+    $("btn-tg-auto-toggle").addEventListener("click", async () => {
+      const cur = Boolean(this.state?.daily_risk?.telegram_live_enabled ?? true);
+      const res = await fetch("/api/alerts/telegram-auto", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !cur }),
+      });
+      const json = await res.json();
+      if (json.state) this.render(json.state);
+    });
   }
 
   async _connectStream() {
@@ -584,7 +630,7 @@ class UnifiedCockpitApp {
     // 3D Watchlist Topology
     this.shell3d.updateTopology(state.topology_3d || []);
     // Capital & Risk Budget Card
-    this._renderWallet(risk);
+    this._renderWallet(risk, state.daily_picks || []);
     // Confluence Mini + Decision Card + Charts
     this._renderDecisionViews(analysis, decision, ind, risk);
     // Planner Mini & Full
@@ -682,13 +728,44 @@ class UnifiedCockpitApp {
     if (joined) $("ticker-content").textContent = `${joined}   •   ${joined}`;
   }
 
-  _renderWallet(risk) {
+  _renderWallet(risk, dailyPicks = []) {
     const budget = risk.risk_budget_per_trade_inr ?? 1000;
+    const cap = risk.capital_inr ?? 100000;
+    const lev = risk.leverage_x ?? 5;
+    const bp = risk.buying_power_inr ?? (cap * lev);
+
+    $("wallet-mode-label").textContent = `NSE EQ · ${Math.round(lev)}X ${lev > 1 ? "MIS" : "CASH"}`;
     const pnlEl = $("wallet-pnl");
     pnlEl.textContent = fmtINR(budget);
     pnlEl.className = "pnl-value cyan";
+    $("w-buying-power").textContent = fmtINR(bp).replace(".00", "");
 
-    $("w-capital").textContent = fmtINR(risk.capital_inr ?? 100000).replace(".00", "");
+    if (document.activeElement !== $("w-cap-input")) $("w-cap-input").value = Math.round(cap);
+    if (document.activeElement !== $("w-lev-select")) $("w-lev-select").value = String(Math.round(lev));
+    if ($("ai-capital-input") && document.activeElement !== $("ai-capital-input") && !this.aiHasCustomQuery) {
+      $("ai-capital-input").value = Math.round(cap);
+    }
+
+    const best5x = [...(dailyPicks || [])].sort((a, b) => (b.est_profit_5x_inr || 0) - (a.est_profit_5x_inr || 0))[0];
+    const symEl = $("w-top-5x-sym");
+    if (best5x) {
+      symEl.dataset.sym = best5x.symbol;
+      const aiTxt = best5x.ml_prob ? ` · AI ${best5x.ml_prob}%` : "";
+      symEl.textContent = `${best5x.symbol} ₹${best5x.ltp} ${best5x.direction} · ${best5x.qty_5x || best5x.qty} sh (+₹${Math.round(best5x.est_profit_5x_inr || 0)})${aiTxt}`;
+      symEl.className = best5x.direction === "SELL" ? "red" : "green";
+    } else {
+      symEl.textContent = "SCANNING <=₹500...";
+      symEl.className = "cyan";
+    }
+
+    const tgAutoBtn = $("btn-tg-auto-toggle");
+    if (tgAutoBtn) {
+      const tgOn = Boolean(risk.telegram_live_enabled ?? true);
+      tgAutoBtn.textContent = `AUTO 5M TG: ${tgOn ? "ON" : "PAUSED"}`;
+      tgAutoBtn.className = `mini-btn ${tgOn ? "accent" : ""}`;
+    }
+
+    $("w-capital").textContent = fmtINR(cap).replace(".00", "");
     $("w-used").textContent = fmtINR(risk.daily_loss_cap_inr ?? -2500).replace(".00", "");
     $("w-trades").textContent = `${risk.trades_today ?? 0}/${risk.max_trades_per_day ?? 3}`;
     $("w-winrate").textContent = risk.win_rate_pct !== null && risk.win_rate_pct !== undefined ? `${risk.win_rate_pct}%` : "—";
@@ -776,6 +853,9 @@ class UnifiedCockpitApp {
     $("sig-rr").textContent = d.rr ? `1:${d.rr} · ${d.qty_shares || 0} sh` : "—";
     $("sig-agree").textContent = `${d.agreeing_factors ?? 0}/6 (${analysis.confidence ?? 0}%)`;
     $("sig-cost").textContent = d.brokerage_taxes_inr != null ? `₹${d.brokerage_taxes_inr} (${d.cost_pct_of_profit}%)` : "—";
+    const ml = analysis.aiml || {};
+    const mlProb = ml.ml_direction ? Math.max(ml.ml_bull_prob || 50, ml.ml_bear_prob || 50) : null;
+    $("sig-aiml").textContent = mlProb ? `${ml.ml_direction} ${mlProb}% (${(ml.regime || "ML").split("_")[0]})` : "—";
 
     const reasons = [...(analysis.reasons || []), ...((d.trailing_rules || []).slice(0, 2))];
     $("sig-reasons").innerHTML = reasons.length
@@ -1323,15 +1403,17 @@ class UnifiedCockpitApp {
             const sideCls = dir === "SELL" ? "red" : "green";
             const chgCls = Number(p.pct_change || 0) >= 0 ? "green" : "red";
             const setupShort = String(p.setup || "INTRADAY").replace(/[▲▼]/g, "").trim().slice(0, 14);
-            const confHtml = `<span class="cyan">${p.confidence || 0}% · ${esc(setupShort)}</span>`;
+            const mlTag = p.ml_prob ? `AI ${p.ml_prob}%` : `${p.confidence || 0}%`;
+            const confHtml = `<span class="cyan">${mlTag} · ${esc(setupShort)}</span>`;
+            const qtyTxt = p.qty_5x ? `5x:${p.qty_5x} (+₹${Math.round(p.est_profit_5x_inr || 0)})` : `${p.qty} sh`;
             return `
-          <div class="ai-pick-card" data-sym="${esc(p.symbol)}" title="Click to load ${esc(p.symbol)} chart & desk">
+          <div class="ai-pick-card" data-sym="${esc(p.symbol)}" title="Safe 1% Qty: ${p.qty} · Click to open Chart">
             <div class="ai-pick-top">
               <strong>${esc(p.symbol)}</strong>
               <span class="${chgCls}">${fmtINR(p.ltp)}</span>
             </div>
             <div class="ai-pick-top">
-              <span class="${sideCls}">${esc(dir)} · ${p.qty} sh</span>
+              <span class="${sideCls}">${esc(dir)} · ${qtyTxt}</span>
               <span class="cyan">1:${p.rr}</span>
             </div>
             <div class="mono-id">E ${p.entry} · SL ${p.sl} · T1 ${p.t1}</div>

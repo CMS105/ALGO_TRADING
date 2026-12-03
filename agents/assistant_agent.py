@@ -167,19 +167,25 @@ class AssistantAdvisorAgent(BaseAgent):
         capital_inr: Optional[float] = None,
         max_price: Optional[float] = None,
         top_n: int = 5,
+        leverage_x: float = 5.0,
+        aiml_by_symbol: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Selects high single-day movement NSE Cash candidates priced <= max_price (default ₹500),
-        computes exact entry/SL/T1/T2/R:R/charges/qty for capital_inr, and sorts ASCENDING by LTP.
+        Selects low-price big 1-day rally NSE Cash candidates <= max_price (default ₹500),
+        computes BOTH 5x MIS Buying Power qty/profit AND 1% Risk Cap qty, blends 5m AI/ML probability,
+        and sorts ASCENDING by LTP.
         """
         cap = float(capital_inr or settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR)
+        lev = max(1.0, float(leverage_x or settings.trading.INTRADAY_LEVERAGE_X))
+        buying_power = round(cap * lev, 2)
         ceiling = float(max_price or settings.trading.MAX_AFFORDABLE_PICK_PRICE)
         risk_budget = cap * (settings.trading.MAX_RISK_PER_TRADE_PCT / 100.0)
 
-        eligible = [s for s in (scanner_stocks or []) if 0 < float(s.get("ltp") or 0.0) <= min(ceiling, cap)]
+        eligible = [s for s in (scanner_stocks or []) if 0 < float(s.get("ltp") or 0.0) <= min(ceiling, buying_power)]
         if not eligible and scanner_stocks:
-            eligible = [s for s in scanner_stocks if 0 < float(s.get("ltp") or 0.0) <= cap]
+            eligible = [s for s in scanner_stocks if 0 < float(s.get("ltp") or 0.0) <= buying_power]
 
+        aiml_map = aiml_by_symbol or {}
         scored: List[Dict[str, Any]] = []
         for s in eligible:
             ltp = float(s.get("ltp") or 0.0)
@@ -190,8 +196,18 @@ class AssistantAdvisorAgent(BaseAgent):
             upside_pct = float(s.get("upside_pct") or 0.0)
             rsi = float(s.get("rsi_14") or 50.0)
 
+            ml_info = aiml_map.get(s["symbol"]) or {}
+            ml_dir = str(ml_info.get("ml_direction") or "").upper()
+            ml_bull = float(ml_info.get("ml_bull_prob") or 50.0)
+            ml_bear = float(ml_info.get("ml_bear_prob") or 50.0)
+            ml_prob = round(max(ml_bull, ml_bear), 1) if ml_info else None
+            ml_regime = ml_info.get("regime") or "MOMENTUM_SCAN"
+
             bias = str(s.get("bias") or ("BULLISH" if pct >= 0 else "BEARISH")).upper()
-            direction = "BUY" if bias != "BEARISH" else "SELL"
+            if ml_dir in ("LONG", "SHORT") and (ml_prob or 0.0) >= 60.0:
+                direction = "BUY" if ml_dir == "LONG" else "SELL"
+            else:
+                direction = "BUY" if bias != "BEARISH" else "SELL"
 
             # Entry, tight ATR-scaled SL, and guaranteed >= 1:2 R:R targets
             risk_dist = round(max(0.2, 0.85 * atr), 2)
@@ -212,25 +228,33 @@ class AssistantAdvisorAgent(BaseAgent):
             if rr < settings.trading.MIN_PLANNER_RR:
                 continue
 
-            max_cash_qty = int(cap // max(0.5, entry))
-            qty_1pct = max(1, int(risk_budget // max(0.1, actual_risk))) if max_cash_qty >= 1 else 0
-            qty = min(qty_1pct, max_cash_qty)
-            if qty < 1:
+            max_5x_qty = int(buying_power // max(0.5, entry))
+            if max_5x_qty < 1:
                 continue
+            max_cash_qty = max(1, int(cap // max(0.5, entry)))
+            qty_1pct = max(1, int(risk_budget // max(0.1, actual_risk)))
+            qty = min(qty_1pct, max_cash_qty)
 
-            charges = compute_nse_cash_intraday_charges(entry, t1, qty)["total"]
-            gross_profit = abs(t1 - entry) * qty
-            cost_pct = round((charges / max(0.01, gross_profit)) * 100.0, 2)
+            charges_1pct = compute_nse_cash_intraday_charges(entry, t1, qty)["total"]
+            charges_5x = compute_nse_cash_intraday_charges(entry, t1, max_5x_qty)["total"]
+            gross_profit_1pct = abs(t1 - entry) * qty
+            cost_pct = round((charges_1pct / max(0.01, gross_profit_1pct)) * 100.0, 2)
+            est_profit_5x = round(max(0.0, abs(t1 - entry) * max_5x_qty - charges_5x), 2)
+            risk_5x_inr = round(actual_risk * max_5x_qty, 2)
 
+            low_price_rally_bonus = 10.0 if ltp <= 200.0 else (5.0 if ltp <= 350.0 else 0.0)
+            ml_bonus = ((ml_prob - 50.0) * 0.45) if ml_prob is not None else 0.0
             rally_score = (
                 atr_pct * 20.0
                 + min(4.0, vol_surge) * 18.0
                 + abs(pct) * 8.0
                 + max(0.0, upside_pct) * 6.0
+                + low_price_rally_bonus
+                + ml_bonus
                 + (8.0 if "BREAKOUT" in str(s.get("setup", "")) or "UPCOMING" in str(s.get("setup", "")) else 0.0)
                 - (8.0 if cost_pct > settings.trading.MAX_COST_PCT_OF_PROFIT else 0.0)
             )
-            conf = int(min(94, max(45, 42 + rally_score * 0.45)))
+            conf = int(min(95, max(45, 42 + rally_score * 0.45)))
 
             scored.append({
                 "symbol": s["symbol"],
@@ -246,14 +270,22 @@ class AssistantAdvisorAgent(BaseAgent):
                 "t2": t2,
                 "rr": rr,
                 "qty": qty,
+                "qty_5x": max_5x_qty,
+                "leverage_x": lev,
+                "buying_power_inr": buying_power,
+                "est_profit_5x_inr": est_profit_5x,
+                "risk_5x_inr": risk_5x_inr,
                 "capital_used": round(qty * entry, 2),
                 "risk_inr": round(qty * actual_risk, 2),
-                "charges_inr": charges,
+                "charges_inr": charges_1pct,
+                "charges_5x_inr": charges_5x,
                 "cost_pct_of_profit": cost_pct,
                 "atr_14": round(atr, 2),
                 "atr_pct": round(atr_pct, 2),
                 "vol_surge": round(vol_surge, 2),
                 "rsi_14": round(rsi, 1),
+                "ml_prob": ml_prob,
+                "ml_regime": ml_regime,
                 "pivot": s.get("pivot"),
                 "r1": s.get("r1"),
                 "s1": s.get("s1"),
@@ -266,8 +298,8 @@ class AssistantAdvisorAgent(BaseAgent):
                 "rally_score": round(rally_score, 2),
             })
 
-        # Select top N highest single-day rally potential, then sort strictly ASCENDING by price
-        scored.sort(key=lambda x: (x["rally_score"], x["vol_surge"]), reverse=True)
+        # Select top N highest single-day 5x rally potential, then sort strictly ASCENDING by price
+        scored.sort(key=lambda x: (x["rally_score"], x["est_profit_5x_inr"]), reverse=True)
         top_picks = scored[: max(1, min(top_n, 8))]
         top_picks.sort(key=lambda x: x["ltp"])
         for i, p in enumerate(top_picks, 1):
@@ -280,34 +312,66 @@ class AssistantAdvisorAgent(BaseAgent):
         capital_inr: float,
         max_price: float = 500.0,
         detailed: bool = False,
+        leverage_x: float = 5.0,
     ) -> str:
-        """Concise iPhone push digest sorted ascending by stock price (expanded when asked)."""
+        """Concise iPhone push digest sorted ascending by stock price (with 5x MIS qty & AI/ML stats)."""
         if not picks:
             return f"NSE-QUANT 09:10 AM: No cash setups <= ₹{max_price:.0f} passed R:R >= 1:2 & Risk checks."
 
+        buying_power = capital_inr * max(1.0, leverage_x)
         lines = [
-            f"NSE-QUANT TOP INTRADAY PICKS (Cap ₹{capital_inr:,.0f} · <=₹{max_price:.0f} Asc)",
+            f"NSE-QUANT TOP PICKS (Cap ₹{capital_inr:,.0f} · {leverage_x:.0f}x BP ₹{buying_power:,.0f} · <=₹{max_price:.0f} Asc)",
             "Entry: Wait 09:20 IST after 09:15 gap check · Exit by 15:10 IST",
             "",
         ]
         for p in picks:
+            ml_tag = f" · 5m AI {p['ml_prob']}%" if p.get("ml_prob") else ""
             head = (
                 f"{p['rank']}. {p['symbol']} ₹{p['ltp']:.2f} | {p['direction']} | "
                 f"Entry ₹{p['entry']:.2f} | SL ₹{p['sl']:.2f} | "
-                f"T1 ₹{p['t1']:.2f} (1:{p['rr']}) | Qty {p['qty']} | Exit {p['exit_time']}"
+                f"T1 ₹{p['t1']:.2f} (1:{p['rr']}) | 5xQty {p.get('qty_5x', p['qty'])} (Est +₹{p.get('est_profit_5x_inr', 0):,.0f}){ml_tag} | Safe1%Qty {p['qty']}"
             )
             lines.append(head)
             if detailed:
                 lines.append(
-                    f"   Setup: {p['setup']} ({p['sector']}) · Move {p['pct_change']:+.2f}% · "
-                    f"RelVol {p['vol_surge']}x · ATR ₹{p['atr_14']} ({p['atr_pct']}%) · RSI {p['rsi_14']}\n"
-                    f"   T2 ₹{p['t2']:.2f} · Cash Used ₹{p['capital_used']:,.0f} · Max Risk ₹{p['risk_inr']:.0f} · "
-                    f"Charges ₹{p['charges_inr']:.2f} ({p['cost_pct_of_profit']}%)\n"
+                    f"   Setup: {p['setup']} ({p['sector']}) · RelVol {p['vol_surge']}x · ATR ₹{p['atr_14']} ({p['atr_pct']}%) · RSI {p['rsi_14']}\n"
+                    f"   T2 ₹{p['t2']:.2f} · 5x Risk ₹{p.get('risk_5x_inr', 0):,.0f} · 1% Risk ₹{p['risk_inr']:.0f} · "
+                    f"Charges(1%/5x) ₹{p['charges_inr']:.1f}/₹{p.get('charges_5x_inr', 0):.1f}\n"
                     f"   Rule: {p['invalidation']}"
                 )
         if not detailed:
             lines.append("")
-            lines.append("Ask MORE INFO <SYMBOL> or chat with the AI Bot for full Tech/SMC/News analysis.")
+            lines.append("Ask MORE INFO <SYMBOL> or chat with AI Bot for 5m AI/ML + Tech/SMC/Patterns.")
+        return "\n".join(lines)
+
+    def format_5m_telegram_pulse(
+        self,
+        picks: List[Dict[str, Any]],
+        active_analysis: Dict[str, Any],
+        capital_inr: float,
+        leverage_x: float = 5.0,
+    ) -> str:
+        """Continuous 5-minute AI/ML + Chart Pattern live Telegram update."""
+        a_sym = (active_analysis or {}).get("symbol") or "NSE"
+        aiml = (active_analysis or {}).get("aiml") or {}
+        pats = [p.get("name", "") for p in ((active_analysis or {}).get("patterns") or [])[:3]]
+        ts_ist = (active_analysis or {}).get("updated_ist") or datetime.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
+        bp = capital_inr * max(1.0, leverage_x)
+
+        lines = [
+            f"NSE-QUANT 5m LIVE AI/ML UPDATE ({ts_ist})",
+            f"Capital: ₹{capital_inr:,.0f} ({leverage_x:.0f}x Buying Power ₹{bp:,.0f})",
+            f"5m Focus [{a_sym}]: AI/ML={aiml.get('ml_direction', 'NEUTRAL')} {max(aiml.get('ml_bull_prob', 50), aiml.get('ml_bear_prob', 50)):.1f}% ({aiml.get('regime', 'SCAN')}) · Patterns={', '.join(pats) or 'Scanning'}",
+            "",
+            "Low-Price 5x Rally Setups (Asc):",
+        ]
+        for p in picks[:4]:
+            ml_txt = f"AI {p['ml_prob']}%" if p.get("ml_prob") else f"Conf {p['confidence']}%"
+            lines.append(
+                f"{p['rank']}. {p['symbol']} ₹{p['ltp']:.2f} {p['direction']} | E {p['entry']:.2f} SL {p['sl']:.2f} T1 {p['t1']:.2f} (1:{p['rr']}) | "
+                f"5xQty {p.get('qty_5x', p['qty'])} (+₹{p.get('est_profit_5x_inr', 0):,.0f}) · {ml_txt}"
+            )
+        lines.append("Exit all intraday positions before 15:10 IST. Decision-support only.")
         return "\n".join(lines)
 
     def _call_gemini(self, prompt_context: str, question: str, more_info: bool) -> Optional[str]:
@@ -590,7 +654,9 @@ class AssistantAdvisorAgent(BaseAgent):
         win_code, entry_ok, win_note = evaluate_nse_window(hhmm)
 
         stocks = (state.get("scanner") or {}).get("stocks") or []
-        picks = self.build_affordable_rally_picks(stocks, capital_inr=cap, max_price=max_px, top_n=5)
+        lev = float(capital_override and (state.get("daily_risk") or {}).get("leverage_x") or (state.get("daily_risk") or {}).get("leverage_x") or settings.trading.INTRADAY_LEVERAGE_X)
+        aiml_by_sym = {t["symbol"]: {"ml_bull_prob": t.get("ml_prob", 50.0), "ml_direction": t.get("ml_direction"), "regime": t.get("ml_regime")} for t in (state.get("trending_picks") or []) if t.get("ml_prob")}
+        picks = self.build_affordable_rally_picks(stocks, capital_inr=cap, max_price=max_px, top_n=5, leverage_x=lev, aiml_by_symbol=aiml_by_sym)
 
         analyzed_symbols: Dict[str, Dict[str, Any]] = {}
         valid_symbols: List[str] = []

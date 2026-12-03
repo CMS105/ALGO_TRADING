@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
   <title>NSE-QUANT // CASH EQUITY 3D NEURAL COCKPIT</title>
-  <link rel="stylesheet" href="/tokens.css?v=cyber7" />
-  <link rel="stylesheet" href="/styles.css?v=cyber7" />
+  <link rel="stylesheet" href="/tokens.css?v=cyber10" />
+  <link rel="stylesheet" href="/styles.css?v=cyber10" />
 </head>
 <body>
   <!-- Full-viewport 2D overlay canvas for live Bezier threads linking LIVE SIGNALS -> 3D WATCHLIST TOPOLOGY -->
@@ -143,16 +143,33 @@
         </div>
       </section>
 
-      <!-- ROW 1 LEFT: CAPITAL & RISK BUDGET (SINGLE SOURCE OF TRUTH) -->
+      <!-- ROW 1 LEFT: CAPITAL, 5X LEVERAGE & LOW-PRICE RALLY BUDGET -->
       <section class="card card-wallet">
         <div class="card-head">
-          <span class="card-title">CAPITAL &amp; RISK BUDGET</span>
-          <span class="mono-id" id="wallet-mode-label">NSE EQ · 1X CASH</span>
+          <span class="card-title">CAPITAL &amp; 5X MARGIN BUDGET</span>
+          <span class="mono-id" id="wallet-mode-label">NSE EQ · 5X MIS</span>
           <span class="badge badge-cyan" id="wallet-sim-badge">REAL DATA</span>
         </div>
-        <div class="wallet-pnl-row">
-          <div class="pnl-label">MAX 1% RISK PER SETUP</div>
-          <div class="pnl-value cyan" id="wallet-pnl">₹1,000.00</div>
+        <form id="wallet-cap-form" class="wallet-cap-form">
+          <label class="ai-num-lbl">CAP ₹ <input type="number" id="w-cap-input" value="100000" min="1000" step="500" aria-label="Enter Your Capital in INR" /></label>
+          <select id="w-lev-select" aria-label="Intraday Leverage Multiplier">
+            <option value="5" selected>5X MIS</option>
+            <option value="1">1X CASH</option>
+          </select>
+          <button type="submit" id="btn-w-apply" class="mini-btn cyan-btn">APPLY</button>
+        </form>
+        <div class="wallet-pnl-row wallet-bp-row">
+          <div>
+            <div class="pnl-label">MAX 1% RISK/SETUP</div>
+            <div class="pnl-value cyan" id="wallet-pnl">₹1,000.00</div>
+          </div>
+          <div style="text-align:right">
+            <div class="pnl-label">5X BUYING POWER</div>
+            <div class="pnl-value green" id="w-buying-power">₹5,00,000</div>
+          </div>
+        </div>
+        <div class="wallet-top5x-bar" id="w-top-5x-row" title="Click to open top 5x low-price rally stock chart">
+          <span class="mono-id">TOP 5X PICK: <strong class="green" id="w-top-5x-sym">SCANNING...</strong></span>
         </div>
         <div class="wallet-subgrid">
           <div><span class="sub-k">BASE CAPITAL</span><span class="sub-v" id="w-capital">₹1,00,000</span></div>
@@ -368,6 +385,7 @@
           <div><span class="sub-k">R:R · QTY</span><span class="sub-v" id="sig-rr">—</span></div>
           <div><span class="sub-k">FACTORS</span><span class="sub-v" id="sig-agree">—/6</span></div>
           <div><span class="sub-k">BROK+TAX</span><span class="sub-v amber" id="sig-cost">—</span></div>
+          <div><span class="sub-k">5M AI/ML PROB</span><span class="sub-v violet" id="sig-aiml">—</span></div>
         </div>
 
         <div class="chart-ticket-btns">
@@ -672,6 +690,8 @@
             </select>
             <input type="text" id="alert-msg" value="NSE Cash Assistant: Alert test from multi-agent cockpit." />
             <button type="submit" class="mini-btn cyan-btn">SEND ALERT</button>
+            <button type="button" id="btn-tg-pulse-now" class="mini-btn accent">PUSH 5M TG</button>
+            <button type="button" id="btn-tg-auto-toggle" class="mini-btn">AUTO 5M TG: ON</button>
           </form>
           <div class="mono-id hint-line" id="alert-channel-hint">Set NTFY_TOPIC (iPhone ntfy app), TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID, or WHATSAPP_PROVIDER=CALLMEBOT in .env.</div>
           <div class="alert-log-list" id="alerts-list">
@@ -844,6 +864,6 @@
     <button type="button" class="mob-btn" data-view="agents">AGENTS</button>
   </nav>
 
-  <script type="module" src="/app.js?v=cyber9"></script>
+  <script type="module" src="/app.js?v=cyber10"></script>
 </body>
 </html>

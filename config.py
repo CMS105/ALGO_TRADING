@@ -109,6 +109,7 @@ class TradingConfig:
     AUTO_EXECUTE: bool = False  # Hard guard: decision-support only, no auto-execution
     SEGMENT: str = "NSE_CASH_EQ"
     CAPITAL_INR: float = float(os.getenv("CAPITAL_INR", "100000"))
+    INTRADAY_LEVERAGE_X: float = float(os.getenv("INTRADAY_LEVERAGE_X", "5.0"))
     ASSISTANT_DEFAULT_CAPITAL_INR: float = float(os.getenv("ASSISTANT_DEFAULT_CAPITAL_INR", "10000"))
     MAX_AFFORDABLE_PICK_PRICE: float = float(os.getenv("MAX_AFFORDABLE_PICK_PRICE", "500"))
     MAX_RISK_PER_TRADE_PCT: float = float(os.getenv("MAX_RISK_PER_TRADE_PCT", "1.0"))
@@ -125,6 +126,7 @@ class TradingConfig:
 
     # Scheduler windows
     NEWS_POLL_SECONDS: int = 300            # Every 5 min, 24x7
+    TELEGRAM_PULSE_SECONDS: int = 300       # Continuous 5m AI/ML + Pattern Telegram update interval
     PLANNER_PREMARKET_IST: str = "08:30"
     DAILY_TOP_PICKS_IST: str = "09:10"      # Daily automated top intraday picks alert before open
     PLANNER_POSTMARKET_IST: str = "15:35"

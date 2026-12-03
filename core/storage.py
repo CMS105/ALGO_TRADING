@@ -166,6 +166,12 @@ class AssistantStorage:
                     updated_ist TEXT,
                     UNIQUE(trade_date, symbol)
                 );
+
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_ist TEXT NOT NULL
+                );
                 """
             )
             self.conn.commit()
@@ -648,3 +654,20 @@ class AssistantStorage:
                 (json.dumps(evts), status, now_ist_str(), trade_date, symbol),
             )
             self.conn.commit()
+
+    def set_setting(self, key: str, value: Any):
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_ist)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_ist = excluded.updated_ist
+                """,
+                (str(key), str(value), now_ist_str()),
+            )
+            self.conn.commit()
+
+    def get_setting(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        with self.lock:
+            row = self.conn.execute("SELECT value FROM app_settings WHERE key = ?", (str(key),)).fetchone()
+        return row["value"] if row else default

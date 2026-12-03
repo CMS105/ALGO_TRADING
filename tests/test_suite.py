@@ -352,14 +352,30 @@ def test_fastapi_endpoints():
     assert body["live_orders_enabled"] is False
     assert "risk_banner" in body
     assert len(body["agent_status"]) == 8
-    assert len(body["agents_directory"]) == 9
+    assert len(body["agents_directory"]) == 10
     assert all("currently_doing" in a and "inputs" in a and "outputs" in a for a in body["agents_directory"])
 
     r_ag = client.get("/api/agents")
     assert r_ag.status_code == 200
     assert r_ag.json()["ok"] is True
-    assert len(r_ag.json()["agents"]) == 9
-    assert "assistant_agent" in {a["agent_name"] for a in r_ag.json()["agents"]}
+    assert len(r_ag.json()["agents"]) == 10
+    ag_names = {a["agent_name"] for a in r_ag.json()["agents"]}
+    assert "assistant_agent" in ag_names and "aiml_agent" in ag_names
+
+    # Editable capital + 5x leverage endpoint & 5m Telegram pulse endpoint
+    r_cap = client.post("/api/capital", json={"capital_inr": 10000.0, "leverage_x": 5.0})
+    assert r_cap.status_code == 200
+    assert r_cap.json()["ok"] is True
+    assert r_cap.json()["profile"]["buying_power_inr"] == 50000.0
+
+    r_pulse = client.post("/api/alerts/pulse-now")
+    assert r_pulse.status_code == 200
+    assert r_pulse.json()["ok"] is True and "5m" in r_pulse.json()["message"]
+
+    r_tg_off = client.post("/api/alerts/telegram-auto", json={"enabled": False})
+    assert r_tg_off.status_code == 200 and r_tg_off.json()["telegram_live_enabled"] is False
+    client.post("/api/alerts/telegram-auto", json={"enabled": True})
+    client.post("/api/capital", json={"capital_inr": 100000.0, "leverage_x": 5.0})
 
     r_tr = client.get("/api/trending")
     assert r_tr.status_code == 200
@@ -510,3 +526,18 @@ def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):
         {"scanner": {"stocks": sample_stocks}, "trending_picks": trending, "news": [], "updated_ist": "10:15 IST"},
     )
     assert ans_sec["intent"] == "screener" and "Strongest Sectors:" in ans_sec["answer"]
+
+    # 5x leverage buying power + 5m AI/ML predictor test
+    from agents.aiml_agent import AimlPredictorAgent
+
+    picks_5x = adv.build_affordable_rally_picks(sample_stocks, capital_inr=10_000.0, max_price=500.0, top_n=5, leverage_x=5.0)
+    assert picks_5x[0]["buying_power_inr"] == 50_000.0
+    assert picks_5x[0]["qty_5x"] >= picks_5x[0]["qty"]
+    assert picks_5x[0]["est_profit_5x_inr"] > 0
+
+    df_ml = _make_synthetic_ohlcv(bars=120, trend=0.45, start_price=150.0)
+    ml_agent = AimlPredictorAgent(tmp_storage)
+    ml_res = ml_agent.predict_5m("SUZLON", df_ml)
+    assert ml_res.data["bars_trained"] > 50
+    assert 10.0 <= ml_res.data["ml_bull_prob"] <= 90.0
+    assert ml_res.data["ml_direction"] in ("LONG", "SHORT", "NEUTRAL")

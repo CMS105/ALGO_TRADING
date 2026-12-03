@@ -24,6 +24,7 @@ from adapters.alert_adapter import AlertDispatcher
 from adapters.public_scraper_adapter import NSEPublicScraperAdapter
 from adapters.rss_news_adapter import RSSNewsAdapter
 from adapters.yfinance_adapter import YFinanceMarketAdapter
+from agents.aiml_agent import AimlPredictorAgent
 from agents.assistant_agent import AssistantAdvisorAgent
 from agents.backtest_agent import BacktestAgent
 from agents.confluence_agent import ConfluenceAgent
@@ -68,6 +69,7 @@ class MultiAgentOrchestrator:
             self.news_agent, self.tech_agent, self.pattern_agent, self.smc_agent, self.risk_agent, self.storage
         )
         self.backtest_agent = BacktestAgent(self.market_adapter, self.storage)
+        self.aiml_agent = AimlPredictorAgent(self.storage)
         self.assistant = AssistantAdvisorAgent(self.storage)
 
         self.lock = threading.Lock()
@@ -81,6 +83,9 @@ class MultiAgentOrchestrator:
         self.scanner_updated_ist: Optional[str] = None
         self.scanner_last_refresh_ts: float = 0.0
         self.news_last_refresh_ts: float = 0.0
+        self.last_tg_pulse_ts: float = 0.0
+        self.last_tg_pulse_ist: Optional[str] = None
+        self.last_tg_top_sig: str = ""
         self.scanner_error: Optional[str] = None
         self.latest_quotes: Dict[str, Dict[str, Any]] = {}
         self.last_planner_slot: str = ""
@@ -448,6 +453,7 @@ class MultiAgentOrchestrator:
                 self.refresh_trending_picks(max_picks=6, deep_analyze_count=3)
                 self.analyze_symbol(self.active_symbol, timeframe=self.active_timeframe, enforce_time_rules=True, prefer_cache=False)
                 self.monitor_active_picks_for_termination(now_ist=now_ist)
+                self.push_5m_telegram_update(force=False, now_ist=now_ist)
                 self.broadcast_state()
             except Exception as exc:
                 logger.warning(f"Planner/market loop warning: {exc}")
@@ -502,6 +508,7 @@ class MultiAgentOrchestrator:
                 rr = round(abs(t1 - entry) / max(0.05, abs(entry - sl)), 2)
 
             conf = int((cached or {}).get("confidence") or min(88, max(50, int(45 + float(s.get("priority_score") or 20) * 0.45))))
+            aiml = (cached or {}).get("aiml") or {}
             picks.append({
                 "rank": idx,
                 "symbol": sym,
@@ -519,8 +526,11 @@ class MultiAgentOrchestrator:
                 "t2": round(t2, 2),
                 "rr": rr,
                 "confidence": conf,
+                "ml_prob": round(max(float(aiml.get("ml_bull_prob") or 50.0), float(aiml.get("ml_bear_prob") or 50.0)), 1) if aiml else None,
+                "ml_direction": aiml.get("ml_direction"),
+                "ml_regime": aiml.get("regime"),
                 "agreeing_factors": int(dec.get("agreeing_factors") or 0),
-                "qty_shares": int(dec.get("qty_shares") or max(1, int(settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR // max(1.0, entry)))),
+                "qty_shares": int(dec.get("qty_shares") or max(1, int(self.get_user_capital_profile()["buying_power_inr"] // max(1.0, entry)))),
                 "news_hits": int(s.get("_news_hits") or 0),
                 "catalyst": s.get("_catalyst") or "",
                 "analyzed": bool(cached),
@@ -633,6 +643,7 @@ class MultiAgentOrchestrator:
             candles_out = []
             ind_series: Dict[str, Any] = {}
             tf_metrics = analyze_timeframe(chart_df)
+            aiml_res = self.aiml_agent.predict_5m(sym, df_5m if not df_5m.empty else chart_df)
             smc_chart = self.smc_agent.analyze_df(
                 sym, chart_df, pdh=tf_metrics.get("pdh", 0.0), pdl=tf_metrics.get("pdl", 0.0)
             )
@@ -700,7 +711,8 @@ class MultiAgentOrchestrator:
                 "decision": d,
                 "confidence": conf_res.confidence,
                 "summary": conf_res.summary,
-                "reasons": conf_res.reasons,
+                "reasons": conf_res.reasons + aiml_res.reasons[:1],
+                "aiml": aiml_res.data,
                 "candles": candles_out,
                 "indicators": tf_metrics,
                 "series": ind_series,
@@ -738,8 +750,40 @@ class MultiAgentOrchestrator:
                 "swings": [],
             }
 
+    def get_user_capital_profile(self) -> Dict[str, Any]:
+        cap_s = self.storage.get_setting("user_capital_inr")
+        lev_s = self.storage.get_setting("user_leverage_x")
+        tg_s = self.storage.get_setting("telegram_live_enabled", "true")
+        cap = float(cap_s) if cap_s is not None else float(settings.trading.CAPITAL_INR)
+        lev = max(1.0, min(5.0, float(lev_s) if lev_s is not None else float(settings.trading.INTRADAY_LEVERAGE_X)))
+        buying_power = round(cap * lev, 2)
+        return {
+            "capital_inr": round(cap, 2),
+            "leverage_x": lev,
+            "buying_power_inr": buying_power,
+            "telegram_live_enabled": str(tg_s).lower() == "true",
+        }
+
+    def set_user_capital_profile(self, capital_inr: float, leverage_x: float = 5.0) -> Dict[str, Any]:
+        cap = max(1000.0, float(capital_inr))
+        lev = max(1.0, min(5.0, float(leverage_x)))
+        self.storage.set_setting("user_capital_inr", str(cap))
+        self.storage.set_setting("user_leverage_x", str(lev))
+        self.risk_agent.capital_inr = cap
+        self.refresh_trending_picks(max_picks=6, deep_analyze_count=0)
+        self.broadcast_state()
+        return self.get_user_capital_profile()
+
+    def set_telegram_auto(self, enabled: bool) -> Dict[str, Any]:
+        self.storage.set_setting("telegram_live_enabled", "true" if enabled else "false")
+        self.broadcast_state()
+        return {"ok": True, "telegram_live_enabled": enabled}
+
     def _compute_real_daily_risk(self) -> Dict[str, Any]:
-        cap = float(settings.trading.CAPITAL_INR)
+        prof = self.get_user_capital_profile()
+        cap = float(prof["capital_inr"])
+        lev = float(prof["leverage_x"])
+        buying_power = float(prof["buying_power_inr"])
         max_risk_pct = float(settings.trading.MAX_RISK_PER_TRADE_PCT)
         risk_budget = round(cap * (max_risk_pct / 100.0), 2)
         loss_cap = -round(cap * (float(settings.trading.DAILY_LOSS_CAP_PCT) / 100.0), 2)
@@ -760,7 +804,9 @@ class MultiAgentOrchestrator:
         realized_inr = round(realized_r_today * risk_budget, 2) if realized_r_today else 0.0
         return {
             "capital_inr": cap,
-            "available_capital_inr": cap,
+            "leverage_x": lev,
+            "buying_power_inr": buying_power,
+            "available_capital_inr": buying_power,
             "max_risk_per_trade_pct": max_risk_pct,
             "risk_budget_per_trade_inr": risk_budget,
             "daily_loss_cap_inr": loss_cap,
@@ -772,6 +818,8 @@ class MultiAgentOrchestrator:
             "wins": wins,
             "losses": losses,
             "signals_total": len(journal),
+            "telegram_live_enabled": prof["telegram_live_enabled"],
+            "last_telegram_pulse_ist": self.last_tg_pulse_ist,
             "trading_mode": settings.trading.TRADING_MODE,
             "live_orders_enabled": settings.trading.ALLOW_LIVE_ORDERS,
         }
@@ -816,36 +864,84 @@ class MultiAgentOrchestrator:
             "live_orders_enabled": daily_stats.get("live_orders_enabled", False),
         }
 
+    def _aiml_snapshot_map(self) -> Dict[str, Dict[str, Any]]:
+        with self.lock:
+            return {
+                sym: dict(bundle.get("aiml") or {})
+                for sym, bundle in self.analysis_cache.items()
+                if bundle.get("aiml")
+            }
+
     def get_daily_affordable_picks(
         self,
         capital_inr: Optional[float] = None,
         max_price: Optional[float] = None,
+        leverage_x: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
         if not self.scanner_stocks:
             self.refresh_cash_scanner(force=True)
+        prof = self.get_user_capital_profile()
+        cap = float(capital_inr or prof["capital_inr"])
+        lev = float(leverage_x or prof["leverage_x"])
         return self.assistant.build_affordable_rally_picks(
             self.scanner_stocks,
-            capital_inr=capital_inr or settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR,
+            capital_inr=cap,
             max_price=max_price or settings.trading.MAX_AFFORDABLE_PICK_PRICE,
             top_n=5,
+            leverage_x=lev,
+            aiml_by_symbol=self._aiml_snapshot_map(),
         )
+
+    def push_5m_telegram_update(self, force: bool = False, now_ist: Optional[datetime.datetime] = None) -> Dict[str, Any]:
+        """Pushes continuous 5m AI/ML + Pattern + 5x Rally picks to Telegram every 5 minutes or on force."""
+        prof = self.get_user_capital_profile()
+        if not force and not prof["telegram_live_enabled"]:
+            return {"ok": False, "skipped": True, "reason": "Telegram auto-pulse paused"}
+        dt = now_ist or datetime.datetime.now(IST)
+        hhmm = dt.strftime("%H:%M")
+        market_open = dt.weekday() < 5 and ("09:15" <= hhmm <= "15:30")
+        now_ts = time.time()
+        due_interval = (now_ts - self.last_tg_pulse_ts) >= float(settings.trading.TELEGRAM_PULSE_SECONDS)
+        if not force and (not market_open or not due_interval):
+            return {"ok": False, "skipped": True, "reason": "Outside 5m market interval"}
+
+        picks = self.get_daily_affordable_picks(capital_inr=prof["capital_inr"], leverage_x=prof["leverage_x"])
+        msg = self.assistant.format_5m_telegram_pulse(
+            picks=picks,
+            active_analysis=self.latest_analysis,
+            capital_inr=prof["capital_inr"],
+            leverage_x=prof["leverage_x"],
+        )
+        channels = ["TELEGRAM", "NTFY"] if force else ["TELEGRAM"]
+        outcomes = self.alerts.broadcast(
+            msg,
+            symbol="5M_AI_PULSE",
+            channels=channels,
+            title="NSE-QUANT 5m AI/ML Update",
+            priority="default",
+        )
+        self.last_tg_pulse_ts = now_ts
+        self.last_tg_pulse_ist = now_ist_str()
+        return {"ok": True, "message": msg, "outcomes": outcomes, "sent_ist": self.last_tg_pulse_ist}
 
     def send_daily_0910_alert(
         self,
         capital_inr: Optional[float] = None,
         max_price: Optional[float] = None,
     ) -> Dict[str, Any]:
-        cap = float(capital_inr or settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR)
+        prof = self.get_user_capital_profile()
+        cap = float(capital_inr or prof["capital_inr"])
+        lev = float(prof["leverage_x"])
         max_px = float(max_price or settings.trading.MAX_AFFORDABLE_PICK_PRICE)
-        picks = self.get_daily_affordable_picks(capital_inr=cap, max_price=max_px)
+        picks = self.get_daily_affordable_picks(capital_inr=cap, max_price=max_px, leverage_x=lev)
         today_str = datetime.datetime.now(IST).strftime("%Y-%m-%d")
         if picks:
             self.storage.upsert_monitored_picks(today_str, picks)
-        msg = self.assistant.format_daily_0910_alert(picks, capital_inr=cap, max_price=max_px, detailed=False)
+        msg = self.assistant.format_daily_0910_alert(picks, capital_inr=cap, max_price=max_px, detailed=False, leverage_x=lev)
         outcomes = self.alerts.broadcast(
             msg,
             symbol="0910_PICKS",
-            title=f"NSE-QUANT 09:10 AM Top Picks (<=₹{max_px:.0f})",
+            title=f"NSE-QUANT 09:10 AM 5x Top Picks (<=₹{max_px:.0f})",
             priority="high",
         )
         return {"ok": True, "picks": picks, "message": msg, "outcomes": outcomes}
@@ -1001,9 +1097,11 @@ class MultiAgentOrchestrator:
         daily_risk = self._compute_real_daily_risk()
         daily_picks = self.assistant.build_affordable_rally_picks(
             scanner,
-            capital_inr=settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR,
+            capital_inr=daily_risk["capital_inr"],
             max_price=settings.trading.MAX_AFFORDABLE_PICK_PRICE,
             top_n=5,
+            leverage_x=daily_risk["leverage_x"],
+            aiml_by_symbol=self._aiml_snapshot_map(),
         )
         news_rows = self.storage.get_recent_news(limit=40)
         scoreboard = self.storage.get_strategy_stats()
@@ -1210,13 +1308,34 @@ class MultiAgentOrchestrator:
             "role": "09:10 IST <=₹500 Ascending Selector, Gemini 4 / Quant Q&A & TERMINATE NOW Push Monitor",
             "data_sources": f"{ai_model} + Live Scanner + ntfy iPhone Push + Telegram Bot",
             "currently_doing": f"Watching {len(monitored)} active picks for 09:15 gap fail, SL breach, +1R, T1 & 15:10 exit; serving iPhone/Telegram Q&A.",
-            "inputs": {"Default Capital": f"₹{settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR:,.0f}", "Price Ceiling": f"<= ₹{settings.trading.MAX_AFFORDABLE_PICK_PRICE:.0f}", "Daily Auto-Push": f"{settings.trading.DAILY_TOP_PICKS_IST} IST"},
+            "inputs": {"Active Capital": f"₹{daily_risk['capital_inr']:,.0f} ({daily_risk.get('leverage_x', 5.0):.0f}x BP ₹{daily_risk.get('buying_power_inr', daily_risk['capital_inr']):,.0f})", "Price Ceiling": f"<= ₹{settings.trading.MAX_AFFORDABLE_PICK_PRICE:.0f}", "Daily Auto-Push": f"{settings.trading.DAILY_TOP_PICKS_IST} IST"},
             "outputs": {
                 "Top Pick #1": f"{daily_picks[0]['symbol']} ₹{daily_picks[0]['ltp']} ({daily_picks[0]['direction']})" if daily_picks else "Waiting scanner",
                 "Monitored Picks": len(monitored),
                 "Push Channels": f"ntfy:{'ON' if alert_channels.get('ntfy_configured') else 'OFF'} · TG:{'ON' if alert_channels.get('telegram_configured') else 'OFF'}",
             },
             "action": {"id": "open_ai_bot", "label": "OPEN AI BOT"},
+        })
+
+        aiml_data = a_obj.get("aiml") or {}
+        directory.append({
+            "agent_name": "aiml_agent",
+            "label": "10. AI/ML 5m Quant Predictor",
+            "state": "RUNNING" if aiml_data.get("bars_trained", 0) > 0 else "IDLE",
+            "last_run_ist": self.scanner_updated_ist or now_ist_str(),
+            "confidence": int(max(aiml_data.get("ml_bull_prob", 50.0), aiml_data.get("ml_bear_prob", 50.0))) if aiml_data else None,
+            "last_error": None,
+            "summary": f"{active_sym} 5m ML {aiml_data.get('ml_direction', 'NEUTRAL')} · {aiml_data.get('regime', 'CALIBRATING')}",
+            "role": "Walk-Forward 5m Ridge/Logistic Rally Predictor, Volatility Squeeze & Continuous Telegram Streamer",
+            "data_sources": "Live 5m OHLCV Feature Matrix (VWAP Z, EMA9/21, RSI, Mom3/6, RelVol, Body, ATR Squeeze)",
+            "currently_doing": f"Continuously training & scoring 5m candles on {active_sym} + top trending stocks and pulsing Telegram updates every 5m.",
+            "inputs": {"Symbol": active_sym, "5m Bars Trained": aiml_data.get("bars_trained", 0), "Auto 5m Telegram": "ON" if daily_risk.get("telegram_live_enabled") else "PAUSED"},
+            "outputs": {
+                "5m ML Direction": f"{aiml_data.get('ml_direction', '—')} (Bull {aiml_data.get('ml_bull_prob', 50)}%)",
+                "WF Validation Acc": f"{aiml_data['val_accuracy_pct']}%" if aiml_data.get("val_accuracy_pct") is not None else "—",
+                "Regime / Exp 15m": f"{aiml_data.get('regime', '—')} (±{aiml_data.get('expected_15m_pct', 0)}%)",
+            },
+            "action": {"id": "analyze_active", "label": "RUN 5M AI/ML NOW"},
         })
         return directory
 

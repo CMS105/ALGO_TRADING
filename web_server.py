@@ -83,6 +83,15 @@ class AlertTestRequest(BaseModel):
     priority: str = "default"
 
 
+class CapitalConfigRequest(BaseModel):
+    capital_inr: float
+    leverage_x: float = 5.0
+
+
+class TelegramAutoRequest(BaseModel):
+    enabled: bool = True
+
+
 class AssistantChatRequest(BaseModel):
     question: str
     capital_inr: Optional[float] = None
@@ -300,6 +309,25 @@ def send_alert(req: AlertTestRequest):
     )
     ORCH.broadcast_state()
     return {"ok": True, "outcomes": outcomes, "alerts": ORCH.storage.get_alerts(limit=25), "state": ORCH.get_dashboard_state()}
+
+
+@app.post("/api/capital")
+def update_user_capital(req: CapitalConfigRequest):
+    prof = ORCH.set_user_capital_profile(req.capital_inr, req.leverage_x)
+    return {"ok": True, "profile": prof, "state": ORCH.get_dashboard_state()}
+
+
+@app.post("/api/alerts/pulse-now")
+def trigger_5m_telegram_pulse():
+    res = ORCH.push_5m_telegram_update(force=True)
+    ORCH.broadcast_state()
+    return {**res, "state": ORCH.get_dashboard_state()}
+
+
+@app.post("/api/alerts/telegram-auto")
+def toggle_telegram_auto(req: TelegramAutoRequest):
+    res = ORCH.set_telegram_auto(req.enabled)
+    return {**res, "state": ORCH.get_dashboard_state()}
 
 
 @app.get("/api/assistant/daily-picks")
