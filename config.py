@@ -147,7 +147,28 @@ class AlertConfig:
     RENDER_PUBLIC_URL: str = os.getenv("RENDER_EXTERNAL_URL", os.getenv("RENDER_PUBLIC_URL", ""))
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "")
+    TELEGRAM_CHAT_ID2: str = os.getenv("TELEGRAM_CHAT_ID2", os.getenv("TELEGRAM_CHAT_ID_2", ""))
+    TELEGRAM_CHAT_ID3: str = os.getenv("TELEGRAM_CHAT_ID3", os.getenv("TELEGRAM_CHAT_ID_3", ""))
+    TELEGRAM_CHAT_IDS: str = os.getenv("TELEGRAM_CHAT_IDS", "")
     WHATSAPP_PROVIDER: str = os.getenv("WHATSAPP_PROVIDER", "NONE")  # NONE | CALLMEBOT | META_CLOUD
+
+    def all_telegram_chat_ids(self) -> List[str]:
+        """Collect all configured Telegram chat IDs (primary, comma-separated, TELEGRAM_CHAT_ID2/3, etc.)."""
+        raw_parts = [
+            self.TELEGRAM_CHAT_ID,
+            self.TELEGRAM_CHAT_ID2,
+            self.TELEGRAM_CHAT_ID3,
+            self.TELEGRAM_CHAT_IDS,
+        ]
+        out: List[str] = []
+        seen = set()
+        for chunk in raw_parts:
+            for item in str(chunk or "").replace(";", ",").replace(" ", ",").split(","):
+                cid = item.strip()
+                if cid and cid not in seen:
+                    seen.add(cid)
+                    out.append(cid)
+        return out
     WHATSAPP_PHONE: str = os.getenv("WHATSAPP_PHONE", "")
     WHATSAPP_API_KEY: str = os.getenv("WHATSAPP_API_KEY", "")
     WHATSAPP_CLOUD_TOKEN: str = os.getenv("WHATSAPP_CLOUD_TOKEN", "")

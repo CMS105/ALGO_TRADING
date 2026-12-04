@@ -642,3 +642,20 @@ def test_alert_adapters_telegram_plain_ntfy_cooldown_and_gemini_timeout(tmp_stor
     assert seen_client_opts["http_options"]["retry_options"]["attempts"] == 1
     assert seen_create_kwargs["timeout"] == 7.5
     monkeypatch.setattr(settings.ai, "GEMINI_API_KEY", "")
+
+    # 5. Multi-recipient Telegram delivery (TELEGRAM_CHAT_ID + TELEGRAM_CHAT_ID2)
+    sent_chat_ids = []
+
+    def fake_tg_multi(url, json=None, timeout=None):
+        sent_chat_ids.append(json["chat_id"])
+        return MagicMock(status_code=200, json=lambda: {"ok": True}, text="{}")
+
+    monkeypatch.setattr("adapters.alert_adapter.requests.post", fake_tg_multi)
+    multi_disp = AlertDispatcher(
+        AlertConfig(TELEGRAM_BOT_TOKEN="tok123", TELEGRAM_CHAT_ID="999", TELEGRAM_CHAT_ID2="9018408336"),
+        tmp_storage,
+    )
+    assert multi_disp.channel_status()["telegram_recipients"] == 2
+    res_multi = multi_disp.telegram.send_message("Multi alert test", symbol="TEST")
+    assert res_multi["delivered"] is True and "2 recipients" in res_multi["note"]
+    assert sent_chat_ids == ["999", "9018408336"]

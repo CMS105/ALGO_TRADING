@@ -1243,7 +1243,8 @@ class UnifiedCockpitApp {
     const hintEl = $("alert-channel-hint");
     if (hintEl) {
       const ntfyTxt = channels.ntfy_configured ? `iPhone ntfy: ${channels.ntfy_topic}` : "iPhone ntfy: set NTFY_TOPIC";
-      const tgTxt = channels.telegram_configured ? "Telegram: READY" : "Telegram: unset";
+      const tgCount = Number(channels.telegram_recipients || 0);
+      const tgTxt = channels.telegram_configured ? (tgCount > 1 ? `Telegram: READY (${tgCount} chats)` : "Telegram: READY") : "Telegram: unset";
       hintEl.textContent = `${ntfyTxt} · ${tgTxt}`;
     }
     $("alerts-list").innerHTML = alerts.length

@@ -96,40 +96,62 @@ class TelegramAlertAdapter(AlertAdapter):
         self.cfg = cfg
         self.storage = storage
 
+    def _chat_ids(self) -> list[str]:
+        if hasattr(self.cfg, "all_telegram_chat_ids"):
+            return self.cfg.all_telegram_chat_ids()
+        raw = [getattr(self.cfg, k, "") for k in ("TELEGRAM_CHAT_ID", "TELEGRAM_CHAT_ID2", "TELEGRAM_CHAT_ID3", "TELEGRAM_CHAT_IDS")]
+        out, seen = [], set()
+        for chunk in raw:
+            for item in str(chunk or "").replace(";", ",").replace(" ", ",").split(","):
+                cid = item.strip()
+                if cid and cid not in seen:
+                    seen.add(cid)
+                    out.append(cid)
+        return out
+
     def send_message(self, text: str, symbol: str = "") -> Dict[str, Any]:
         token = self.cfg.TELEGRAM_BOT_TOKEN.strip()
-        chat_id = self.cfg.TELEGRAM_CHAT_ID.strip()
-        if not token or not chat_id:
+        chat_ids = self._chat_ids()
+        if not token or not chat_ids:
             note = "Telegram credentials not configured (.env TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID); logged locally."
             if self.storage:
                 self.storage.log_alert("TELEGRAM", symbol, text, False, note)
             return {"ok": True, "delivered": False, "channel": "TELEGRAM", "note": note}
 
-        try:
-            url = f"https://api.telegram.org/bot{token}/sendMessage"
-            # Send plain UTF-8 text: legacy Markdown rejects underscores (RANGE_MEAN_REVERT) & brackets with HTTP 400
-            resp = requests.post(url, json={"chat_id": chat_id, "text": text[:4096]}, timeout=6)
-            ok = resp.status_code == 200
-            desc = ""
+        url = f"https://api.telegram.org/bot{token}/sendMessage"
+        sent_to: list[str] = []
+        errors: list[str] = []
+        payload_text = text[:4096]
+        for cid in chat_ids:
+            try:
+                # Send plain UTF-8 text: legacy Markdown rejects underscores & brackets with HTTP 400
+                resp = requests.post(url, json={"chat_id": cid, "text": payload_text}, timeout=6)
+                if resp.status_code == 200:
+                    sent_to.append(cid)
+                else:
+                    desc = ""
+                    try:
+                        desc = str((resp.json() or {}).get("description") or "").strip()
+                    except Exception:
+                        desc = (resp.text or "").strip()[:100]
+                    errors.append(f"HTTP {resp.status_code}" + (f": {desc}" if desc else ""))
+            except Exception as exc:
+                errors.append(f"error: {exc}")
+
+        ok = len(sent_to) > 0
+        total = len(chat_ids)
+        if len(sent_to) == total:
+            note = "Sent via Telegram Bot API" if total == 1 else f"Sent via Telegram Bot API ({total} recipients)"
+        elif sent_to:
+            note = f"Sent to {len(sent_to)}/{total} Telegram chats ({'; '.join(errors)})"
+        else:
+            note = f"Telegram {errors[0]}" if total == 1 and errors else f"Telegram failed ({'; '.join(errors)})"
             if not ok:
-                try:
-                    desc = str((resp.json() or {}).get("description") or "").strip()
-                except Exception:
-                    desc = (resp.text or "").strip()[:100]
-            note = (
-                "Sent via Telegram Bot API"
-                if ok
-                else (f"Telegram HTTP {resp.status_code}: {desc}" if desc else f"Telegram HTTP {resp.status_code}")
-            )
-            if self.storage:
-                self.storage.log_alert("TELEGRAM", symbol, text, ok, note)
-            return {"ok": ok, "delivered": ok, "channel": "TELEGRAM", "note": note}
-        except Exception as exc:
-            note = f"Telegram error: {exc}"
-            logger.warning(note)
-            if self.storage:
-                self.storage.log_alert("TELEGRAM", symbol, text, False, note)
-            return {"ok": False, "delivered": False, "channel": "TELEGRAM", "note": note}
+                logger.warning(note)
+
+        if self.storage:
+            self.storage.log_alert("TELEGRAM", symbol, text, ok, note)
+        return {"ok": ok, "delivered": ok, "channel": "TELEGRAM", "note": note}
 
 
 class WhatsAppAlertAdapter(AlertAdapter):
@@ -196,10 +218,12 @@ class AlertDispatcher:
         self._bot_running = False
 
     def channel_status(self) -> Dict[str, Any]:
+        tg_ids = self.telegram._chat_ids()
         return {
             "ntfy_configured": bool((self.cfg.NTFY_TOPIC or "").strip()),
             "ntfy_topic": (self.cfg.NTFY_TOPIC or "").strip() or None,
-            "telegram_configured": bool((self.cfg.TELEGRAM_BOT_TOKEN or "").strip() and (self.cfg.TELEGRAM_CHAT_ID or "").strip()),
+            "telegram_configured": bool((self.cfg.TELEGRAM_BOT_TOKEN or "").strip() and tg_ids),
+            "telegram_recipients": len(tg_ids),
             "whatsapp_configured": False,
         }
 
@@ -241,7 +265,7 @@ class AlertDispatcher:
 
         def _poll_loop():
             offset = 0
-            allowed_chat = (self.cfg.TELEGRAM_CHAT_ID or "").strip()
+            allowed_chats = set(self.telegram._chat_ids())
             base_url = f"https://api.telegram.org/bot{token}"
             while self._bot_running:
                 try:
@@ -264,7 +288,7 @@ class AlertDispatcher:
                         txt = (msg.get("text") or "").strip()
                         if not txt or not chat_id:
                             continue
-                        if allowed_chat and chat_id != allowed_chat:
+                        if allowed_chats and chat_id not in allowed_chats:
                             continue
                         try:
                             reply = query_handler(txt)
