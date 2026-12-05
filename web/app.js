@@ -61,7 +61,60 @@ class UnifiedCockpitApp {
     this._bindJournalControls();
     this._bindAgentsView();
     this._bindAssistantDrawer();
+    this._initMagneticHapticsAndBurst();
     this._connectStream();
+  }
+
+  _initMagneticHapticsAndBurst() {
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    const finePointer = window.matchMedia?.("(pointer: fine)")?.matches;
+    const selector = ".mini-btn, .ctrl-btn, .view-btn, .mob-btn, .f-pill, .nav-tab";
+
+    if (!reduced && finePointer) {
+      document.addEventListener("pointermove", (e) => {
+        const btn = e.target?.closest?.(selector);
+        document.querySelectorAll(`${selector}[data-mag]`).forEach((el) => {
+          if (el !== btn) {
+            el.style.transform = "";
+            el.removeAttribute("data-mag");
+          }
+        });
+        if (!btn || btn.disabled) return;
+        const rect = btn.getBoundingClientRect();
+        const dx = Math.max(-4, Math.min(4, ((e.clientX - (rect.left + rect.width / 2)) / Math.max(1, rect.width / 2)) * 3.5));
+        const dy = Math.max(-3, Math.min(3, ((e.clientY - (rect.top + rect.height / 2)) / Math.max(1, rect.height / 2)) * 3.0));
+        btn.setAttribute("data-mag", "1");
+        btn.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+      }, { passive: true });
+    }
+
+    document.addEventListener("click", (e) => {
+      const btn = e.target?.closest?.(selector);
+      if (!btn || btn.disabled) return;
+      if (typeof navigator.vibrate === "function") {
+        try { navigator.vibrate(12); } catch (_) {}
+      }
+      if (reduced) return;
+      btn.classList.add("is-pressed");
+      setTimeout(() => btn.classList.remove("is-pressed"), 115);
+
+      const cx = e.clientX || (btn.getBoundingClientRect().left + btn.getBoundingClientRect().width / 2);
+      const cy = e.clientY || (btn.getBoundingClientRect().top + btn.getBoundingClientRect().height / 2);
+      const colors = ["#22d3ee", "#10f59d", "#38bdf8", "#facc15"];
+      for (let i = 0; i < 6; i++) {
+        const dot = document.createElement("span");
+        dot.className = "ux-burst-spark";
+        const ang = (Math.PI * 2 * i) / 6 + (Math.random() * 0.35 - 0.17);
+        const dist = 14 + Math.random() * 12;
+        dot.style.left = `${cx}px`;
+        dot.style.top = `${cy}px`;
+        dot.style.background = colors[i % colors.length];
+        dot.style.setProperty("--dx", `${(Math.cos(ang) * dist).toFixed(1)}px`);
+        dot.style.setProperty("--dy", `${(Math.sin(ang) * dist).toFixed(1)}px`);
+        document.body.appendChild(dot);
+        setTimeout(() => dot.remove(), 440);
+      }
+    });
   }
 
   _switchView(view) {
@@ -162,7 +215,7 @@ class UnifiedCockpitApp {
       });
     });
 
-    ["chk-vwap", "chk-bb-st", "chk-pivots", "chk-smc", "chk-patterns", "chk-vp"].forEach((id) => {
+    ["chk-vwap", "chk-ma200", "chk-fib", "chk-bb-st", "chk-pivots", "chk-smc", "chk-patterns", "chk-vp"].forEach((id) => {
       $(id).addEventListener("change", () => this._drawFullChart());
     });
 
@@ -784,21 +837,31 @@ class UnifiedCockpitApp {
       $("chart-error-box").classList.add("hidden");
     }
 
-    // Indicator Strip
+    // Indicator Strip (includes MA 20/200 posture, Fibonacci Golden Ratio zone & Market Phase ETA)
     const vp = ind.volume_profile || {};
+    const ma = analysis.ma20_200 || ind.ma20_200 || {};
+    const fib = analysis.fibonacci || ind.fibonacci || {};
+    const ph = analysis.market_phase || ind.market_phase || {};
+    const maTxt = ma.available
+      ? `MA20 ₹${ma.ma20} (${ma.ma20_posture}) / MA200 ₹${ma.ma200} (${ma.ma200_posture}) · ${ma.posture_valid ? "VALID" : "STEEP"}`
+      : (ind.ma20 ? `MA20 ₹${ind.ma20}` : "Warming <200 bars");
+    const fibTxt = fib.levels
+      ? `${fib.nearest_level} ₹${fib.nearest_price} (GP ₹${fib.golden_pocket?.[0]}–${fib.golden_pocket?.[1]})`
+      : "—";
+    const phTxt = ph.expected_change
+      ? `${ph.expected_change} · ${ph.expected_time_ist || "Live"}`
+      : "—";
     $("indicator-strip").innerHTML = ind.ltp
       ? `
         <span>LTP: <strong>₹${ind.ltp}</strong></span>
         <span>VWAP: <strong>₹${ind.vwap}</strong></span>
-        <span>EMA 9/21/50: <strong>${ind.ema9} / ${ind.ema21} / ${ind.ema50}</strong></span>
+        <span>MA 20/200: <strong>${esc(maTxt)}</strong></span>
+        <span>FIB 0.618: <strong>${esc(fibTxt)}</strong></span>
+        <span>PHASE: <strong>${esc(phTxt)}</strong></span>
         <span>RSI(14): <strong>${ind.rsi}</strong></span>
-        <span>MACD Hist: <strong>${ind.macd_hist}</strong></span>
         <span>ATR(14): <strong>₹${ind.atr}</strong></span>
         <span>RelVol: <strong>${ind.rel_volume}x</strong></span>
-        <span>POC/VA: <strong>₹${vp.poc || 0} / ${vp.val || 0}–${vp.vah || 0}</strong></span>
-        <span>ORB 15m: <strong>₹${ind.orb_low}–₹${ind.orb_high}</strong></span>
-        <span>PDH/PDL: <strong>₹${ind.pdh} / ₹${ind.pdl}</strong></span>
-        <span>CPR: <strong>₹${ind.cpr?.bc || 0}–₹${ind.cpr?.tc || 0}</strong></span>`
+        <span>POC/VA: <strong>₹${vp.poc || 0} / ${vp.val || 0}–${vp.vah || 0}</strong></span>`
       : `<span>Indicator data unavailable for ${esc(sym)}</span>`;
 
     // Cockpit Confluence Mini Card
@@ -1340,6 +1403,8 @@ class UnifiedCockpitApp {
       this.state.analysis,
       {
         vwap: $("chk-vwap").checked,
+        ma200: $("chk-ma200")?.checked ?? true,
+        fib: $("chk-fib")?.checked ?? true,
         bbst: $("chk-bb-st").checked,
         pivots: $("chk-pivots").checked,
         smc: $("chk-smc").checked,

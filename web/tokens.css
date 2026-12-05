@@ -5,13 +5,13 @@
    ══════════════════════════════════════════════════════════════════════════ */
 
 :root {
-  /* ─── Core Obsidian Surfaces & Ambient Backdrops ─── */
-  --bg-void: #03060c;
-  --bg-body-radial: radial-gradient(circle at 65% 48%, #0a1528 0%, #03060c 72%);
-  --bg-top-bar: linear-gradient(90deg, #07101f 0%, #050a14 55%, #07101f 100%);
+  /* ─── 30:60:10 Color Architecture (60% Void Obsidian, 30% Structural Slate, 10% Cyan/Semantic Accent) ─── */
+  --bg-void: #030712;
+  --bg-body-radial: radial-gradient(circle at 65% 48%, #0b162c 0%, #030712 72%);
+  --bg-top-bar: linear-gradient(90deg, #071021 0%, #050a14 55%, #071021 100%);
   --bg-ticker: #050911;
   --bg-bottom-bar: #050911;
-  --bg-card: linear-gradient(180deg, rgba(8, 14, 26, 0.96) 0%, rgba(4, 8, 15, 0.98) 100%);
+  --bg-card: linear-gradient(180deg, rgba(10, 18, 34, 0.94) 0%, rgba(4, 8, 18, 0.98) 100%);
   --bg-card-solid: #060b14;
   --bg-card-inner: #08101d;
   --bg-card-row: rgba(8, 15, 28, 0.92);
@@ -30,8 +30,8 @@
   --bg-range-track: #0a1526;
   --bg-heatmap-empty: #0b1424;
 
-  /* ─── Borders & Hairlines ─── */
-  --border-dim: rgba(56, 189, 248, 0.14);
+  /* ─── Borders & Hairlines (Calmer 30% Structure) ─── */
+  --border-dim: rgba(56, 189, 248, 0.11);
   --border-glow: rgba(34, 211, 238, 0.35);
   --border-subtle: rgba(56, 189, 248, 0.08);
   --border-divider: rgba(56, 189, 248, 0.09);
@@ -96,7 +96,8 @@
   --fs-title: 12.5px;
   --fs-hero: 20px;
 
-  /* ─── Spacing & Cockpit Grid Rhythm ─── */
+  /* ─── Golden Ratio (1.618) & Fibonacci White Space Rhythm ─── */
+  --phi: 1.618;
   --sp-1: 2px;
   --sp-2: 3px;
   --sp-3: 4px;
@@ -104,9 +105,14 @@
   --sp-5: 6px;
   --sp-6: 7px;
   --sp-7: 8px;
-  --sp-8: 9px;
-  --sp-9: 10px;
-  --sp-10: 11px;
+  --sp-8: 10px;
+  --sp-9: 13px;
+  --sp-10: 21px;
+  --sp-fib-1: 5px;
+  --sp-fib-2: 8px;
+  --sp-fib-3: 13px;
+  --sp-fib-4: 21px;
+  --tr-magnetic: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, color 0.15s ease;
 
   /* ─── Radii ─── */
   --r-2: 2px;

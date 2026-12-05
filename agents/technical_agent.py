@@ -11,6 +11,7 @@ import pandas as pd
 
 from adapters.base import MarketDataAdapter
 from agents.base import BaseAgent
+from agents.ma_phase_agent import evaluate_stock_ma_phase_signal
 from core.models import AgentResult
 from core.storage import AssistantStorage
 
@@ -136,7 +137,7 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 16) -> Dict[str, Any]:
     }
 
 
-def analyze_timeframe(df: pd.DataFrame) -> Dict[str, Any]:
+def analyze_timeframe(df: pd.DataFrame, timeframe: str = "5m") -> Dict[str, Any]:
     if df is None or df.empty or len(df) < 25:
         return {}
 
@@ -197,6 +198,10 @@ def analyze_timeframe(df: pd.DataFrame) -> Dict[str, Any]:
     orb_low = round(float(orb_slice["Low"].min()), 2) if not orb_slice.empty else pdl
 
     vp = compute_volume_profile(df.tail(90), bins=16)
+    ma_phase = evaluate_stock_ma_phase_signal("", df, timeframe=timeframe)
+    fib = ma_phase["fibonacci"]
+    ma20_200 = ma_phase["ma20_200"]
+    market_phase = ma_phase["market_phase"]
 
     ltp = float(close.iloc[-1])
     return {
@@ -205,6 +210,8 @@ def analyze_timeframe(df: pd.DataFrame) -> Dict[str, Any]:
         "ema9": round(float(ema9.iloc[-1]), 2),
         "ema21": round(float(ema21.iloc[-1]), 2),
         "ema50": round(float(ema50.iloc[-1]), 2),
+        "ma20": ma20_200.get("ma20", 0.0),
+        "ma200": ma20_200.get("ma200", 0.0),
         "rsi": round(float(rsi.iloc[-1]), 2),
         "macd": round(float(macd_line.iloc[-1]), 3),
         "macd_signal": round(float(macd_sig.iloc[-1]), 3),
@@ -217,6 +224,9 @@ def analyze_timeframe(df: pd.DataFrame) -> Dict[str, Any]:
         "bb_lower": round(float(bb_lower.iloc[-1]), 2),
         "rel_volume": round(rel_vol, 2),
         "volume_profile": vp,
+        "fibonacci": fib,
+        "ma20_200": {k: v for k, v in ma20_200.items() if not k.startswith("series_")},
+        "market_phase": market_phase,
         "orb_high": orb_high,
         "orb_low": orb_low,
         "pdh": pdh,
@@ -229,6 +239,8 @@ def analyze_timeframe(df: pd.DataFrame) -> Dict[str, Any]:
             "ema9": [round(float(x), 2) for x in ema9.values],
             "ema21": [round(float(x), 2) for x in ema21.values],
             "ema50": [round(float(x), 2) for x in ema50.values],
+            "ma20": ma20_200.get("series_ma20", []),
+            "ma200": ma20_200.get("series_ma200", []),
             "bb_upper": [round(float(x), 2) for x in bb_upper.values],
             "bb_lower": [round(float(x), 2) for x in bb_lower.values],
             "supertrend": [round(float(x), 2) for x in st_val.values],
@@ -245,8 +257,8 @@ class TechnicalAgent(BaseAgent):
         self.market = market_adapter
 
     def analyze_from_dfs(self, symbol: str, df_5m: pd.DataFrame, df_15m: pd.DataFrame) -> AgentResult:
-        t5 = analyze_timeframe(df_5m)
-        t15 = analyze_timeframe(df_15m) if df_15m is not None and not df_15m.empty else t5
+        t5 = analyze_timeframe(df_5m, timeframe="5m")
+        t15 = analyze_timeframe(df_15m, timeframe="15m") if df_15m is not None and not df_15m.empty else t5
 
         if not t5:
             return self.build_result(
@@ -309,6 +321,21 @@ class TechnicalAgent(BaseAgent):
         elif ltp < t5["cpr"]["bc"]:
             trend_score -= 8
             reasons.append(f"Price below CPR BC ₹{t5['cpr']['bc']}")
+
+        fib = t5.get("fibonacci") or {}
+        if fib.get("levels"):
+            gp = fib["golden_pocket"]
+            reasons.append(
+                f"Fib {fib['direction']} Nearest {fib['nearest_level']} ₹{fib['nearest_price']} (Golden Pocket ₹{gp[0]}–₹{gp[1]})"
+            )
+        ma200 = t5.get("ma20_200") or {}
+        if ma200.get("available"):
+            reasons.append(
+                f"MA20/200 {ma200['ma20']}/{ma200['ma200']} [{ma200['ma20_posture']}/{ma200['ma200_posture']}] Valid={ma200['posture_valid']} Cross={ma200['cross_status']}"
+            )
+        ph = t5.get("market_phase") or {}
+        if ph.get("expected_change"):
+            reasons.append(f"Phase: {ph['expected_change']} ({ph.get('expected_time_ist', 'Monitoring')})")
 
         total = trend_score + mom_score
         if total >= 22:

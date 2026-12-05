@@ -317,10 +317,62 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
     ctx.strokeStyle = col;
     ctx.lineWidth = width;
     ctx.beginPath();
-    arr.forEach((v, i) => (i === 0 ? ctx.moveTo(toX(i), toY(v)) : ctx.lineTo(toX(i), toY(v))));
-    ctx.stroke();
+    let started = false;
+    arr.forEach((v, i) => {
+      if (v === null || v === undefined || Number.isNaN(Number(v)) || Number(v) <= 0) return;
+      if (!started) {
+        ctx.moveTo(toX(i), toY(Number(v)));
+        started = true;
+      } else {
+        ctx.lineTo(toX(i), toY(Number(v)));
+      }
+    });
+    if (started) ctx.stroke();
     ctx.lineWidth = 1;
   };
+  if (toggles.fib && analysis.fibonacci?.levels) {
+    const fib = analysis.fibonacci;
+    const lvls = fib.levels;
+    if (fib.golden_pocket?.length === 2) {
+      const yTop = toY(Math.max(fib.golden_pocket[0], fib.golden_pocket[1]));
+      const yBot = toY(Math.min(fib.golden_pocket[0], fib.golden_pocket[1]));
+      ctx.fillStyle = "rgba(255, 184, 48, 0.08)";
+      ctx.fillRect(padL, yTop, w - padL - padR, Math.max(3, yBot - yTop));
+    }
+    const fibColors = {
+      "38.2%": "rgba(56, 189, 248, 0.65)",
+      "50.0%": "rgba(255, 184, 48, 0.78)",
+      "61.8%": "#ffb830",
+      "78.6%": "rgba(167, 139, 250, 0.65)",
+    };
+    Object.entries(lvls).forEach(([k, p]) => {
+      if (p < minP || p > maxP) return;
+      const y = toY(p);
+      ctx.strokeStyle = fibColors[k] || "rgba(148, 163, 184, 0.35)";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(w - padR, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.fillText(`FIB ${k} ${p}`, padL + 6, y - 3);
+    });
+  }
+  if (toggles.ma200) {
+    drawLine(ser.ma20, "#facc15", 1.55);
+    drawLine(ser.ma200, "#f8fafc", 1.9);
+    if (analysis.ma20_200?.cross_alert_valid && candles.length > 2) {
+      const cx = toX(candles.length - 1);
+      const cy = toY(analysis.ma20_200.ma20 || candles[candles.length - 1].close);
+      ctx.strokeStyle = "#10f59d";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+  }
   if (toggles.vwap) {
     drawLine(ser.vwap, "#ffb830", 1.7);
     drawLine(ser.ema9, "#22d3ee", 1.1);

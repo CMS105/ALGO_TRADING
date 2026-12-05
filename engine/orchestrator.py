@@ -28,6 +28,7 @@ from agents.aiml_agent import AimlPredictorAgent
 from agents.assistant_agent import AssistantAdvisorAgent
 from agents.backtest_agent import BacktestAgent
 from agents.confluence_agent import ConfluenceAgent
+from agents.ma_phase_agent import evaluate_stock_ma_phase_signal
 from agents.news_agent import NewsAgent
 from agents.pattern_agent import PatternAgent
 from agents.planner_agent import PlannerAgent
@@ -80,6 +81,8 @@ class MultiAgentOrchestrator:
         self.latest_analysis: Dict[str, Any] = {}
         self.analysis_cache: Dict[str, Dict[str, Any]] = {}
         self.trending_picks: List[Dict[str, Any]] = []
+        self.phase_signals: List[Dict[str, Any]] = []
+        self._ma_phase_alert_ts: Dict[str, float] = {}
         self.scanner_stocks: List[Dict[str, Any]] = []
         self.scanner_updated_ist: Optional[str] = None
         self.scanner_last_refresh_ts: float = 0.0
@@ -339,8 +342,10 @@ class MultiAgentOrchestrator:
                     _push(rot)
 
                 batch_syms = candidates[:190]
-                frames = self.market_adapter.get_batch_daily_frames(batch_syms, period="1mo")
+                frames = self.market_adapter.get_batch_daily_frames(batch_syms, period="1y")
                 news_set = {t.upper() for t in news_tickers}
+                phase_hits: List[Dict[str, Any]] = []
+                now_ist_dt = datetime.datetime.now(IST)
                 for sym in batch_syms:
                     df_1d = frames.get(sym)
                     if df_1d is None or df_1d.empty:
@@ -369,9 +374,30 @@ class MultiAgentOrchestrator:
                     meta = meta_by_sym.get(sym, {"symbol": sym, "name": sym, "sector": SYMBOL_TO_SECTOR.get(sym, "NSE EQ"), "is_new": False})
                     row = self._score_to_scanner_row(meta, q, df_1d)
                     if row:
+                        ma_ph = evaluate_stock_ma_phase_signal(sym, df_1d, timeframe="1d", now_ist=now_ist_dt)
+                        ma = ma_ph["ma20_200"]
+                        ph = ma_ph["market_phase"]
+                        fb = ma_ph["fibonacci"]
+                        row["ma20"] = ma.get("ma20", 0.0)
+                        row["ma200"] = ma.get("ma200", 0.0)
+                        row["ma_posture_valid"] = bool(ma.get("posture_valid", False))
+                        row["ma_cross_status"] = ma.get("cross_status", "NONE")
+                        row["phase_now"] = ph.get("current_phase", "")
+                        row["phase_expected"] = ph.get("expected_change", "")
+                        row["phase_time_ist"] = ph.get("expected_time_ist", "")
+                        row["fib_nearest"] = f"{fb.get('nearest_level', '')} ₹{fb.get('nearest_price', '')}" if fb else ""
                         rows.append(row)
+
+                        if ma.get("cross_alert_valid") or ph.get("should_alert"):
+                            sig = self._build_phase_signal_record(sym, ltp, row["pct_change"], ma_ph)
+                            phase_hits.append(sig)
                 rows.sort(key=lambda x: x["priority_score"], reverse=True)
                 rows = rows[:110]
+                if phase_hits:
+                    phase_hits.sort(key=lambda x: (1 if x["ma_cross_valid"] else 0, 1 if x["phase_state"] == "TRIGGERED" else 0, abs(x["pct_change"])), reverse=True)
+                    with self.lock:
+                        self.phase_signals = phase_hits[:20]
+                    self._dispatch_ma_phase_alerts(phase_hits, max_per_cycle=2)
             else:
                 def _fetch_item(meta: Dict[str, str]) -> Optional[Dict[str, Any]]:
                     sym = meta["symbol"]
@@ -412,6 +438,83 @@ class MultiAgentOrchestrator:
                     "error": err_msg,
                 }
         return self.scanner_stocks
+
+    def _build_phase_signal_record(
+        self, sym: str, ltp: float, pct_change: float, ma_ph: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        ma = ma_ph.get("ma20_200") or {}
+        ph = ma_ph.get("market_phase") or {}
+        fb = ma_ph.get("fibonacci") or {}
+        return {
+            "symbol": sym,
+            "timeframe": ma_ph.get("timeframe", "5m"),
+            "ltp": round(float(ltp), 2),
+            "pct_change": round(float(pct_change), 2),
+            "ma20": ma.get("ma20", 0.0),
+            "ma200": ma.get("ma200", 0.0),
+            "ma20_posture": ma.get("ma20_posture", ""),
+            "ma200_posture": ma.get("ma200_posture", ""),
+            "ma_posture_valid": bool(ma.get("posture_valid", False)),
+            "ma_cross_status": ma.get("cross_status", "NONE"),
+            "ma_cross_valid": bool(ma.get("cross_alert_valid", False)),
+            "phase_now": ph.get("current_phase", ""),
+            "phase_prev": ph.get("previous_phase", ""),
+            "phase_state": ph.get("transition_state", "NONE"),
+            "expected_change": ph.get("expected_change", ""),
+            "expected_time_ist": ph.get("expected_time_ist", ""),
+            "fib_direction": fb.get("direction", ""),
+            "fib_nearest": f"{fb.get('nearest_level', '')} ₹{fb.get('nearest_price', '')}" if fb else "",
+            "fib_golden_pocket": fb.get("golden_pocket", []),
+        }
+
+    def _dispatch_ma_phase_alerts(self, signals: List[Dict[str, Any]], max_per_cycle: int = 2) -> int:
+        """Send deduplicated Telegram + ntfy alerts on valid 20/200 MA crossings & phase shifts."""
+        now_ts = time.time()
+        sent = 0
+        for sig in signals:
+            if sent >= max_per_cycle:
+                break
+            sym = sig["symbol"]
+            has_cross = sig["ma_cross_valid"]
+            has_phase = sig["phase_state"] in ("TRIGGERED", "IMMINENT") and "->" in (sig["expected_change"] or "")
+            if not (has_cross or has_phase):
+                continue
+            event_code = f"{sig['timeframe']}|{sig['ma_cross_status']}|{sig['expected_change']}|{sig['phase_state']}"
+            dedup_key = f"{sym}:{event_code}"
+            last_ts = float(self._ma_phase_alert_ts.get(dedup_key, 0.0))
+            if (now_ts - last_ts) < 1800.0:
+                continue
+
+            lines = [f"NSE-QUANT MARKET ALERT: {sym} (₹{sig['ltp']:.2f} | {sig['pct_change']:+.2f}%) [{sig['timeframe'].upper()}]"]
+            if has_cross:
+                lines.append(
+                    f"20/200 MA CROSS: {sig['ma_cross_status']} | MA20 ₹{sig['ma20']} ({sig['ma20_posture']}) · "
+                    f"MA200 ₹{sig['ma200']} ({sig['ma200_posture']}) [VALID SLANT/HORIZ]"
+                )
+            elif sig.get("ma200"):
+                lines.append(
+                    f"MA20/200: ₹{sig['ma20']}/₹{sig['ma200']} ({sig['ma20_posture']}/{sig['ma200_posture']}, valid={sig['ma_posture_valid']})"
+                )
+            if has_phase:
+                lines.append(f"PHASE SHIFT [{sig['phase_state']}]: {sig['expected_change']}")
+                lines.append(f"LIVE MARKET TIME (IST): {sig['expected_time_ist']}")
+            if sig.get("fib_nearest"):
+                gp = sig.get("fib_golden_pocket") or []
+                gp_txt = f" | Fib Golden Pocket ₹{gp[0]}–₹{gp[1]}" if len(gp) == 2 else ""
+                lines.append(f"FIBONACCI: Nearest {sig['fib_nearest']}{gp_txt}")
+            lines.append("Decision-support alert only. Not financial advice.")
+            msg = "\n".join(lines)
+
+            self._ma_phase_alert_ts[dedup_key] = now_ts
+            self.alerts.broadcast(
+                msg,
+                symbol=f"{sym}_MA_PHASE",
+                channels=["NTFY", "TELEGRAM"],
+                title=f"NSE-QUANT {sym} MA20/200 & Phase Alert",
+                priority="high" if (has_cross or sig["phase_state"] == "TRIGGERED") else "default",
+            )
+            sent += 1
+        return sent
 
     def lookup_stock(self, symbol: str) -> Optional[Dict[str, Any]]:
         sym = symbol.strip().upper().replace(".NS", "")
@@ -721,7 +824,7 @@ class MultiAgentOrchestrator:
 
             candles_out = []
             ind_series: Dict[str, Any] = {}
-            tf_metrics = analyze_timeframe(chart_df)
+            tf_metrics = analyze_timeframe(chart_df, timeframe=tf)
             aiml_res = self.aiml_agent.predict_5m(sym, df_5m if not df_5m.empty else chart_df)
             smc_chart = self.smc_agent.analyze_df(
                 sym, chart_df, pdh=tf_metrics.get("pdh", 0.0), pdl=tf_metrics.get("pdl", 0.0)
@@ -792,6 +895,9 @@ class MultiAgentOrchestrator:
                 "summary": conf_res.summary,
                 "reasons": conf_res.reasons + aiml_res.reasons[:1],
                 "aiml": aiml_res.data,
+                "fibonacci": tf_metrics.get("fibonacci", {}),
+                "ma20_200": tf_metrics.get("ma20_200", {}),
+                "market_phase": tf_metrics.get("market_phase", {}),
                 "candles": candles_out,
                 "indicators": tf_metrics,
                 "series": ind_series,
@@ -804,6 +910,16 @@ class MultiAgentOrchestrator:
                 ],
                 "_cached_ts": time.time(),
             }
+            if tf_metrics.get("ma20_200", {}).get("cross_alert_valid") or tf_metrics.get("market_phase", {}).get("should_alert"):
+                sig_rec = self._build_phase_signal_record(
+                    sym,
+                    float(tf_metrics.get("ltp") or 0.0),
+                    float((self.latest_quotes.get(sym) or {}).get("pct_change") or 0.0),
+                    {"timeframe": tf, "fibonacci": analysis_bundle["fibonacci"], "ma20_200": analysis_bundle["ma20_200"], "market_phase": analysis_bundle["market_phase"]},
+                )
+                with self.lock:
+                    self.phase_signals = [sig_rec] + [p for p in self.phase_signals if not (p["symbol"] == sym and p["timeframe"] == tf)][:19]
+                self._dispatch_ma_phase_alerts([sig_rec], max_per_cycle=1)
             with self.lock:
                 self.analysis_cache[sym] = analysis_bundle
                 if set_active:
@@ -1239,6 +1355,7 @@ class MultiAgentOrchestrator:
             },
             "topology_3d": topology_3d,
             "trending_picks": trending_picks,
+            "phase_signals": list(self.phase_signals),
             "daily_picks": daily_picks,
             "alert_channels": alert_channels,
             "gemini_enabled": bool((settings.ai.GEMINI_API_KEY or "").strip()),

@@ -37,8 +37,8 @@ html, body {
   flex-direction: column;
   height: 100vh;
   min-height: 780px;
-  padding: var(--sp-4) var(--sp-6);
-  gap: var(--sp-4);
+  padding: var(--sp-fib-2) var(--sp-fib-3);
+  gap: var(--sp-fib-2);
   position: relative;
   z-index: 2;
   overflow: hidden;
@@ -363,7 +363,7 @@ html, body {
   background: var(--bg-card);
   border: 1px solid var(--border-dim);
   border-radius: var(--r-4);
-  padding: var(--sp-5) var(--sp-7);
+  padding: var(--sp-fib-2) var(--sp-fib-3);
   display: flex;
   flex-direction: column;
   position: relative;
@@ -495,12 +495,12 @@ html, body {
 
 .btn-mob-tools-only { display: none; }
 
-/* ═══════════════ VIEW 1: SIMPLIFIED 3D COCKPIT GRID ═══════════════ */
+/* ═══════════════ VIEW 1: SIMPLIFIED 3D COCKPIT GRID (Golden Ratio 1 : 1.618 : 1) ═══════════════ */
 .grid-cockpit {
   display: grid;
-  grid-template-columns: 1.05fr 1.15fr 1.15fr;
-  grid-template-rows: minmax(196px, 1.05fr) minmax(200px, 1.2fr) 136px;
-  gap: var(--sp-4);
+  grid-template-columns: 1fr 1.618fr 1fr;
+  grid-template-rows: minmax(196px, 1fr) minmax(200px, 1.25fr) 136px;
+  gap: var(--sp-fib-2);
   flex: 1;
   min-height: 0;
 }
@@ -835,11 +835,11 @@ html, body {
   justify-content: space-between;
 }
 
-/* ═══════════════ VIEW 2: FULL TECH + SMC CHART VIEW ═══════════════ */
+/* ═══════════════ VIEW 2: FULL TECH + SMC CHART VIEW (Golden Ratio 1.618 : 1) ═══════════════ */
 .grid-chart {
   display: grid;
-  grid-template-columns: 1.7fr 1fr;
-  gap: var(--sp-5);
+  grid-template-columns: 1.618fr 1fr;
+  gap: var(--sp-fib-3);
   flex: 1;
   min-height: 0;
 }
@@ -944,10 +944,13 @@ html, body {
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   font-weight: 800;
-  padding: 2px var(--sp-5);
-  border-radius: var(--r-2);
+  padding: 5px 10px;
+  min-height: 28px;
+  border-radius: var(--r-3);
   cursor: pointer;
   white-space: nowrap;
+  transition: var(--tr-magnetic);
+  will-change: transform;
 }
 .mini-btn:hover:not(:disabled) { border-color: var(--cyan); color: var(--cyan); }
 .mini-btn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -1681,10 +1684,15 @@ html, body {
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
     font-weight: 800;
+    min-height: 44px;
     padding: var(--sp-4) 2px;
-    border-radius: var(--r-2);
+    border-radius: var(--r-3);
     cursor: pointer;
     white-space: nowrap;
+  }
+  .mini-btn, .ctrl-btn {
+    min-height: 38px;
+    padding: 6px 12px;
   }
   .mob-btn.active {
     color: var(--cyan);
@@ -1694,4 +1702,39 @@ html, body {
   .ai-overlay { padding: 0; }
   .ai-drawer { width: 100%; border-radius: 0; padding: var(--sp-4); }
   .ai-picks-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 150px; }
+}
+
+/* ═══════════════ MAGNETIC · HAPTIC · SMALL BURST ANIMATIONS ═══════════════ */
+.ctrl-btn, .view-btn, .mob-btn, .f-pill {
+  transition: var(--tr-magnetic);
+  will-change: transform;
+}
+.is-pressed {
+  transform: scale(0.95) !important;
+}
+.ux-burst-spark {
+  position: fixed;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 9999;
+  animation: uxBurstSpark 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes uxBurstSpark {
+  0% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(0.2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mini-btn, .ctrl-btn, .view-btn, .mob-btn, .f-pill {
+    transition: none !important;
+    transform: none !important;
+  }
+  .ux-burst-spark { display: none !important; }
 }

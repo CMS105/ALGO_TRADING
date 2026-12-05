@@ -659,3 +659,102 @@ def test_alert_adapters_telegram_plain_ntfy_cooldown_and_gemini_timeout(tmp_stor
     res_multi = multi_disp.telegram.send_message("Multi alert test", symbol="TEST")
     assert res_multi["delivered"] is True and "2 recipients" in res_multi["note"]
     assert sent_chat_ids == ["999", "9018408336"]
+
+
+def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeypatch):
+    from agents.ma_phase_agent import (
+        analyze_ma20_ma200_and_crossings,
+        compute_fibonacci_retracement,
+        detect_market_phase_and_transition,
+    )
+    from engine.orchestrator import MultiAgentOrchestrator
+
+    # 1. Fibonacci Retracement levels + Golden Ratio Pocket (0.500–0.618)
+    df_up = _make_synthetic_ohlcv(bars=90, trend=0.45, start_price=100.0)
+    fib = compute_fibonacci_retracement(df_up)
+    assert fib["direction"] == "UPSWING"
+    assert fib["levels"]["0.0%"] > fib["levels"]["38.2%"] > fib["levels"]["61.8%"] > fib["levels"]["100.0%"]
+    assert len(fib["golden_pocket"]) == 2
+
+    # 2. MA20/MA200 Crossing: valid ONLY in SLANTING / HORIZONTAL posture (rejects steep VERTICAL spike)
+    idx = pd.date_range("2026-10-01 09:15", periods=230, freq="1D", tz=IST)
+    # 200 bars gently flat-to-slightly drifting down, then smooth steady upward slant crossing 20 above 200
+    base = np.concatenate([
+        np.linspace(110.0, 100.0, 185),
+        np.linspace(100.0, 100.2, 20),
+        np.linspace(100.4, 109.0, 25),
+    ])
+    df_cross = pd.DataFrame({
+        "Open": base - 0.3,
+        "High": base + 0.6,
+        "Low": base - 0.6,
+        "Close": base,
+        "Volume": np.full(230, 500_000.0),
+    }, index=idx)
+    ma_res = analyze_ma20_ma200_and_crossings(df_cross, timeframe="1d")
+    assert ma_res["available"] is True
+    assert ma_res["ma20_posture"] in ("SLANTING_UP", "HORIZONTAL")
+    assert ma_res["ma200_posture"] in ("HORIZONTAL", "SLANTING_UP", "SLANTING_DOWN")
+    assert ma_res["posture_valid"] is True
+
+    # Construct vertical parabolic cliff on last 6 bars -> must fail posture check (VERTICAL_INVALID)
+    df_steep = df_cross.copy()
+    df_steep.iloc[-6:, df_steep.columns.get_loc("Close")] = [108, 118, 132, 148, 168, 195]
+    ma_steep = analyze_ma20_ma200_and_crossings(df_steep, timeframe="1d")
+    assert ma_steep["ma20_posture"] == "VERTICAL_INVALID"
+    assert ma_steep["posture_valid"] is False
+    assert ma_steep["cross_alert_valid"] is False
+
+    # 3. Market Trend / Phase Change (Consolidation -> Downtrend with live market IST timing)
+    idx_5m = pd.date_range("2026-12-03 09:15", periods=60, freq="5min", tz=IST)
+    # Tight flat consolidation for 54 bars, then decisive high-volume breakdown for 6 bars
+    cons = 200.0 + np.sin(np.arange(54) * 0.4) * 0.12
+    brk = np.array([199.4, 198.8, 198.1, 197.4, 196.7, 196.0])
+    prices = np.concatenate([cons, brk])
+    vols = np.concatenate([np.full(54, 12_000.0), np.full(6, 55_000.0)])
+    df_ph = pd.DataFrame({
+        "Open": prices + 0.1,
+        "High": prices + 0.25,
+        "Low": prices - 0.25,
+        "Close": prices,
+        "Volume": vols,
+    }, index=idx_5m)
+    live_dt = datetime.datetime(2026, 12, 3, 11, 20, tzinfo=IST)
+    ph = detect_market_phase_and_transition(df_ph, timeframe="5m", now_ist=live_dt)
+    assert ph["current_phase"] == "DOWNTREND"
+    assert "CONSOLIDATION -> DOWNTREND" in ph["expected_change"] or "ACCUMULATION -> DOWNTREND" in ph["expected_change"]
+    assert ph["should_alert"] is True
+    assert "11:20 IST" in ph["expected_time_ist"]
+
+    # 4. Orchestrator dispatches deduplicated MA/Phase alert exclusively to NTFY + TELEGRAM
+    orch = MultiAgentOrchestrator(storage=tmp_storage)
+    sent_alerts = []
+    monkeypatch.setattr(
+        orch.alerts,
+        "broadcast",
+        lambda msg, symbol="", channels=None, title="", priority="default": (sent_alerts.append((symbol, channels, msg)) or [{"ok": True, "delivered": True, "channel": "TELEGRAM", "note": "ok"}]),
+    )
+    sig = {
+        "symbol": "SUZLON",
+        "timeframe": "1d",
+        "ltp": 35.6,
+        "pct_change": 3.4,
+        "ma20": 35.2,
+        "ma200": 35.1,
+        "ma20_posture": "SLANTING_UP",
+        "ma200_posture": "HORIZONTAL",
+        "ma_posture_valid": True,
+        "ma_cross_status": "GOLDEN_CROSS_20_200",
+        "ma_cross_valid": True,
+        "phase_now": "UPTREND",
+        "phase_prev": "CONSOLIDATION",
+        "phase_state": "TRIGGERED",
+        "expected_change": "CONSOLIDATION -> UPTREND",
+        "expected_time_ist": "LIVE NOW (11:20 IST)",
+        "fib_nearest": "61.8% ₹34.9",
+        "fib_golden_pocket": [34.9, 35.2],
+    }
+    assert orch._dispatch_ma_phase_alerts([sig], max_per_cycle=2) == 1
+    assert orch._dispatch_ma_phase_alerts([sig], max_per_cycle=2) == 0  # Cooldown deduplicates
+    assert sent_alerts[0][1] == ["NTFY", "TELEGRAM"]
+    assert "GOLDEN_CROSS_20_200" in sent_alerts[0][2] and "LIVE NOW (11:20 IST)" in sent_alerts[0][2]
