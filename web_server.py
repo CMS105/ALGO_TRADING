@@ -45,7 +45,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="NSE-QUANT // Cash-Equity Multi-Agent Cockpit",
+    title="DHANVIX BY CMS // Cash-Equity Multi-Agent Cockpit",
     description="NSE Cash-Segment Intraday Assistant (NO F&O in main flow, Paper Mode default)",
     lifespan=lifespan,
 )
@@ -305,7 +305,7 @@ def send_alert(req: AlertTestRequest):
         req.message,
         symbol=req.symbol,
         channels=ch,
-        title=f"NSE-QUANT {req.symbol}",
+        title=f"DHANVIX BY CMS {req.symbol}",
         priority=req.priority,
     )
     ORCH.broadcast_state()

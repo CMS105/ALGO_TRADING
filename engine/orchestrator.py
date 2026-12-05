@@ -485,7 +485,7 @@ class MultiAgentOrchestrator:
             if (now_ts - last_ts) < 1800.0:
                 continue
 
-            lines = [f"NSE-QUANT MARKET ALERT: {sym} (₹{sig['ltp']:.2f} | {sig['pct_change']:+.2f}%) [{sig['timeframe'].upper()}]"]
+            lines = [f"DHANVIX BY CMS MARKET ALERT: {sym} (₹{sig['ltp']:.2f} | {sig['pct_change']:+.2f}%) [{sig['timeframe'].upper()}]"]
             if has_cross:
                 lines.append(
                     f"20/200 MA CROSS: {sig['ma_cross_status']} | MA20 ₹{sig['ma20']} ({sig['ma20_posture']}) · "
@@ -510,7 +510,7 @@ class MultiAgentOrchestrator:
                 msg,
                 symbol=f"{sym}_MA_PHASE",
                 channels=["NTFY", "TELEGRAM"],
-                title=f"NSE-QUANT {sym} MA20/200 & Phase Alert",
+                title=f"DHANVIX BY CMS {sym} MA20/200 & Phase Alert",
                 priority="high" if (has_cross or sig["phase_state"] == "TRIGGERED") else "default",
             )
             sent += 1
@@ -609,7 +609,7 @@ class MultiAgentOrchestrator:
                     self.alerts.broadcast(
                         f"Pre-Market Watchlist Ready: {res.get('summary', '')}",
                         symbol="WATCHLIST",
-                        title="NSE-QUANT 08:30 Pre-Market Plan",
+                        title="DHANVIX BY CMS 08:30 Pre-Market Plan",
                     )
 
                 if (
@@ -627,7 +627,7 @@ class MultiAgentOrchestrator:
                     self.alerts.broadcast(
                         f"Post-Market Plan Ready: {res.get('summary', '')}",
                         symbol="WATCHLIST",
-                        title="NSE-QUANT 15:35 Post-Market Plan",
+                        title="DHANVIX BY CMS 15:35 Post-Market Plan",
                     )
 
                 self.refresh_cash_scanner(force=True)
@@ -1112,7 +1112,7 @@ class MultiAgentOrchestrator:
             msg,
             symbol="5M_AI_PULSE",
             channels=channels,
-            title="NSE-QUANT 5m AI/ML Update",
+            title="DHANVIX BY CMS 5m AI/ML Update",
             priority="default",
         )
         self.last_tg_pulse_ts = now_ts
@@ -1136,7 +1136,7 @@ class MultiAgentOrchestrator:
         outcomes = self.alerts.broadcast(
             msg,
             symbol="0910_PICKS",
-            title=f"NSE-QUANT 09:10 AM 5x Top Picks (<=₹{max_px:.0f})",
+            title=f"DHANVIX BY CMS 09:10 AM 5x Top Picks (<=₹{max_px:.0f})",
             priority="high",
         )
         return {"ok": True, "picks": picks, "message": msg, "outcomes": outcomes}
@@ -1253,7 +1253,7 @@ class MultiAgentOrchestrator:
         low = txt.strip().lower()
         if low in ("/start", "/help", "help"):
             return (
-                "NSE-QUANT AI BOT Ready.\n"
+                "DHANVIX BY CMS AI BOT Ready.\n"
                 "Ask anything naturally:\n"
                 "- '9:24 am 10k capital which stock to buy'\n"
                 "- '/picks' or '/rally' (<=Rs.500 ascending order)\n"

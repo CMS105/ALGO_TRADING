@@ -18,8 +18,8 @@ from core.storage import AssistantStorage
 
 def _ascii_header(value: str, limit: int = 120) -> str:
     """Sanitize HTTP header values to pure ASCII (prevents latin-1 UnicodeEncodeError on symbols like ₹)."""
-    cleaned = " ".join((value or "NSE-QUANT Alert").replace("₹", "Rs.").split())
-    ascii_only = cleaned.encode("ascii", "ignore").decode("ascii").strip() or "NSE-QUANT Alert"
+    cleaned = " ".join((value or "DHANVIX BY CMS Alert").replace("₹", "Rs.").split())
+    ascii_only = cleaned.encode("ascii", "ignore").decode("ascii").strip() or "DHANVIX BY CMS Alert"
     return ascii_only[:limit]
 
 
@@ -35,7 +35,7 @@ class NtfyPushAdapter(AlertAdapter):
         self,
         text: str,
         symbol: str = "",
-        title: str = "NSE-QUANT Alert",
+        title: str = "DHANVIX BY CMS Alert",
         priority: str = "default",
     ) -> Dict[str, Any]:
         topic = (self.cfg.NTFY_TOPIC or "").strip().lstrip("/")
@@ -232,7 +232,7 @@ class AlertDispatcher:
         text: str,
         symbol: str = "",
         channels: Optional[list[str]] = None,
-        title: str = "NSE-QUANT Signal",
+        title: str = "DHANVIX BY CMS Signal",
         priority: str = "default",
     ) -> list[Dict[str, Any]]:
         raw_targets = [c.upper() for c in (channels or ["NTFY", "TELEGRAM"])]

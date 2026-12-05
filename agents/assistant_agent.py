@@ -317,11 +317,11 @@ class AssistantAdvisorAgent(BaseAgent):
     ) -> str:
         """Concise iPhone push digest sorted ascending by stock price (with 5x MIS qty & AI/ML stats)."""
         if not picks:
-            return f"NSE-QUANT 09:10 AM: No cash setups <= ₹{max_price:.0f} passed R:R >= 1:2 & Risk checks."
+            return f"DHANVIX BY CMS 09:10 AM: No cash setups <= ₹{max_price:.0f} passed R:R >= 1:2 & Risk checks."
 
         buying_power = capital_inr * max(1.0, leverage_x)
         lines = [
-            f"NSE-QUANT TOP PICKS (Cap ₹{capital_inr:,.0f} · {leverage_x:.0f}x BP ₹{buying_power:,.0f} · <=₹{max_price:.0f} Asc)",
+            f"DHANVIX BY CMS TOP PICKS (Cap ₹{capital_inr:,.0f} · {leverage_x:.0f}x BP ₹{buying_power:,.0f} · <=₹{max_price:.0f} Asc)",
             "Entry: Wait 09:20 IST after 09:15 gap check · Exit by 15:10 IST",
             "",
         ]
@@ -360,7 +360,7 @@ class AssistantAdvisorAgent(BaseAgent):
         bp = capital_inr * max(1.0, leverage_x)
 
         lines = [
-            f"NSE-QUANT 5m LIVE AI/ML UPDATE ({ts_ist})",
+            f"DHANVIX BY CMS 5m LIVE AI/ML UPDATE ({ts_ist})",
             f"Capital: ₹{capital_inr:,.0f} ({leverage_x:.0f}x Buying Power ₹{bp:,.0f})",
             f"5m Focus [{a_sym}]: AI/ML={aiml.get('ml_direction', 'NEUTRAL')} {max(aiml.get('ml_bull_prob', 50), aiml.get('ml_bear_prob', 50)):.1f}% ({aiml.get('regime', 'SCAN')}) · Patterns={', '.join(pats) or 'Scanning'}",
             "",
@@ -399,7 +399,7 @@ class AssistantAdvisorAgent(BaseAgent):
             else "Keep the response MINIMAL, clean, and scannable in bullet points: Symbol, Price (ascending order), BUY/SELL, Entry, SL, T1/T2, R:R, Qty for user's capital, and Exit time. End with one line: 'Ask MORE INFO <SYMBOL> for full technical/SMC breakdown.'"
         )
         system_inst = (
-            "You are NSE-QUANT AI, an intraday NSE cash-equity decision-support assistant (NO F&O, decision-support only). "
+            "You are DHANVIX BY CMS AI, an intraday NSE cash-equity decision-support assistant (NO F&O, decision-support only). "
             "Use ONLY the exact live prices, indicators, picks, and RiskAgent calculations provided in the JSON context. Never invent prices or tickers. "
             f"{style}"
         )

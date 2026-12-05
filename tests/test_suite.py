@@ -342,7 +342,7 @@ def test_fastapi_endpoints():
 
     r_home = client.get("/")
     assert r_home.status_code == 200
-    assert "NSE-QUANT" in r_home.text
+    assert "DHANVIX BY CMS" in r_home.text
 
     r_dash = client.get("/api/dashboard")
     assert r_dash.status_code == 200
