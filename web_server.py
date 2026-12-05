@@ -146,7 +146,7 @@ def get_agents_directory():
 
 
 @app.get("/api/analyze/{symbol}")
-def analyze_symbol(symbol: str, timeframe: str = Query("5m", pattern="^(5m|15m)$"), fresh: str = Query("0")):
+def analyze_symbol(symbol: str, timeframe: str = Query("5m", pattern="^(5m|15m|1d)$"), fresh: str = Query("0")):
     res = ORCH.analyze_symbol(
         symbol,
         timeframe=timeframe,

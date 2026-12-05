@@ -11,6 +11,7 @@ import {
   drawBacktestBars,
   drawUniverseHeatmap,
   drawIntradayStockChart,
+  drawProInteractiveChart,
 } from "/charts.js";
 
 const $ = (id) => document.getElementById(id);
@@ -57,6 +58,7 @@ class UnifiedCockpitApp {
     this._initExtendableCards();
     this._bindNavigation();
     this._bindHeaderAndCharts();
+    this._initProChartWorkspace();
     this._bindDeskControls();
     this._bindJournalControls();
     this._bindAgentsView();
@@ -123,7 +125,7 @@ class UnifiedCockpitApp {
       b.classList.toggle("active", b.dataset.view === view);
     });
 
-    ["cockpit", "signals", "chart", "desk", "journal", "agents"].forEach((v) => {
+    ["cockpit", "signals", "chart", "prochart", "desk", "journal", "agents"].forEach((v) => {
       const el = $(`view-${v}`);
       if (el) el.classList.toggle("hidden", v !== view);
     });
@@ -136,6 +138,8 @@ class UnifiedCockpitApp {
         this._renderCockpitCanvases(this.state);
       } else if (view === "chart" && this.state?.analysis) {
         this._drawFullChart();
+      } else if (view === "prochart" && this.state?.analysis) {
+        this._drawProChart();
       } else if (view === "agents" && this.state) {
         this._renderAgentsDirectory(this.state.agents_directory || [], this.state.agent_logs || []);
       }
@@ -722,6 +726,7 @@ class UnifiedCockpitApp {
 
     if (this.activeView === "cockpit" || this.activeView === "signals") this._renderCockpitCanvases(state);
     if (this.activeView === "chart") this._drawFullChart();
+    if (this.activeView === "prochart") this._drawProChart();
   }
 
   _renderRiskBanner(rb) {
@@ -1412,6 +1417,303 @@ class UnifiedCockpitApp {
         vp: $("chk-vp").checked,
       },
       this.hoverIdx
+    );
+  }
+
+  _initProChartWorkspace() {
+    this.proViewport = { count: 72, offsetRight: 0 };
+    this.proHoverIdx = -1;
+    this.proLastLayout = { start: 0, count: 0, plotL: 14, plotR: 86, plotW: 100 };
+    this.proIndicators = [
+      { key: "ma200", label: "MA 20 / 200", color: "#facc15", on: true },
+      { key: "fib", label: "Fibonacci 0.618", color: "#ffb830", on: true },
+      { key: "vwap", label: "VWAP & EMA 9/21", color: "#22d3ee", on: true },
+      { key: "rsiVol", label: "RSI(14) + Volume", color: "#38bdf8", on: true },
+      { key: "smc", label: "SMC Zones (OB/FVG)", color: "#10f59d", on: true },
+      { key: "patterns", label: "Candlestick Patterns", color: "#10f59d", on: true },
+      { key: "pivots", label: "ORB / PDH / PDL", color: "#ff3b5c", on: true },
+      { key: "bbst", label: "BB + Supertrend", color: "#38bdf8", on: false },
+      { key: "vp", label: "Volume Profile", color: "#ffb830", on: true },
+    ];
+
+    // Timeframe buttons (5M, 15M, 1D)
+    document.querySelectorAll(".pro-tf-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".pro-tf-btn").forEach((b) => b.classList.remove("active", "cyan-btn"));
+        btn.classList.add("active", "cyan-btn");
+        this.proViewport.offsetRight = 0;
+        const sym = this.state?.active_symbol || "RELIANCE";
+        this.analyzeSymbol(sym, btn.dataset.tf);
+      });
+    });
+
+    const zoomBy = (delta) => {
+      const total = (this.state?.analysis?.candles || []).length || 120;
+      const cur = Math.max(16, Math.min(total, this.proViewport.count + delta));
+      this.proViewport.count = cur;
+      this.proViewport.offsetRight = Math.max(0, Math.min(Math.max(0, total - cur), this.proViewport.offsetRight));
+      this._drawProChart();
+    };
+    const panBy = (bars) => {
+      const total = (this.state?.analysis?.candles || []).length || 120;
+      const maxOff = Math.max(0, total - Math.min(total, this.proViewport.count));
+      this.proViewport.offsetRight = Math.max(0, Math.min(maxOff, this.proViewport.offsetRight + bars));
+      this._drawProChart();
+    };
+
+    $("btn-pro-zoom-in").addEventListener("click", () => zoomBy(-14));
+    $("btn-pro-zoom-out").addEventListener("click", () => zoomBy(14));
+    $("btn-pro-pan-left").addEventListener("click", () => panBy(12));
+    $("btn-pro-pan-right").addEventListener("click", () => panBy(-12));
+    $("btn-pro-fit").addEventListener("click", () => {
+      this.proViewport = { count: 72, offsetRight: 0 };
+      this._drawProChart();
+    });
+
+    // Expand / Fullscreen Toggle
+    const container = $("pro-chart-container");
+    const syncExpandBtn = () => {
+      const expanded = container.classList.contains("pro-chart-expanded");
+      $("btn-pro-expand").textContent = expanded ? "✕ EXIT FULL" : "⊡ EXPAND";
+      setTimeout(() => this._drawProChart(), 35);
+    };
+    $("btn-pro-expand").addEventListener("click", () => {
+      container.classList.toggle("pro-chart-expanded");
+      syncExpandBtn();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && container.classList.contains("pro-chart-expanded")) {
+        container.classList.remove("pro-chart-expanded");
+        syncExpandBtn();
+      }
+    });
+
+    // Interactive Wheel Zoom & Drag Pan on Pro Chart Canvas
+    const canvas = $("pro-stock-chart");
+    let dragging = false;
+    let dragStartX = 0;
+    let dragStartOffset = 0;
+
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      zoomBy(e.deltaY > 0 ? 10 : -10);
+    }, { passive: false });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      dragging = true;
+      dragStartX = e.clientX;
+      dragStartOffset = this.proViewport.offsetRight;
+      canvas.setPointerCapture?.(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      const allCandles = this.state?.analysis?.candles || [];
+      if (!allCandles.length) return;
+      const rect = canvas.getBoundingClientRect();
+      if (dragging) {
+        const dx = e.clientX - dragStartX;
+        const barsPerPx = (this.proLastLayout.count || 72) / Math.max(40, this.proLastLayout.plotW || rect.width);
+        const shift = Math.round(dx * barsPerPx);
+        const maxOff = Math.max(0, allCandles.length - Math.min(allCandles.length, this.proViewport.count));
+        this.proViewport.offsetRight = Math.max(0, Math.min(maxOff, dragStartOffset + shift));
+        this._drawProChart();
+        return;
+      }
+      const plotL = this.proLastLayout.plotL || 14;
+      const plotW = Math.max(40, this.proLastLayout.plotW || rect.width - 100);
+      const count = this.proLastLayout.count || 1;
+      const localIdx = Math.max(0, Math.min(count - 1, Math.floor(((e.clientX - rect.left - plotL) / plotW) * count)));
+      this.proHoverIdx = localIdx;
+      const globalIdx = (this.proLastLayout.start || 0) + localIdx;
+      const c = allCandles[globalIdx];
+      const s = this.state.analysis.series || {};
+      if (c) {
+        $("pro-ohlc-hud").textContent =
+          `${c.time} | O:${c.open} H:${c.high} L:${c.low} C:${c.close} | MA20:${s.ma20?.[globalIdx] ?? "—"} MA200:${s.ma200?.[globalIdx] ?? "—"} RSI:${s.rsi?.[globalIdx] ?? "—"} VWAP:${s.vwap?.[globalIdx] ?? "—"}`;
+      }
+      this._drawProChart();
+    });
+    const endPan = () => { dragging = false; };
+    canvas.addEventListener("pointerup", endPan);
+    canvas.addEventListener("pointercancel", endPan);
+    canvas.addEventListener("mouseleave", () => {
+      dragging = false;
+      this.proHoverIdx = -1;
+      this._drawProChart();
+    });
+
+    // Moveable / Draggable Floating Indicator Dock
+    const dock = $("pro-ind-dock");
+    const stage = $("pro-chart-stage");
+    const grip = $("pro-ind-drag-handle");
+    try {
+      const saved = JSON.parse(localStorage.getItem("dhanvix_ind_dock_pos") || "null");
+      if (saved && typeof saved.x === "number" && typeof saved.y === "number") {
+        dock.style.left = `${saved.x}px`;
+        dock.style.top = `${saved.y}px`;
+      }
+    } catch (_) {}
+
+    let dockDrag = false;
+    let dOffX = 0;
+    let dOffY = 0;
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button")) return;
+      dockDrag = true;
+      const dRect = dock.getBoundingClientRect();
+      dOffX = e.clientX - dRect.left;
+      dOffY = e.clientY - dRect.top;
+      grip.setPointerCapture?.(e.pointerId);
+    });
+    grip.addEventListener("pointermove", (e) => {
+      if (!dockDrag) return;
+      const sRect = stage.getBoundingClientRect();
+      const dRect = dock.getBoundingClientRect();
+      const nx = Math.max(6, Math.min(Math.max(6, sRect.width - dRect.width - 6), e.clientX - sRect.left - dOffX));
+      const ny = Math.max(6, Math.min(Math.max(6, sRect.height - dRect.height - 6), e.clientY - sRect.top - dOffY));
+      dock.style.left = `${Math.round(nx)}px`;
+      dock.style.top = `${Math.round(ny)}px`;
+    });
+    const stopDockDrag = () => {
+      if (!dockDrag) return;
+      dockDrag = false;
+      try {
+        localStorage.setItem("dhanvix_ind_dock_pos", JSON.stringify({
+          x: parseInt(dock.style.left || "14", 10),
+          y: parseInt(dock.style.top || "34", 10),
+        }));
+      } catch (_) {}
+    };
+    grip.addEventListener("pointerup", stopDockDrag);
+    grip.addEventListener("pointercancel", stopDockDrag);
+
+    $("btn-pro-dock-snap").addEventListener("click", () => {
+      dock.style.left = "14px";
+      dock.style.top = "34px";
+      localStorage.removeItem("dhanvix_ind_dock_pos");
+    });
+    $("btn-pro-dock-collapse").addEventListener("click", () => {
+      dock.classList.toggle("collapsed");
+      $("btn-pro-dock-collapse").textContent = dock.classList.contains("collapsed") ? "▸" : "▾";
+    });
+    $("btn-pro-dock-toggle").addEventListener("click", () => {
+      dock.classList.toggle("hidden");
+    });
+
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => {
+        if (this.activeView === "prochart" && this.state?.analysis) this._drawProChart();
+      }).observe(stage);
+    }
+    this._renderProIndDock();
+  }
+
+  _renderProIndDock() {
+    const listEl = $("pro-ind-list");
+    if (!listEl) return;
+    const analysis = this.state?.analysis || {};
+    const ind = analysis.indicators || {};
+    const ma = analysis.ma20_200 || ind.ma20_200 || {};
+    const fib = analysis.fibonacci || ind.fibonacci || {};
+
+    const liveVal = {
+      ma200: ma.available ? `${ma.ma20}/${ma.ma200} (${ma.posture_valid ? "SLANT/HORIZ" : "STEEP"})` : (ind.ma20 ? `MA20 ₹${ind.ma20}` : "Warming"),
+      fib: fib.levels ? `GP ₹${fib.golden_pocket?.[0]}–${fib.golden_pocket?.[1]}` : "Swing Auto",
+      vwap: ind.vwap ? `VWAP ₹${ind.vwap}` : "—",
+      rsiVol: ind.rsi ? `RSI ${ind.rsi} · ${ind.rel_volume}x` : "—",
+      smc: `${(analysis.smc_zones || []).length} Zones`,
+      patterns: `${(analysis.patterns || []).length} Found`,
+      pivots: ind.orb_high ? `${ind.orb_low}–${ind.orb_high}` : "—",
+      bbst: ind.supertrend ? `ST ₹${ind.supertrend}` : "—",
+      vp: ind.volume_profile?.poc ? `POC ₹${ind.volume_profile.poc}` : "—",
+    };
+
+    listEl.innerHTML = this.proIndicators
+      .map((item, idx) => `
+        <div class="pro-ind-item ${item.on ? "" : "off"}" data-idx="${idx}">
+          <button type="button" class="pro-ind-toggle" data-toggle-key="${esc(item.key)}">
+            <span class="pro-ind-dot" style="background:${item.color}"></span>
+            <span class="pro-ind-txt">
+              <span>${esc(item.label)} ${item.on ? "✓" : "○"}</span>
+              <span class="pro-ind-val">${esc(liveVal[item.key] || "")}</span>
+            </span>
+          </button>
+          <span class="pro-ind-move">
+            <button type="button" class="pro-move-btn" data-move="-1" data-idx="${idx}" title="Move Up">▲</button>
+            <button type="button" class="pro-move-btn" data-move="1" data-idx="${idx}" title="Move Down">▼</button>
+          </span>
+        </div>`)
+      .join("");
+
+    listEl.querySelectorAll("[data-toggle-key]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const found = this.proIndicators.find((x) => x.key === btn.dataset.toggleKey);
+        if (!found) return;
+        found.on = !found.on;
+        this._renderProIndDock();
+        this._drawProChart();
+      });
+    });
+    listEl.querySelectorAll("[data-move]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const i = Number(btn.dataset.idx);
+        const dir = Number(btn.dataset.move);
+        const j = i + dir;
+        if (j < 0 || j >= this.proIndicators.length) return;
+        const tmp = this.proIndicators[i];
+        this.proIndicators[i] = this.proIndicators[j];
+        this.proIndicators[j] = tmp;
+        this._renderProIndDock();
+      });
+    });
+  }
+
+  _drawProChart() {
+    const analysis = this.state?.analysis;
+    if (!analysis) return;
+    const enabled = {};
+    this.proIndicators.forEach((it) => { enabled[it.key] = it.on; });
+
+    const sym = analysis.symbol || "RELIANCE";
+    const tf = String(analysis.timeframe || "5m").toUpperCase();
+    const ind = analysis.indicators || {};
+    const ma = analysis.ma20_200 || ind.ma20_200 || {};
+    const fib = analysis.fibonacci || ind.fibonacci || {};
+    const ph = analysis.market_phase || ind.market_phase || {};
+
+    $("pro-chart-heading").textContent = `${sym} · ${tf} PRO INTERACTIVE CHART (${ind.ltp ? `₹${ind.ltp}` : "LIVE"})`;
+    $("pro-phase-badge").textContent = ph.expected_change ? `PHASE: ${ph.expected_change}` : `PHASE: ${ph.current_phase || "SCANNING"}`;
+    $("pro-ma-badge").textContent = ma.available
+      ? `MA20/200: ${ma.cross_status !== "NONE" ? ma.cross_status : ma.ma20_posture} (${ma.posture_valid ? "VALID" : "STEEP"})`
+      : `MA20: ${ind.ma20 || "—"}`;
+
+    $("pr-ma").textContent = ma.available ? `${ma.ma20} (${ma.ma20_posture}) / ${ma.ma200} (${ma.ma200_posture})` : `${ind.ma20 || "Warming"}`;
+    $("pr-fib").textContent = fib.levels ? `${fib.nearest_level} ₹${fib.nearest_price} (0.618 GP ₹${fib.golden_pocket?.[0]}–${fib.golden_pocket?.[1]})` : "—";
+    $("pr-phase").textContent = ph.expected_change ? `${ph.expected_change} · ${ph.expected_time_ist || ""}` : "—";
+    $("pr-rsi").textContent = ind.rsi ? `${ind.rsi} · RelVol ${ind.rel_volume}x` : "—";
+    $("pr-vwap").textContent = ind.vwap ? `₹${ind.vwap} / ATR ₹${ind.atr}` : "—";
+
+    const errEl = $("pro-chart-error");
+    if (analysis.error) {
+      errEl.textContent = analysis.error;
+      errEl.classList.remove("hidden");
+    } else {
+      errEl.classList.add("hidden");
+    }
+
+    document.querySelectorAll(".pro-tf-btn").forEach((b) => {
+      const on = b.dataset.tf === String(analysis.timeframe || "5m").toLowerCase();
+      b.classList.toggle("active", on);
+      b.classList.toggle("cyan-btn", on);
+    });
+
+    this._renderProIndDock();
+    this.proLastLayout = drawProInteractiveChart(
+      $("pro-stock-chart"),
+      analysis,
+      enabled,
+      this.proViewport,
+      this.proHoverIdx
     );
   }
 

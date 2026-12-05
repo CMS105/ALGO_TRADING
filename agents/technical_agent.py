@@ -241,6 +241,7 @@ def analyze_timeframe(df: pd.DataFrame, timeframe: str = "5m") -> Dict[str, Any]
             "ema50": [round(float(x), 2) for x in ema50.values],
             "ma20": ma20_200.get("series_ma20", []),
             "ma200": ma20_200.get("series_ma200", []),
+            "rsi": [round(float(x), 1) for x in rsi.values],
             "bb_upper": [round(float(x), 2) for x in bb_upper.values],
             "bb_lower": [round(float(x), 2) for x in bb_lower.values],
             "supertrend": [round(float(x), 2) for x in st_val.values],

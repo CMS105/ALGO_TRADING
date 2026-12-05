@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
   <title>DHANVIX BY CMS // CASH EQUITY 3D NEURAL COCKPIT</title>
-  <link rel="stylesheet" href="/tokens.css?v=cyber15" />
-  <link rel="stylesheet" href="/styles.css?v=cyber15" />
+  <link rel="stylesheet" href="/tokens.css?v=cyber16" />
+  <link rel="stylesheet" href="/styles.css?v=cyber16" />
 </head>
 <body>
   <!-- Full-viewport 2D overlay canvas for live Bezier threads linking LIVE SIGNALS -> 3D WATCHLIST TOPOLOGY -->
@@ -33,6 +33,7 @@
         <button type="button" class="view-btn active" data-view="cockpit">3D COCKPIT</button>
         <button type="button" class="view-btn" data-view="signals">SIGNALS · TECH</button>
         <button type="button" class="view-btn" data-view="chart">TECH · SMC CHART</button>
+        <button type="button" class="view-btn" data-view="prochart">PRO CHART</button>
         <button type="button" class="view-btn" data-view="desk">PLANNER · DESK · NEWS</button>
         <button type="button" class="view-btn" data-view="journal">BACKTEST · JOURNAL</button>
         <button type="button" class="view-btn" data-view="agents">AGENTS</button>
@@ -402,6 +403,62 @@
         <div class="card-subbar">AGENT CONFIDENCE MATRIX (0–100)</div>
         <div class="agent-matrix" id="agent-matrix"></div>
       </aside>
+    </main>
+
+    <!-- ═══════════════ VIEW 2B: EXPANDABLE INTERACTIVE PRO CHART + MOVEABLE INDICATORS ═══════════════ -->
+    <main class="grid-prochart hidden" id="view-prochart">
+      <section class="card pro-chart-card" id="pro-chart-container">
+        <div class="card-head wrap-head pro-chart-head">
+          <div class="pro-title-cluster">
+            <span class="card-title" id="pro-chart-heading">RELIANCE · INTERACTIVE PRO CHART</span>
+            <span class="badge badge-cyan" id="pro-phase-badge">PHASE: SCANNING</span>
+            <span class="badge badge-amber" id="pro-ma-badge">MA 20/200: —</span>
+          </div>
+          <div class="pro-chart-controls">
+            <div class="tf-group" role="group" aria-label="Pro Chart Timeframes">
+              <button type="button" class="mini-btn cyan-btn pro-tf-btn active" data-tf="5m">5M</button>
+              <button type="button" class="mini-btn pro-tf-btn" data-tf="15m">15M</button>
+              <button type="button" class="mini-btn pro-tf-btn" data-tf="1d">1D</button>
+            </div>
+            <div class="pro-zoom-group" role="group" aria-label="Zoom and Pan Controls">
+              <button type="button" class="mini-btn" id="btn-pro-pan-left" title="Pan Older">&#9664;</button>
+              <button type="button" class="mini-btn" id="btn-pro-pan-right" title="Pan Latest">&#9654;</button>
+              <button type="button" class="mini-btn cyan-btn" id="btn-pro-zoom-in" title="Zoom In">ZOOM +</button>
+              <button type="button" class="mini-btn" id="btn-pro-zoom-out" title="Zoom Out">ZOOM -</button>
+              <button type="button" class="mini-btn" id="btn-pro-fit" title="Reset Zoom">FIT</button>
+            </div>
+            <button type="button" class="mini-btn accent" id="btn-pro-dock-toggle">INDICATORS</button>
+            <button type="button" class="mini-btn cyan-btn" id="btn-pro-expand">&#8865; EXPAND</button>
+          </div>
+        </div>
+
+        <div class="pro-chart-stage" id="pro-chart-stage">
+          <canvas id="pro-stock-chart"></canvas>
+          <div class="pro-ohlc-hud" id="pro-ohlc-hud">Scroll or pinch to zoom · Drag canvas to pan · Drag Indicators Dock anywhere</div>
+
+          <!-- Moveable & Accessible Floating Indicator Dock -->
+          <aside class="pro-ind-dock" id="pro-ind-dock" aria-label="Moveable Chart Indicators">
+            <div class="pro-dock-head" id="pro-ind-drag-handle" title="Drag to move anywhere over chart">
+              <span class="pro-drag-grip">&#8942;&#8942; INDICATORS (DRAG)</span>
+              <div class="pro-dock-actions">
+                <button type="button" class="dock-icon-btn" id="btn-pro-dock-snap" title="Reset Dock Position">&#8634;</button>
+                <button type="button" class="dock-icon-btn" id="btn-pro-dock-collapse" title="Minimize Dock">&#9662;</button>
+              </div>
+            </div>
+            <div class="pro-ind-list" id="pro-ind-list"></div>
+          </aside>
+
+          <div class="chart-empty-overlay hidden" id="pro-chart-error"></div>
+        </div>
+
+        <div class="pro-bottom-ribbon" id="pro-bottom-ribbon">
+          <span>MA 20/200: <strong id="pr-ma">—</strong></span>
+          <span>FIBONACCI: <strong id="pr-fib">—</strong></span>
+          <span>PHASE CHANGE &amp; IST TIME: <strong id="pr-phase">—</strong></span>
+          <span>RSI(14) &amp; VOL: <strong id="pr-rsi">—</strong></span>
+          <span>VWAP / ATR: <strong id="pr-vwap">—</strong></span>
+        </div>
+      </section>
     </main>
 
     <!-- ═══════════════ VIEW 3: PLANNER · INTRADAY DESK · LIVE NEWS ═══════════════ -->
@@ -858,12 +915,13 @@
   <nav class="mobile-bottom-nav" id="mobile-nav" aria-label="Mobile View Switcher">
     <button type="button" class="mob-btn active" data-view="cockpit">3D</button>
     <button type="button" class="mob-btn" data-view="signals">SIGNALS</button>
-    <button type="button" class="mob-btn" data-view="chart">CHART</button>
+    <button type="button" class="mob-btn" data-view="chart">SMC</button>
+    <button type="button" class="mob-btn" data-view="prochart">PRO</button>
     <button type="button" class="mob-btn" data-view="desk">DESK</button>
     <button type="button" class="mob-btn" data-view="journal">JOURNAL</button>
     <button type="button" class="mob-btn" data-view="agents">AGENTS</button>
   </nav>
 
-  <script type="module" src="/app.js?v=cyber15"></script>
+  <script type="module" src="/app.js?v=cyber16"></script>
 </body>
 </html>

@@ -447,3 +447,359 @@ export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1)
     ctx.setLineDash([]);
   }
 }
+
+export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport = {}, hoverLocalIdx = -1) {
+  const prep = prepCanvas(canvas);
+  if (!prep) return { start: 0, count: 0, plotL: 12, plotR: 86, plotW: 100 };
+  const { ctx, w, h } = prep;
+  const allCandles = analysis?.candles || [];
+  if (!allCandles.length) {
+    ctx.fillStyle = "#93c5fd";
+    ctx.font = "bold 13px monospace";
+    ctx.fillText("Loading live market candles...", 24, h / 2);
+    return { start: 0, count: 0, plotL: 12, plotR: 86, plotW: 100 };
+  }
+
+  const total = allCandles.length;
+  const reqCount = Math.max(16, Math.min(total, Number(viewport.count) || Math.min(total, 72)));
+  const maxOffset = Math.max(0, total - reqCount);
+  const offsetRight = Math.max(0, Math.min(maxOffset, Number(viewport.offsetRight) || 0));
+  const start = Math.max(0, total - reqCount - offsetRight);
+  const end = Math.min(total, start + reqCount);
+  const candles = allCandles.slice(start, end);
+  const count = candles.length;
+
+  const padL = 14;
+  const padR = 86;
+  const padT = 26;
+  const padB = 26;
+  const showSub = enabled.rsiVol !== false;
+  const gapPane = showSub ? 14 : 0;
+  const availH = Math.max(120, h - padT - padB);
+  const subH = showSub ? Math.max(66, Math.floor(availH * 0.24)) : 0;
+  const mainH = Math.max(90, availH - subH - gapPane);
+  const mainBot = padT + mainH;
+  const subTop = mainBot + gapPane;
+  const subBot = h - padB;
+  const plotW = Math.max(80, w - padL - padR);
+  const plotRight = w - padR;
+
+  let minP = Infinity;
+  let maxP = -Infinity;
+  for (const c of candles) {
+    minP = Math.min(minP, c.low);
+    maxP = Math.max(maxP, c.high);
+  }
+  const ind = analysis.indicators || {};
+  const ser = analysis.series || {};
+  if (enabled.ma200 !== false) {
+    [...(ser.ma20 || []).slice(start, end), ...(ser.ma200 || []).slice(start, end)].forEach((v) => {
+      if (v != null && v > 0) {
+        minP = Math.min(minP, v);
+        maxP = Math.max(maxP, v);
+      }
+    });
+  }
+  if (enabled.pivots) {
+    if (ind.pdh) maxP = Math.max(maxP, ind.pdh);
+    if (ind.pdl) minP = Math.min(minP, ind.pdl);
+  }
+  const padPrice = (maxP - minP) * 0.08 || 1.0;
+  minP -= padPrice;
+  maxP += padPrice;
+
+  const toY = (p) => padT + ((maxP - p) / (maxP - minP)) * mainH;
+  const stepX = plotW / Math.max(1, count);
+  const toX = (i) => padL + (i + 0.5) * stepX;
+
+  // Background Grid & Crisp Readable Right Price Axis (11.5px font)
+  ctx.font = "11px monospace";
+  for (let g = 0; g <= 5; g++) {
+    const p = minP + (g / 5) * (maxP - minP);
+    const y = Math.round(toY(p)) + 0.5;
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.09)";
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(plotRight, y);
+    ctx.stroke();
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText(`₹${p.toFixed(2)}`, plotRight + 8, y + 4);
+  }
+
+  // Right vertical divider line & Time Axis ticks (crisp 11px)
+  ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+  ctx.beginPath();
+  ctx.moveTo(plotRight, padT);
+  ctx.lineTo(plotRight, subBot);
+  ctx.stroke();
+
+  const timeTicks = Math.min(6, count);
+  for (let t = 0; t < timeTicks; t++) {
+    const idx = Math.min(count - 1, Math.floor((t / Math.max(1, timeTicks - 1)) * (count - 1)));
+    const x = toX(idx);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.06)";
+    ctx.beginPath();
+    ctx.moveTo(x, padT);
+    ctx.lineTo(x, subBot);
+    ctx.stroke();
+    ctx.fillStyle = "#64748b";
+    ctx.fillText(candles[idx].time || "", Math.max(padL, Math.min(plotRight - 72, x - 28)), h - 7);
+  }
+
+  // Volume Profile along right edge inside main plot
+  if (enabled.vp && ind.volume_profile?.bins?.length) {
+    for (const b of ind.volume_profile.bins) {
+      if (b.high < minP || b.low > maxP) continue;
+      const y1 = toY(Math.min(maxP, b.high));
+      const y2 = toY(Math.max(minP, b.low));
+      const bw = b.norm * Math.min(68, plotW * 0.14);
+      ctx.fillStyle = b.is_poc ? "rgba(255, 184, 48, 0.36)" : "rgba(56, 189, 248, 0.14)";
+      ctx.fillRect(plotRight - bw, y1, bw, Math.max(2, y2 - y1 - 1));
+    }
+  }
+
+  // Fibonacci Retracement Levels + Golden Pocket Band
+  if (enabled.fib !== false && analysis.fibonacci?.levels) {
+    const fib = analysis.fibonacci;
+    if (fib.golden_pocket?.length === 2) {
+      const yTop = Math.max(padT, toY(Math.max(fib.golden_pocket[0], fib.golden_pocket[1])));
+      const yBot = Math.min(mainBot, toY(Math.min(fib.golden_pocket[0], fib.golden_pocket[1])));
+      if (yBot > yTop) {
+        ctx.fillStyle = "rgba(255, 184, 48, 0.08)";
+        ctx.fillRect(padL, yTop, plotW, yBot - yTop);
+      }
+    }
+    const fCols = { "38.2%": "#38bdf8", "50.0%": "#fbbf24", "61.8%": "#f59e0b", "78.6%": "#a78bfa" };
+    Object.entries(fib.levels).forEach(([k, p]) => {
+      if (p < minP || p > maxP) return;
+      const y = toY(p);
+      ctx.strokeStyle = fCols[k] || "rgba(148, 163, 184, 0.36)";
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(plotRight, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = fCols[k] || "#94a3b8";
+      ctx.fillText(`FIB ${k} ₹${p}`, padL + 8, Math.max(padT + 11, y - 4));
+    });
+  }
+
+  // SMC Zones adjusted cleanly to visible slice [start, end)
+  if (enabled.smc && analysis.smc_zones?.length) {
+    for (const z of analysis.smc_zones) {
+      const sIdx = Math.max(0, z.start_idx - start);
+      const eIdx = Math.min(count - 1, z.end_idx - start);
+      if (z.end_idx < start || z.start_idx >= end || z.high < minP || z.low > maxP) continue;
+      const x1 = toX(sIdx);
+      const x2 = Math.min(plotRight, toX(eIdx) + stepX * 0.5);
+      const yHi = Math.max(padT, toY(z.high));
+      const yLo = Math.min(mainBot, toY(z.low));
+      if (z.kind === "BOS" || z.kind === "CHOCH") {
+        ctx.strokeStyle = z.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
+        ctx.setLineDash([6, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x1, yHi);
+        ctx.lineTo(x2, yHi);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.fillText(z.label, x1 + 4, Math.max(padT + 12, yHi - 4));
+      } else if (z.kind !== "PREMIUM" && z.kind !== "DISCOUNT") {
+        ctx.fillStyle = z.direction === "BULLISH" ? "rgba(16, 245, 157, 0.14)" : "rgba(255, 59, 92, 0.14)";
+        ctx.fillRect(x1, yHi, Math.max(10, x2 - x1), Math.max(5, yLo - yHi));
+        ctx.fillStyle = z.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
+        ctx.fillText(z.label, x1 + 4, Math.min(mainBot - 4, yHi + 13));
+      }
+    }
+  }
+
+  // Pivots / ORB / PDH / PDL
+  if (enabled.pivots) {
+    const drawLvl = (p, col, lbl) => {
+      if (!p || p < minP || p > maxP) return;
+      const y = toY(p);
+      ctx.strokeStyle = col;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(plotRight, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = col;
+      ctx.fillText(`${lbl} ₹${p}`, Math.max(padL, plotRight - 110), Math.max(padT + 12, y - 4));
+    };
+    drawLvl(ind.pdh, "rgba(255, 59, 92, 0.78)", "PDH");
+    drawLvl(ind.pdl, "rgba(16, 245, 157, 0.78)", "PDL");
+    drawLvl(ind.orb_high, "rgba(34, 211, 238, 0.8)", "ORB-H");
+    drawLvl(ind.orb_low, "rgba(34, 211, 238, 0.8)", "ORB-L");
+  }
+
+  const drawSliceLine = (fullArr, col, width = 1.6) => {
+    if (!fullArr?.length) return;
+    const sub = fullArr.slice(start, end);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    let started = false;
+    sub.forEach((v, i) => {
+      if (v == null || Number.isNaN(Number(v)) || Number(v) <= 0) return;
+      const x = toX(i);
+      const y = Math.max(padT, Math.min(mainBot, toY(Number(v))));
+      if (!started) {
+        ctx.moveTo(x, y);
+        started = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    });
+    if (started) ctx.stroke();
+    ctx.lineWidth = 1;
+  };
+
+  if (enabled.vwap !== false) {
+    drawSliceLine(ser.vwap, "#ffb830", 2.0);
+    drawSliceLine(ser.ema9, "#22d3ee", 1.3);
+    drawSliceLine(ser.ema21, "#a78bfa", 1.3);
+  }
+  if (enabled.bbst) {
+    drawSliceLine(ser.bb_upper, "rgba(148, 163, 184, 0.5)", 1.0);
+    drawSliceLine(ser.bb_lower, "rgba(148, 163, 184, 0.5)", 1.0);
+    drawSliceLine(ser.supertrend, "#38bdf8", 1.5);
+  }
+  if (enabled.ma200 !== false) {
+    drawSliceLine(ser.ma20, "#facc15", 1.9);
+    drawSliceLine(ser.ma200, "#f8fafc", 2.2);
+  }
+
+  // Candlesticks (clipped cleanly to upper main pane)
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(padL, padT, plotW, mainH);
+  ctx.clip();
+  const bodyW = Math.max(3, Math.min(22, stepX * 0.66));
+  candles.forEach((c, i) => {
+    const x = toX(i);
+    const up = c.close >= c.open;
+    const col = up ? "#10f59d" : "#ff3b5c";
+    ctx.strokeStyle = col;
+    ctx.fillStyle = col;
+    ctx.lineWidth = Math.max(1.2, Math.min(2.2, bodyW * 0.16));
+    ctx.beginPath();
+    ctx.moveTo(x, toY(c.high));
+    ctx.lineTo(x, toY(c.low));
+    ctx.stroke();
+    const yTop = toY(Math.max(c.open, c.close));
+    const yBot = toY(Math.min(c.open, c.close));
+    ctx.fillRect(x - bodyW / 2, yTop, bodyW, Math.max(2, yBot - yTop));
+  });
+  ctx.lineWidth = 1;
+
+  // Pattern Dots
+  if (enabled.patterns && analysis.patterns?.length) {
+    for (const p of analysis.patterns) {
+      const idx = p.end_idx - start;
+      if (idx < 0 || idx >= count) continue;
+      const px = toX(idx);
+      const py = toY(p.trigger_price);
+      ctx.fillStyle = p.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
+      ctx.beginPath();
+      ctx.arc(px, py, 4.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = "bold 10.5px monospace";
+      ctx.fillText(p.name, Math.max(padL + 4, Math.min(plotRight - 95, px - 26)), Math.max(padT + 14, py - 9));
+    }
+  }
+  ctx.restore();
+
+  // Live Last Price Pill on Right Price Axis
+  const lastC = candles[count - 1];
+  if (lastC) {
+    const ly = Math.max(padT + 10, Math.min(mainBot - 10, toY(lastC.close)));
+    ctx.fillStyle = "#0ea5e9";
+    ctx.fillRect(plotRight + 2, ly - 10, padR - 6, 20);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 11px monospace";
+    ctx.fillText(`₹${lastC.close.toFixed(2)}`, plotRight + 7, ly + 4);
+  }
+
+  // Lower Volume & RSI(14) Sub-Pane
+  if (showSub) {
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.22)";
+    ctx.beginPath();
+    ctx.moveTo(padL, subTop);
+    ctx.lineTo(plotRight, subTop);
+    ctx.stroke();
+
+    const maxVol = Math.max(1, ...candles.map((c) => Number(c.volume || 0)));
+    candles.forEach((c, i) => {
+      const x = toX(i);
+      const vh = (Number(c.volume || 0) / maxVol) * (subH * 0.72);
+      ctx.fillStyle = c.close >= c.open ? "rgba(16, 245, 157, 0.28)" : "rgba(255, 59, 92, 0.28)";
+      ctx.fillRect(x - bodyW / 2, subBot - vh, bodyW, Math.max(1, vh));
+    });
+
+    const rsiSlice = (ser.rsi || []).slice(start, end);
+    const toRsiY = (rVal) => subTop + 4 + ((100 - Math.max(0, Math.min(100, rVal))) / 100) * (subH - 8);
+    [70, 30].forEach((lvl) => {
+      const ry = toRsiY(lvl);
+      ctx.strokeStyle = lvl === 70 ? "rgba(255, 59, 92, 0.35)" : "rgba(16, 245, 157, 0.35)";
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(padL, ry);
+      ctx.lineTo(plotRight, ry);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    });
+
+    if (rsiSlice.length) {
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      let started = false;
+      rsiSlice.forEach((v, i) => {
+        if (v == null || Number.isNaN(Number(v))) return;
+        const x = toX(i);
+        const y = toRsiY(Number(v));
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+      if (started) ctx.stroke();
+      ctx.lineWidth = 1;
+      const lastRsi = rsiSlice[rsiSlice.length - 1];
+      ctx.fillStyle = "#38bdf8";
+      ctx.font = "bold 10.5px monospace";
+      ctx.fillText(`RSI ${lastRsi ?? "—"}`, plotRight + 8, subTop + subH * 0.52);
+    }
+    ctx.fillStyle = "#64748b";
+    ctx.font = "10px monospace";
+    ctx.fillText("VOL + RSI(14)", padL + 6, subTop + 12);
+  }
+
+  // Interactive Crosshair (Hover / Scrub)
+  if (hoverLocalIdx >= 0 && hoverLocalIdx < count) {
+    const hx = toX(hoverLocalIdx);
+    const hc = candles[hoverLocalIdx];
+    const hy = toY(hc.close);
+    ctx.strokeStyle = "rgba(248, 250, 252, 0.42)";
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(hx, padT);
+    ctx.lineTo(hx, subBot);
+    ctx.moveTo(padL, hy);
+    ctx.lineTo(plotRight, hy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#0ea5e9";
+    ctx.fillRect(plotRight + 2, Math.max(padT, Math.min(mainBot - 18, hy - 9)), padR - 6, 18);
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 10.5px monospace";
+    ctx.fillText(`₹${hc.close.toFixed(2)}`, plotRight + 6, Math.max(padT + 12, Math.min(mainBot - 5, hy + 4)));
+  }
+
+  return { start, count, plotL: padL, plotR: padR, plotW };
+}

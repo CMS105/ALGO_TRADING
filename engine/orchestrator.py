@@ -759,7 +759,7 @@ class MultiAgentOrchestrator:
         prefer_cache: bool = False,
     ) -> Dict[str, Any]:
         sym = symbol.replace(".NS", "").strip().upper() or "RELIANCE"
-        tf = "15m" if timeframe == "15m" else "5m"
+        tf = "1d" if timeframe == "1d" else ("15m" if timeframe == "15m" else "5m")
         if set_active:
             self.active_symbol = sym
             self.active_timeframe = tf
@@ -779,7 +779,11 @@ class MultiAgentOrchestrator:
         try:
             df_5m = self.market_adapter.get_ohlcv(sym, interval="5m", period="5d")
             df_15m = self.market_adapter.get_ohlcv(sym, interval="15m", period="15d")
-            chart_df = df_15m if (tf == "15m" and not df_15m.empty) else df_5m
+            df_1d = self.market_adapter.get_ohlcv(sym, interval="1d", period="1y") if tf == "1d" else None
+            if tf == "1d" and df_1d is not None and not df_1d.empty:
+                chart_df = df_1d
+            else:
+                chart_df = df_15m if (tf == "15m" and not df_15m.empty) else df_5m
 
             if chart_df is None or chart_df.empty:
                 msg = f"No live or cached intraday bars returned for {sym}.NS"
@@ -833,11 +837,11 @@ class MultiAgentOrchestrator:
                 sym, chart_df, orb_high=tf_metrics.get("orb_high", 0.0), orb_low=tf_metrics.get("orb_low", 0.0)
             )
 
-            tail = chart_df.tail(120)
+            tail = chart_df.tail(220)
             start_pos = len(chart_df) - len(tail)
             for idx, row in tail.iterrows():
                 candles_out.append({
-                    "time": idx.strftime("%d %b %H:%M"),
+                    "time": idx.strftime("%d %b %y") if tf == "1d" else idx.strftime("%d %b %H:%M"),
                     "open": round(float(row["Open"]), 2),
                     "high": round(float(row["High"]), 2),
                     "low": round(float(row["Low"]), 2),
