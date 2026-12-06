@@ -129,7 +129,7 @@ export function mountScanner(mountEl, store, router) {
   const render = () => safeRenderWidget(mountEl, () => {
     const st = store.state;
     const sc = st?.scanner || {};
-    const stocks = sc.stocks || [];
+    const stocks = (sc.stocks || []).filter((s) => Number(s.ltp || 0) >= 90);
     let list = [...stocks];
     if (flt === "UNDER250") list = list.filter((s) => s.ltp <= 250);
     else if (flt === "UNDER500") list = list.filter((s) => s.ltp <= 500);
@@ -140,7 +140,7 @@ export function mountScanner(mountEl, store, router) {
       <div class="dx-page-head">
         <div>
           <h1 class="dx-h1">All-NSE Cash Scanner</h1>
-          <p class="dx-sub">Small-cap, mid-cap, large-cap &amp; newly listed NSE equities sorted by momentum, volume &amp; news catalysts.</p>
+          <p class="dx-sub">Non-penny (&ge; ₹90) small-cap, mid-cap, large-cap &amp; newly listed NSE equities sorted by momentum &amp; volume.</p>
         </div>
         <div class="dx-head-meta">
           <span class="dx-muted-sm">Updated ${esc(sc.updated_ist || store.cachedAtIst || "—")}</span>
@@ -151,10 +151,10 @@ export function mountScanner(mountEl, store, router) {
       <section class="dx-card">
         <div class="dx-scanner-bar">
           <div class="dx-seg-pills">
-            ${["ALL", "UNDER250", "UNDER500", "UPCOMING", "GAINERS"].map((f) => `<button type="button" class="dx-pill ${flt === f ? "active" : ""}" data-sc-flt="${f}">${f === "ALL" ? "Priority All" : f === "UNDER250" ? "≤ ₹250" : f === "UNDER500" ? "≤ ₹500" : f}</button>`).join("")}
+            ${["ALL", "UNDER250", "UNDER500", "UPCOMING", "GAINERS"].map((f) => `<button type="button" class="dx-pill ${flt === f ? "active" : ""}" data-sc-flt="${f}">${f === "ALL" ? "Priority All (₹90+)" : f === "UNDER250" ? "₹90–₹250" : f === "UNDER500" ? "₹90–₹500" : f}</button>`).join("")}
           </div>
           <form class="dx-inline-search" id="sc-lookup-form">
-            <input type="text" id="sc-lookup-in" placeholder="Search NSE ticker (e.g. SUZLON)" maxlength="18"/>
+            <input type="text" id="sc-lookup-in" placeholder="Search NSE ticker (e.g. TATASTEEL)" maxlength="18"/>
             <button type="submit" class="dx-btn-gold dx-btn-sm">Lookup</button>
           </form>
         </div>

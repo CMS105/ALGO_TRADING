@@ -76,6 +76,8 @@ class PlannerAgent(BaseAgent):
             vol = df_1d["Volume"].astype(float)
 
             ltp = float(close.iloc[-1])
+            if ltp < float(settings.trading.MIN_STOCK_PRICE_INR):
+                continue
             prev = float(close.iloc[-2])
             pct = ((ltp - prev) / prev * 100.0) if prev > 0 else 0.0
             avg_vol_20 = float(vol.iloc[-21:-1].mean()) if len(vol) > 21 else float(vol.mean())

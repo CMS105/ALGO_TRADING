@@ -172,6 +172,24 @@ class AssistantStorage:
                     value TEXT NOT NULL,
                     updated_ist TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS user_positions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    symbol TEXT NOT NULL,
+                    side TEXT NOT NULL DEFAULT 'BUY',
+                    qty INTEGER DEFAULT 1,
+                    buy_price REAL NOT NULL,
+                    stop_loss REAL NOT NULL,
+                    target_1 REAL NOT NULL,
+                    target_2 REAL NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'HOLDING',
+                    notified_events_json TEXT DEFAULT '{}',
+                    last_warning_ist TEXT DEFAULT '',
+                    warning_reason TEXT DEFAULT '',
+                    opened_ist TEXT NOT NULL,
+                    updated_ist TEXT NOT NULL,
+                    closed_ist TEXT DEFAULT ''
+                );
                 """
             )
             self.conn.commit()
@@ -671,3 +689,128 @@ class AssistantStorage:
         with self.lock:
             row = self.conn.execute("SELECT value FROM app_settings WHERE key = ?", (str(key),)).fetchone()
         return row["value"] if row else default
+
+    # Interactive Telegram User-Bought Positions (24x7/Intraday All-Agent Monitoring)
+    def upsert_user_position(
+        self,
+        symbol: str,
+        side: str,
+        qty: int,
+        buy_price: float,
+        stop_loss: float,
+        target_1: float,
+        target_2: float,
+    ) -> Dict[str, Any]:
+        sym = symbol.strip().upper().replace(".NS", "")
+        side_norm = "SELL" if str(side).upper() in ("SELL", "SHORT") else "BUY"
+        now_s = now_ist_str()
+        with self.lock:
+            existing = self.conn.execute(
+                "SELECT id FROM user_positions WHERE symbol = ? AND status IN ('HOLDING', 'SELL_WARNED') ORDER BY id DESC LIMIT 1",
+                (sym,),
+            ).fetchone()
+            if existing:
+                pos_id = int(existing["id"])
+                self.conn.execute(
+                    """
+                    UPDATE user_positions
+                    SET side = ?, qty = ?, buy_price = ?, stop_loss = ?, target_1 = ?, target_2 = ?,
+                        status = 'HOLDING', notified_events_json = '{}', warning_reason = '', updated_ist = ?
+                    WHERE id = ?
+                    """,
+                    (side_norm, max(1, int(qty)), float(buy_price), float(stop_loss), float(target_1), float(target_2), now_s, pos_id),
+                )
+            else:
+                cur = self.conn.execute(
+                    """
+                    INSERT INTO user_positions
+                    (symbol, side, qty, buy_price, stop_loss, target_1, target_2, status, notified_events_json, opened_ist, updated_ist)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'HOLDING', '{}', ?, ?)
+                    """,
+                    (sym, side_norm, max(1, int(qty)), float(buy_price), float(stop_loss), float(target_1), float(target_2), now_s, now_s),
+                )
+                pos_id = int(cur.lastrowid)
+            self.conn.commit()
+            row = self.conn.execute("SELECT * FROM user_positions WHERE id = ?", (pos_id,)).fetchone()
+        res = dict(row)
+        res["notified_events"] = json.loads(res.pop("notified_events_json", "{}") or "{}")
+        return res
+
+    def get_active_user_positions(self) -> List[Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT * FROM user_positions WHERE status IN ('HOLDING', 'SELL_WARNED') ORDER BY id DESC"
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            raw = d.pop("notified_events_json", "{}") or "{}"
+            try:
+                d["notified_events"] = json.loads(raw)
+            except Exception:
+                d["notified_events"] = {}
+            out.append(d)
+        return out
+
+    def record_user_position_event(
+        self,
+        pos_id: int,
+        event_key: str,
+        ts_epoch: float,
+        new_status: Optional[str] = None,
+        warning_reason: Optional[str] = None,
+    ):
+        now_s = now_ist_str()
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT notified_events_json, status, warning_reason FROM user_positions WHERE id = ?",
+                (int(pos_id),),
+            ).fetchone()
+            if not row:
+                return
+            try:
+                evts = json.loads(row["notified_events_json"] or "{}")
+                if not isinstance(evts, dict):
+                    evts = {}
+            except Exception:
+                evts = {}
+            evts[event_key] = float(ts_epoch)
+            status = new_status or row["status"]
+            reason = warning_reason if warning_reason is not None else row["warning_reason"]
+            self.conn.execute(
+                """
+                UPDATE user_positions
+                SET notified_events_json = ?, status = ?, last_warning_ist = ?, warning_reason = ?, updated_ist = ?
+                WHERE id = ?
+                """,
+                (json.dumps(evts), status, now_s, reason, now_s, int(pos_id)),
+            )
+            self.conn.commit()
+
+    def close_user_position(self, symbol: Optional[str] = None) -> List[str]:
+        now_s = now_ist_str()
+        with self.lock:
+            if symbol:
+                sym = symbol.strip().upper().replace(".NS", "")
+                rows = self.conn.execute(
+                    "SELECT id, symbol FROM user_positions WHERE symbol = ? AND status IN ('HOLDING', 'SELL_WARNED')",
+                    (sym,),
+                ).fetchall()
+            else:
+                rows = self.conn.execute(
+                    "SELECT id, symbol FROM user_positions WHERE status IN ('HOLDING', 'SELL_WARNED')"
+                ).fetchall()
+            closed_syms = [r["symbol"] for r in rows]
+            if closed_syms:
+                if symbol:
+                    self.conn.execute(
+                        "UPDATE user_positions SET status = 'EXITED', closed_ist = ?, updated_ist = ? WHERE symbol = ? AND status IN ('HOLDING', 'SELL_WARNED')",
+                        (now_s, now_s, symbol.strip().upper().replace(".NS", "")),
+                    )
+                else:
+                    self.conn.execute(
+                        "UPDATE user_positions SET status = 'EXITED', closed_ist = ?, updated_ist = ? WHERE status IN ('HOLDING', 'SELL_WARNED')",
+                        (now_s, now_s),
+                    )
+                self.conn.commit()
+        return closed_syms

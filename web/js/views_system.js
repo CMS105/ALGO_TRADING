@@ -391,6 +391,7 @@ export function mountAlerts(mountEl, store) {
     const st = store.state;
     const ch = st?.alert_channels || {};
     const alerts = st?.alerts || [];
+    const held = st?.held_positions || [];
     const dr = st?.daily_risk || {};
     const autoOn = Boolean(dr.telegram_live_enabled ?? true);
     const anyChanReady = Boolean(ch.ntfy_configured || ch.telegram_configured);
@@ -423,8 +424,12 @@ export function mountAlerts(mountEl, store) {
 
         <div class="dx-kv-list">
           <div>
-            <span class="dx-k">60s All-NSE 20/200 MA (Slanting/Horiz) &amp; Phase Shift Scanner</span>
+            <span class="dx-k">60s All-NSE Non-Penny (&ge; ₹90) 20/200 MA &amp; Phase Scanner</span>
             <strong class="pos">Automatic · ${phaseCnt} active signal${phaseCnt === 1 ? "" : "s"}</strong>
+          </div>
+          <div>
+            <span class="dx-k">25s Live Held-Position Monitor (Reply &ldquo;I bought &lt;STOCK&gt;&rdquo; on Telegram)</span>
+            <strong class="pos">Automatic · ${held.length} holding${held.length === 1 ? "" : "s"} watched by all agents</strong>
           </div>
           <div>
             <span class="dx-k">Live Intraday 5-Minute Update (09:15–15:30 IST, Mon–Fri)</span>
@@ -435,8 +440,8 @@ export function mountAlerts(mountEl, store) {
             <strong class="pos">Automatic (08:30 · 09:10 · 15:35 IST)</strong>
           </div>
           <div>
-            <span class="dx-k">Trade Protection Alerts (SL Hit · Target 1 · 15:10 IST Exit Guard)</span>
-            <strong class="pos">Automatic monitoring</strong>
+            <span class="dx-k">Urgent &ldquo;SELL ASAP&rdquo; Protection (SL Hit · Negative News · Reversal · 15:10 Exit)</span>
+            <strong class="pos">Immediate push to Telegram + ntfy</strong>
           </div>
         </div>
 
@@ -470,6 +475,11 @@ export function mountAlerts(mountEl, store) {
             </p>
           </div>
         </details>
+      </section>
+
+      <section class="dx-card">
+        <div class="dx-card-head"><h2>Telegram-Monitored Active Holdings (${held.length})</h2></div>
+        ${held.length ? `<ul class="dx-clean-list">${held.map((p) => `<li><span class="dx-badge ${p.status === "SELL_WARNED" ? "neg" : "pos"}">${esc(p.status)}</span> <strong>${esc(p.side)} ${esc(p.symbol)}</strong> @ ${fmtINR(p.buy_price)} · Target ${fmtINR(p.target_1)} · SL ${fmtINR(p.stop_loss)}${p.warning_reason ? `<div class="neg" style="font-size:12px;">Threat: ${esc(p.warning_reason)}</div>` : `<div class="dx-muted-sm">All agents monitoring continuously every 25s (even when website is closed)</div>`}</li>`).join("")}</ul>` : `<p class="dx-muted-sm">No active holdings registered yet. Message your Telegram bot <strong>&ldquo;I bought TATASTEEL&rdquo;</strong> anytime — all agents will monitor it and send an urgent <strong>SELL ASAP</strong> alert if anything turns wrong.</p>`}
       </section>
 
       <section class="dx-card">

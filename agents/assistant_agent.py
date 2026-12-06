@@ -81,10 +81,11 @@ def parse_natural_query(question: str, default_capital: float = 10_000.0, defaul
         capital = max(1000.0, float(m_num.group(1).replace(",", "")))
 
     # Max stock price filter: "under 300", "less than 500", "below 200", "< 400"
-    max_price = float(default_max_price)
+    min_floor = float(settings.trading.MIN_STOCK_PRICE_INR)
+    max_price = max(min_floor, float(default_max_price))
     m_px = re.search(r"(?:under|below|less\s*than|within|max\s*price|<|<=)\s*(?:₹|rs\.?)?\s*(\d{2,4})", low)
     if m_px:
-        max_price = max(50.0, float(m_px.group(1)))
+        max_price = max(min_floor, float(m_px.group(1)))
     elif any(w in low for w in ("all stocks", "any price", "high price", "bluechip")):
         max_price = 50_000.0
 
@@ -170,21 +171,23 @@ class AssistantAdvisorAgent(BaseAgent):
         top_n: int = 5,
         leverage_x: float = 5.0,
         aiml_by_symbol: Optional[Dict[str, Dict[str, Any]]] = None,
+        min_price: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Selects low-price big 1-day rally NSE Cash candidates <= max_price (default ₹500),
+        Selects non-penny NSE Cash candidates >= min_price (default ₹90) and <= max_price (default ₹500),
         computes BOTH 5x MIS Buying Power qty/profit AND 1% Risk Cap qty, blends 5m AI/ML probability,
         and sorts ASCENDING by LTP.
         """
         cap = float(capital_inr or settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR)
         lev = max(1.0, float(leverage_x or settings.trading.INTRADAY_LEVERAGE_X))
         buying_power = round(cap * lev, 2)
-        ceiling = float(max_price or settings.trading.MAX_AFFORDABLE_PICK_PRICE)
+        floor = float(settings.trading.MIN_STOCK_PRICE_INR if min_price is None else min_price)
+        ceiling = max(floor, float(max_price or settings.trading.MAX_AFFORDABLE_PICK_PRICE))
         risk_budget = cap * (settings.trading.MAX_RISK_PER_TRADE_PCT / 100.0)
 
-        eligible = [s for s in (scanner_stocks or []) if 0 < float(s.get("ltp") or 0.0) <= min(ceiling, buying_power)]
+        eligible = [s for s in (scanner_stocks or []) if floor <= float(s.get("ltp") or 0.0) <= min(ceiling, buying_power)]
         if not eligible and scanner_stocks:
-            eligible = [s for s in scanner_stocks if 0 < float(s.get("ltp") or 0.0) <= buying_power]
+            eligible = [s for s in scanner_stocks if floor <= float(s.get("ltp") or 0.0) <= buying_power]
 
         aiml_map = aiml_by_symbol or {}
         scored: List[Dict[str, Any]] = []
@@ -243,7 +246,7 @@ class AssistantAdvisorAgent(BaseAgent):
             est_profit_5x = round(max(0.0, abs(t1 - entry) * max_5x_qty - charges_5x), 2)
             risk_5x_inr = round(actual_risk * max_5x_qty, 2)
 
-            low_price_rally_bonus = 10.0 if ltp <= 200.0 else (5.0 if ltp <= 350.0 else 0.0)
+            low_price_rally_bonus = 10.0 if 90.0 <= ltp <= 250.0 else (5.0 if ltp <= 400.0 else 0.0)
             ml_bonus = ((ml_prob - 50.0) * 0.45) if ml_prob is not None else 0.0
             rally_score = (
                 atr_pct * 20.0
@@ -315,34 +318,30 @@ class AssistantAdvisorAgent(BaseAgent):
         detailed: bool = False,
         leverage_x: float = 5.0,
     ) -> str:
-        """Concise iPhone push digest sorted ascending by stock price (with 5x MIS qty & AI/ML stats)."""
+        """Simple, direct action notification: BUY/SELL, Target, SL, and Exit time (stocks >= ₹90)."""
+        min_px = float(settings.trading.MIN_STOCK_PRICE_INR)
         if not picks:
-            return f"DHANVIX BY CMS 09:10 AM: No cash setups <= ₹{max_price:.0f} passed R:R >= 1:2 & Risk checks."
+            return f"DHANVIX BY CMS: No non-penny setups (₹{min_px:.0f}–₹{max_price:.0f}) passed Target/SL rules right now."
 
         buying_power = capital_inr * max(1.0, leverage_x)
         lines = [
-            f"DHANVIX BY CMS TOP PICKS (Cap ₹{capital_inr:,.0f} · {leverage_x:.0f}x BP ₹{buying_power:,.0f} · <=₹{max_price:.0f} Asc)",
-            "Entry: Wait 09:20 IST after 09:15 gap check · Exit by 15:10 IST",
+            f"DHANVIX BY CMS · TODAY'S TOP CALLS (₹{min_px:.0f}+ | Cap ₹{capital_inr:,.0f}, {leverage_x:.0f}x ₹{buying_power:,.0f})",
+            "Simple Action Guide:",
             "",
         ]
         for p in picks:
-            ml_tag = f" · 5m AI {p['ml_prob']}%" if p.get("ml_prob") else ""
-            head = (
-                f"{p['rank']}. {p['symbol']} ₹{p['ltp']:.2f} | {p['direction']} | "
-                f"Entry ₹{p['entry']:.2f} | SL ₹{p['sl']:.2f} | "
-                f"T1 ₹{p['t1']:.2f} (1:{p['rr']}) | 5xQty {p.get('qty_5x', p['qty'])} (Est +₹{p.get('est_profit_5x_inr', 0):,.0f}){ml_tag} | Safe1%Qty {p['qty']}"
+            action = "BUY" if str(p.get("direction", "BUY")).upper() in ("BUY", "LONG") else "SELL"
+            lines.append(
+                f"{p['rank']}. {action} {p['symbol']} @ ₹{p['entry']:.2f} (LTP ₹{p['ltp']:.2f})\n"
+                f"   Target: ₹{p['t1']:.2f} (T2 ₹{p['t2']:.2f}) | SL: ₹{p['sl']:.2f} | Exit: {p.get('exit_time', '15:10 IST')} or if SL hits\n"
+                f"   Qty ({leverage_x:.0f}x): {p.get('qty_5x', p['qty'])} sh | Safe 1% Qty: {p['qty']} sh"
             )
-            lines.append(head)
             if detailed:
                 lines.append(
-                    f"   Setup: {p['setup']} ({p['sector']}) · RelVol {p['vol_surge']}x · ATR ₹{p['atr_14']} ({p['atr_pct']}%) · RSI {p['rsi_14']}\n"
-                    f"   T2 ₹{p['t2']:.2f} · 5x Risk ₹{p.get('risk_5x_inr', 0):,.0f} · 1% Risk ₹{p['risk_inr']:.0f} · "
-                    f"Charges(1%/5x) ₹{p['charges_inr']:.1f}/₹{p.get('charges_5x_inr', 0):.1f}\n"
-                    f"   Rule: {p['invalidation']}"
+                    f"   Note: {p['setup']} ({p['sector']}) · RelVol {p['vol_surge']}x · {p['invalidation']}"
                 )
-        if not detailed:
-            lines.append("")
-            lines.append("Ask MORE INFO <SYMBOL> or chat with AI Bot for 5m AI/ML + Tech/SMC/Patterns.")
+        lines.append("")
+        lines.append("Reply on Telegram: 'I bought <STOCK>' (example: 'I bought TATASTEEL') so all agents monitor it live and alert SELL ASAP if anything goes wrong.")
         return "\n".join(lines)
 
     def format_5m_telegram_pulse(
@@ -352,27 +351,28 @@ class AssistantAdvisorAgent(BaseAgent):
         capital_inr: float,
         leverage_x: float = 5.0,
     ) -> str:
-        """Continuous 5-minute AI/ML + Chart Pattern live Telegram update."""
-        a_sym = (active_analysis or {}).get("symbol") or "NSE"
-        aiml = (active_analysis or {}).get("aiml") or {}
-        pats = [p.get("name", "") for p in ((active_analysis or {}).get("patterns") or [])[:3]]
+        """Simple continuous 5m automatic Telegram + ntfy update: What to BUY/SELL, Target, SL, and Exit."""
         ts_ist = (active_analysis or {}).get("updated_ist") or datetime.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
         bp = capital_inr * max(1.0, leverage_x)
+        min_px = float(settings.trading.MIN_STOCK_PRICE_INR)
 
         lines = [
-            f"DHANVIX BY CMS 5m LIVE AI/ML UPDATE ({ts_ist})",
-            f"Capital: ₹{capital_inr:,.0f} ({leverage_x:.0f}x Buying Power ₹{bp:,.0f})",
-            f"5m Focus [{a_sym}]: AI/ML={aiml.get('ml_direction', 'NEUTRAL')} {max(aiml.get('ml_bull_prob', 50), aiml.get('ml_bear_prob', 50)):.1f}% ({aiml.get('regime', 'SCAN')}) · Patterns={', '.join(pats) or 'Scanning'}",
+            f"DHANVIX BY CMS · 5m AUTO CALLS ({ts_ist})",
+            f"Capital ₹{capital_inr:,.0f} ({leverage_x:.0f}x ₹{bp:,.0f}) · Only Non-Penny >=₹{min_px:.0f}:",
             "",
-            "Low-Price 5x Rally Setups (Asc):",
         ]
-        for p in picks[:4]:
-            ml_txt = f"AI {p['ml_prob']}%" if p.get("ml_prob") else f"Conf {p['confidence']}%"
-            lines.append(
-                f"{p['rank']}. {p['symbol']} ₹{p['ltp']:.2f} {p['direction']} | E {p['entry']:.2f} SL {p['sl']:.2f} T1 {p['t1']:.2f} (1:{p['rr']}) | "
-                f"5xQty {p.get('qty_5x', p['qty'])} (+₹{p.get('est_profit_5x_inr', 0):,.0f}) · {ml_txt}"
-            )
-        lines.append("Exit all intraday positions before 15:10 IST. Decision-support only.")
+        if picks:
+            for p in picks[:3]:
+                action = "BUY" if str(p.get("direction", "BUY")).upper() in ("BUY", "LONG") else "SELL"
+                lines.append(
+                    f"{p['rank']}. {action} {p['symbol']} @ ₹{p['entry']:.2f}\n"
+                    f"   Target: ₹{p['t1']:.2f} | SL: ₹{p['sl']:.2f} | Exit: If SL breaks or 15:10 IST\n"
+                    f"   Qty ({leverage_x:.0f}x): {p.get('qty_5x', p['qty'])} sh"
+                )
+        else:
+            lines.append(f"No clean setups >=₹{min_px:.0f} with safe R:R right now. Monitoring all charts continuously.")
+        lines.append("")
+        lines.append("If you buy any stock, reply: I bought <SYMBOL> (e.g. 'I bought RELIANCE') for live SELL ASAP monitoring.")
         return "\n".join(lines)
 
     def _get_genai_client(self, api_key: str):
@@ -614,18 +614,19 @@ class AssistantAdvisorAgent(BaseAgent):
                 lines.append("(Note: running live real-time Quant Engine; add GEMINI_API_KEY in .env/Render for Gemini 4 free-form answers.)")
             return "\n".join(lines)
 
-        # Default "picks" flow (09:10 / 9:24am / <=500 ascending)
+        # Default "picks" flow (non-penny >=90 to max_px ascending)
+        min_px = float(settings.trading.MIN_STOCK_PRICE_INR)
         lines = [
             f"[{hhmm} IST · {win_code}] {win_note}",
-            f"Capital: ₹{cap:,.0f} (1% Risk = ₹{compact_ctx['risk_per_trade_inr']:,.0f}) · Stocks <=₹{max_px:.0f} (Ascending Price) · Updated {updated_stamp}:",
+            f"Capital: ₹{cap:,.0f} (5x BP ₹{cap * 5:,.0f}) · Stocks ₹{min_px:.0f}–₹{max_px:.0f} · Updated {updated_stamp}:",
             "",
         ]
         if picks:
             for p in picks:
                 lines.append(
-                    f"{p['rank']}. {p['symbol']} (₹{p['ltp']:.2f}) · {p['direction']} | "
-                    f"Entry ₹{p['entry']:.2f} | SL ₹{p['sl']:.2f} | T1 ₹{p['t1']:.2f} | T2 ₹{p['t2']:.2f} | "
-                    f"R:R 1:{p['rr']} | Qty {p['qty']} | Exit {p['exit_time']}"
+                    f"{p['rank']}. {p['direction']} {p['symbol']} @ ₹{p['entry']:.2f} (LTP ₹{p['ltp']:.2f}) | "
+                    f"Target ₹{p['t1']:.2f} (T2 ₹{p['t2']:.2f}) | SL ₹{p['sl']:.2f} | "
+                    f"5xQty {p.get('qty_5x', p['qty'])}sh · Safe1% {p['qty']}sh | Exit {p['exit_time']}"
                 )
                 if more_info:
                     lines.append(
@@ -633,7 +634,7 @@ class AssistantAdvisorAgent(BaseAgent):
                         f"Charges ₹{p['charges_inr']:.2f} ({p['cost_pct_of_profit']}%) · {p['invalidation']}"
                     )
         else:
-            lines.append(f"No live stocks under ₹{max_px:.0f} currently meet R:R >= 1:2 criteria.")
+            lines.append(f"No live non-penny stocks (₹{min_px:.0f}–₹{max_px:.0f}) currently meet R:R >= 1:2 criteria.")
 
         if more_info and compact_ctx.get("detailed_symbol"):
             ds = compact_ctx["detailed_symbol"]

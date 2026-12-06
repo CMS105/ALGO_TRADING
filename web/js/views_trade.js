@@ -91,10 +91,10 @@ export function mountHome(mountEl, store, router) {
     };
     const mInfo = statusMap[rb.window_status] || { label: "MARKET CLOSED", cls: "neutral" };
 
-    // Choose Top 3 candidate setups sorted cleanly by AI + Confidence score
-    let picks = (st?.trending_picks || []).slice(0, 3);
+    // Choose Top 3 non-penny (>= ₹90) candidate setups sorted cleanly by AI + Confidence score
+    let picks = (st?.trending_picks || []).filter((p) => Number(p.ltp || p.entry || 0) >= 90).slice(0, 3);
     if (!picks.length && st?.watchlist?.items?.length) {
-      picks = st.watchlist.items.slice(0, 3).map((w) => ({
+      picks = st.watchlist.items.filter((w) => Number(w.entry_zone_high || 0) >= 90).slice(0, 3).map((w) => ({
         symbol: w.symbol,
         sector: w.sector,
         ltp: w.entry_zone_high,
@@ -118,7 +118,7 @@ export function mountHome(mountEl, store, router) {
       <div class="dx-page-head">
         <div>
           <h1 class="dx-h1">Today's Top Setups</h1>
-          <p class="dx-sub">Curated NSE cash-equity intraday ideas screened across all listed stocks.</p>
+          <p class="dx-sub">Curated non-penny NSE cash-equity intraday ideas (&ge; ₹90) screened across all listed stocks.</p>
         </div>
         <div class="dx-head-meta">
           <span class="dx-muted-sm">Updated ${esc(st?.updated_ist || store.cachedAtIst || "—")}</span>

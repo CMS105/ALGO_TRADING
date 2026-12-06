@@ -461,17 +461,22 @@ def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):
         {"symbol": "RELIANCE", "ltp": 1350.0, "pct_change": 2.8, "vol_surge": 2.4, "atr_14": 18.0, "rsi_14": 62.0, "bias": "BULLISH", "setup": "VWAP BREAKOUT", "sector": "ENERGY", "change": 36.0, "day_low": 1310.0, "expected_high": 1368.0, "r1": 1365.0, "s1": 1335.0},
         {"symbol": "TATASTEEL", "ltp": 161.4, "pct_change": 2.2, "vol_surge": 2.1, "atr_14": 3.5, "rsi_14": 61.0, "bias": "BULLISH", "setup": "ORB HIGH BREAK", "sector": "METALS", "change": 3.4, "day_low": 157.0, "expected_high": 165.0, "r1": 164.0, "s1": 158.0},
         {"symbol": "SUZLON", "ltp": 35.6, "pct_change": 3.4, "vol_surge": 2.9, "atr_14": 1.2, "rsi_14": 64.0, "bias": "BULLISH", "setup": "RELVOL SURGE", "sector": "POWER", "change": 1.15, "day_low": 34.2, "expected_high": 37.5, "r1": 37.0, "s1": 34.4},
+        {"symbol": "BHEL", "ltp": 112.5, "pct_change": 2.9, "vol_surge": 2.5, "atr_14": 2.8, "rsi_14": 63.0, "bias": "BULLISH", "setup": "ORB_BREAKOUT", "sector": "INFRA", "change": 3.2, "day_low": 109.0, "expected_high": 116.5, "r1": 115.0, "s1": 110.0},
         {"symbol": "PNB", "ltp": 149.8, "pct_change": 1.9, "vol_surge": 1.9, "atr_14": 3.0, "rsi_14": 58.0, "bias": "BULLISH", "setup": "VWAP PULLBACK", "sector": "BANKING", "change": 2.8, "day_low": 146.5, "expected_high": 153.5, "r1": 152.5, "s1": 147.0},
     ]
 
     adv = AssistantAdvisorAgent(tmp_storage)
-    picks = adv.build_affordable_rally_picks(sample_stocks, capital_inr=10_000.0, max_price=500.0, top_n=5)
+    picks = adv.build_affordable_rally_picks(sample_stocks, capital_inr=2_000.0, max_price=500.0, top_n=5, leverage_x=5.0)
     assert len(picks) == 3
-    assert all(p["ltp"] <= 500.0 for p in picks)
+    assert all(90.0 <= p["ltp"] <= 500.0 for p in picks)
+    assert "SUZLON" not in {p["symbol"] for p in picks}  # Strict >= ₹90 non-penny guard
     assert "RELIANCE" not in {p["symbol"] for p in picks}
     assert [p["ltp"] for p in picks] == sorted(p["ltp"] for p in picks)
-    assert picks[0]["symbol"] == "SUZLON"
+    assert picks[0]["symbol"] == "BHEL" and picks[0]["buying_power_inr"] == 10_000.0
     assert all(p["rr"] >= 2.0 and p["qty"] * p["entry"] <= 10_000.0 for p in picks)
+
+    simple_msg = adv.format_daily_0910_alert(picks, capital_inr=2_000.0, max_price=500.0, leverage_x=5.0)
+    assert "BUY " in simple_msg and "Target:" in simple_msg and "SL:" in simple_msg and "Exit:" in simple_msg
 
     min_ans = adv.answer_query("9:24 am 10k capital buy?", {"scanner": {"stocks": sample_stocks}, "daily_risk": {}, "news": []}, detailed_override=False)
     det_ans = adv.answer_query("more info", {"scanner": {"stocks": sample_stocks}, "daily_risk": {}, "news": []}, detailed_override=True)
@@ -482,27 +487,27 @@ def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):
     orch = MultiAgentOrchestrator(storage=tmp_storage)
     today_str = datetime.datetime(2026, 12, 2, 10, 15, tzinfo=IST).strftime("%Y-%m-%d")
     tmp_storage.upsert_monitored_picks(today_str, picks)
-    # Trigger SL breach on SUZLON (first pick)
-    sl_suzlon = picks[0]["sl"]
+    # Trigger SL breach on BHEL (first non-penny pick)
+    sl_first = picks[0]["sl"]
     orch.latest_quotes = {
-        "SUZLON": {"ltp": round(sl_suzlon - 0.1, 2), "day_open": picks[0]["entry"]},
+        "BHEL": {"ltp": round(sl_first - 0.1, 2), "day_open": picks[0]["entry"]},
         "PNB": {"ltp": picks[1]["entry"], "day_open": picks[1]["entry"]},
         "TATASTEEL": {"ltp": picks[2]["entry"], "day_open": picks[2]["entry"]},
     }
     sent_1 = orch.monitor_active_picks_for_termination(datetime.datetime(2026, 12, 2, 10, 15, tzinfo=IST))
-    assert any("TERMINATE NOW (SUZLON" in m for m in sent_1)
+    assert any("TERMINATE NOW (BHEL" in m for m in sent_1)
     # Repeating same check should not spam duplicate SL termination alert
     sent_2 = orch.monitor_active_picks_for_termination(datetime.datetime(2026, 12, 2, 10, 16, tzinfo=IST))
-    assert not any("SUZLON" in m for m in sent_2)
+    assert not any("BHEL" in m for m in sent_2)
     # 15:10 IST hard exit alert catches remaining ACTIVE picks once
     sent_exit = orch.monitor_active_picks_for_termination(datetime.datetime(2026, 12, 2, 15, 11, tzinfo=IST))
     assert any("TERMINATE ALL / HARD EXIT (15:10 IST)" in m for m in sent_exit)
 
-    # Continuous trending selector ranks up to 6 candidates with complete entry/sl/t1/t2/rr/confidence
+    # Continuous trending selector ranks non-penny (>= ₹90) candidates only
     orch.scanner_stocks = sample_stocks
     trending = orch._build_trending_picks_snapshot(max_picks=6)
-    assert len(trending) == 4
-    assert all(p["entry"] > 0 and p["sl"] > 0 and p["t1"] > 0 and p["rr"] >= 2.0 and p["confidence"] > 0 for p in trending)
+    assert len(trending) == 4  # excludes SUZLON (₹35.6)
+    assert all(p["ltp"] >= 90.0 and p["entry"] > 0 and p["sl"] > 0 and p["t1"] > 0 and p["rr"] >= 2.0 for p in trending)
 
     # Arbitrary NSE ticker parsing & open-ended multi-intent answering
     p_ext = parse_natural_query("should I buy IRCTC with 25k?")
@@ -591,7 +596,7 @@ def test_alert_adapters_telegram_plain_ntfy_cooldown_and_gemini_timeout(tmp_stor
     # 3. push_5m_telegram_update & default AlertDispatcher.broadcast target NTFY + TELEGRAM (never WHATSAPP)
     orch = MultiAgentOrchestrator(storage=tmp_storage)
     orch.scanner_stocks = [
-        {"symbol": "IDEA", "ltp": 9.5, "pct_change": 4.4, "vol_surge": 1.8, "atr_14": 0.4, "rsi_14": 60.0, "bias": "BULLISH", "setup": "ORB_BREAKOUT", "sector": "TELECOM", "change": 0.4, "day_low": 9.1, "expected_high": 10.2, "r1": 10.0, "s1": 9.1},
+        {"symbol": "TATASTEEL", "ltp": 161.4, "pct_change": 2.4, "vol_surge": 1.9, "atr_14": 3.2, "rsi_14": 60.0, "bias": "BULLISH", "setup": "ORB_BREAKOUT", "sector": "METALS", "change": 3.8, "day_low": 157.5, "expected_high": 168.0, "r1": 166.0, "s1": 158.0},
     ]
     orch.scanner_last_refresh_ts = time.time()
     seen_channels = []
@@ -726,7 +731,7 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
     assert ph["should_alert"] is True
     assert "11:20 IST" in ph["expected_time_ist"]
 
-    # 4. Orchestrator dispatches deduplicated MA/Phase alert exclusively to NTFY + TELEGRAM
+    # 4. Orchestrator filters < ₹90 penny MA/Phase alerts and dispatches >= ₹90 alerts in simple BUY/Target/SL/Exit format
     orch = MultiAgentOrchestrator(storage=tmp_storage)
     sent_alerts = []
     monkeypatch.setattr(
@@ -734,7 +739,7 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
         "broadcast",
         lambda msg, symbol="", channels=None, title="", priority="default": (sent_alerts.append((symbol, channels, msg)) or [{"ok": True, "delivered": True, "channel": "TELEGRAM", "note": "ok"}]),
     )
-    sig = {
+    sig_penny = {
         "symbol": "SUZLON",
         "timeframe": "1d",
         "ltp": 35.6,
@@ -754,7 +759,46 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
         "fib_nearest": "61.8% ₹34.9",
         "fib_golden_pocket": [34.9, 35.2],
     }
+    assert orch._dispatch_ma_phase_alerts([sig_penny], max_per_cycle=2) == 0  # Penny < ₹90 excluded
+
+    sig = {**sig_penny, "symbol": "BHEL", "ltp": 135.6, "ma20": 135.2, "ma200": 135.1}
     assert orch._dispatch_ma_phase_alerts([sig], max_per_cycle=2) == 1
     assert orch._dispatch_ma_phase_alerts([sig], max_per_cycle=2) == 0  # Cooldown deduplicates
     assert sent_alerts[0][1] == ["NTFY", "TELEGRAM"]
+    assert "BUY BHEL" in sent_alerts[0][2] and "Target:" in sent_alerts[0][2] and "SL:" in sent_alerts[0][2] and "Exit:" in sent_alerts[0][2]
     assert "GOLDEN_CROSS_20_200" in sent_alerts[0][2] and "LIVE NOW (11:20 IST)" in sent_alerts[0][2]
+
+    # 5. Telegram 'I bought <STOCK>' tracking + continuous all-agent SELL ASAP alert
+    urgent_calls = []
+    monkeypatch.setattr(orch, "analyze_symbol", lambda sym, **kw: {
+        "symbol": sym, "timeframe": "5m", "indicators": {"ltp": 162.0, "vwap": 161.0, "ema9": 162.2, "ema21": 161.5, "atr": 3.0},
+        "decision": {"sl": 159.0, "t1": 169.0, "t2": 173.0, "agent_scores": {"smc_agent": 1, "pattern_agent": 1}},
+        "aiml": {"ml_direction": "LONG", "ml_bull_prob": 65.0, "ml_bear_prob": 35.0},
+        "ma20_200": {"cross_status": "NONE"}, "market_phase": {"expected_change": ""},
+    })
+    monkeypatch.setattr(orch.alerts, "broadcast", lambda msg, symbol="", channels=None, title="", priority="default": (urgent_calls.append((symbol, priority, channels, msg)) or [{"ok": True}]))
+    orch.latest_quotes["TATASTEEL"] = {"ltp": 162.0}
+    reply_bought = orch._handle_telegram_query("I have bought TATASTEEL at 162 sl 159")
+    assert "LIVE MONITORING ACTIVE: BUY TATASTEEL" in reply_bought
+    assert len(tmp_storage.get_active_user_positions()) == 1
+
+    # Question 'should i buy TATASTEEL' should NOT trigger position registration
+    assert "was not in" not in orch._handle_telegram_query("status")
+    status_txt = orch._handle_telegram_query("status")
+    assert "TATASTEEL" in status_txt
+
+    # Simulate multi-agent bearish reversal + SL breach -> must trigger URGENT SELL ASAP to NTFY + TELEGRAM
+    orch.latest_quotes["TATASTEEL"] = {"ltp": 158.2}
+    orch.analysis_cache["TATASTEEL"] = {
+        "symbol": "TATASTEEL", "indicators": {"ltp": 158.2, "vwap": 160.5, "ema9": 158.8, "ema21": 159.9},
+        "decision": {"agent_scores": {"smc_agent": -1, "pattern_agent": -1}},
+        "aiml": {"ml_direction": "SHORT", "ml_bull_prob": 30.0, "ml_bear_prob": 70.0},
+        "ma20_200": {"cross_status": "NONE"}, "market_phase": {"expected_change": "CONSOLIDATION -> DOWNTREND"},
+    }
+    sell_alerts = orch.monitor_user_held_positions(now_ist=datetime.datetime(2026, 12, 3, 11, 25, tzinfo=IST), analyze_fresh=False)
+    assert len(sell_alerts) == 1 and "SELL ASAP" in sell_alerts[0]
+    assert urgent_calls[-1][1] == "urgent" and urgent_calls[-1][2] == ["NTFY", "TELEGRAM"]
+
+    reply_sold = orch._handle_telegram_query("Sold TATASTEEL")
+    assert "Exited & stopped live monitoring for TATASTEEL" in reply_sold
+    assert len(tmp_storage.get_active_user_positions()) == 0

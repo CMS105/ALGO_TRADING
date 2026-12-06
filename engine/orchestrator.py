@@ -15,6 +15,7 @@ import concurrent.futures
 import datetime
 import json
 import queue
+import re
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -25,7 +26,7 @@ from adapters.public_scraper_adapter import NSEPublicScraperAdapter
 from adapters.rss_news_adapter import RSSNewsAdapter
 from adapters.yfinance_adapter import YFinanceMarketAdapter
 from agents.aiml_agent import AimlPredictorAgent
-from agents.assistant_agent import AssistantAdvisorAgent
+from agents.assistant_agent import AssistantAdvisorAgent, parse_natural_query
 from agents.backtest_agent import BacktestAgent
 from agents.confluence_agent import ConfluenceAgent
 from agents.ma_phase_agent import evaluate_stock_ma_phase_signal
@@ -160,6 +161,7 @@ class MultiAgentOrchestrator:
         threading.Thread(target=self._initial_warmup, daemon=True, name="warmup-thread").start()
         threading.Thread(target=self._news_loop_24x7, daemon=True, name="news-24x7").start()
         threading.Thread(target=self._planner_and_market_loop, daemon=True, name="planner-loop").start()
+        threading.Thread(target=self._held_positions_monitor_loop, daemon=True, name="held-positions-monitor").start()
         self.alerts.start_telegram_bot(self._handle_telegram_query)
 
     def _initial_warmup(self):
@@ -223,7 +225,7 @@ class MultiAgentOrchestrator:
     def _score_to_scanner_row(self, meta: Dict[str, Any], q: Dict[str, Any], df_1d: Any) -> Optional[Dict[str, Any]]:
         sym = meta["symbol"]
         ltp = float(q.get("ltp") or 0.0)
-        if ltp <= 0:
+        if ltp < float(settings.trading.MIN_STOCK_PRICE_INR):
             return None
         tf_m = analyze_timeframe(df_1d) if df_1d is not None and not df_1d.empty and len(df_1d) >= 10 else {}
         atr = round(float(tf_m.get("atr") or max(0.5, ltp * 0.015)), 2)
@@ -468,13 +470,18 @@ class MultiAgentOrchestrator:
         }
 
     def _dispatch_ma_phase_alerts(self, signals: List[Dict[str, Any]], max_per_cycle: int = 2) -> int:
-        """Send deduplicated Telegram + ntfy alerts on valid 20/200 MA crossings & phase shifts."""
+        """Send simple, deduplicated Telegram + ntfy alerts (BUY/SELL, Target, SL, Exit) for non-penny stocks >= ₹90."""
         now_ts = time.time()
+        min_px = float(settings.trading.MIN_STOCK_PRICE_INR)
+        held_syms = {p["symbol"] for p in self.storage.get_active_user_positions()}
         sent = 0
         for sig in signals:
             if sent >= max_per_cycle:
                 break
             sym = sig["symbol"]
+            ltp = float(sig.get("ltp") or 0.0)
+            if ltp > 0 and ltp < min_px and sym not in held_syms:
+                continue
             has_cross = sig["ma_cross_valid"]
             has_phase = sig["phase_state"] in ("TRIGGERED", "IMMINENT") and "->" in (sig["expected_change"] or "")
             if not (has_cross or has_phase):
@@ -485,24 +492,30 @@ class MultiAgentOrchestrator:
             if (now_ts - last_ts) < 1800.0:
                 continue
 
-            lines = [f"DHANVIX BY CMS MARKET ALERT: {sym} (₹{sig['ltp']:.2f} | {sig['pct_change']:+.2f}%) [{sig['timeframe'].upper()}]"]
+            is_bearish = (
+                "DEATH" in str(sig.get("ma_cross_status") or "")
+                or "DOWNTREND" in str(sig.get("expected_change") or "")
+            )
+            action = "SELL" if is_bearish else "BUY"
+            risk_dist = round(max(1.0, ltp * 0.012), 2)
+            sl = round(ltp + risk_dist if action == "SELL" else max(1.0, ltp - risk_dist), 2)
+            t1 = round(max(1.0, ltp - 2.2 * risk_dist) if action == "SELL" else ltp + 2.2 * risk_dist, 2)
+
+            why_parts = []
             if has_cross:
-                lines.append(
-                    f"20/200 MA CROSS: {sig['ma_cross_status']} | MA20 ₹{sig['ma20']} ({sig['ma20_posture']}) · "
-                    f"MA200 ₹{sig['ma200']} ({sig['ma200_posture']}) [VALID SLANT/HORIZ]"
-                )
-            elif sig.get("ma200"):
-                lines.append(
-                    f"MA20/200: ₹{sig['ma20']}/₹{sig['ma200']} ({sig['ma20_posture']}/{sig['ma200_posture']}, valid={sig['ma_posture_valid']})"
-                )
+                why_parts.append(f"{sig['ma_cross_status']} ({sig['ma20_posture']}/{sig['ma200_posture']})")
             if has_phase:
-                lines.append(f"PHASE SHIFT [{sig['phase_state']}]: {sig['expected_change']}")
-                lines.append(f"LIVE MARKET TIME (IST): {sig['expected_time_ist']}")
+                why_parts.append(f"{sig['expected_change']} · {sig['expected_time_ist']}")
             if sig.get("fib_nearest"):
-                gp = sig.get("fib_golden_pocket") or []
-                gp_txt = f" | Fib Golden Pocket ₹{gp[0]}–₹{gp[1]}" if len(gp) == 2 else ""
-                lines.append(f"FIBONACCI: Nearest {sig['fib_nearest']}{gp_txt}")
-            lines.append("Decision-support alert only. Not financial advice.")
+                why_parts.append(f"Fib {sig['fib_nearest']}")
+
+            lines = [
+                f"DHANVIX BY CMS ALERT: {action} {sym} @ ₹{ltp:.2f} ({sig['pct_change']:+.2f}%) [{sig['timeframe'].upper()}]",
+                f"Target: ₹{t1:.2f} | SL: ₹{sl:.2f} | Exit: If SL breaks or 15:10 IST",
+            ]
+            if why_parts:
+                lines.append("Why: " + " | ".join(why_parts))
+            lines.append(f"Reply 'I bought {sym}' on Telegram so all agents monitor it live & alert SELL ASAP if danger appears.")
             msg = "\n".join(lines)
 
             self._ma_phase_alert_ts[dedup_key] = now_ts
@@ -510,7 +523,7 @@ class MultiAgentOrchestrator:
                 msg,
                 symbol=f"{sym}_MA_PHASE",
                 channels=["NTFY", "TELEGRAM"],
-                title=f"DHANVIX BY CMS {sym} MA20/200 & Phase Alert",
+                title=f"DHANVIX {action} {sym} @ Rs.{ltp:.0f}",
                 priority="high" if (has_cross or sig["phase_state"] == "TRIGGERED") else "default",
             )
             sent += 1
@@ -654,8 +667,11 @@ class MultiAgentOrchestrator:
                 news_counts[tk] = news_counts.get(tk, 0) + 1
                 news_headline.setdefault(tk, str(item.get("title") or ""))
 
+        min_px = float(settings.trading.MIN_STOCK_PRICE_INR)
         ranked: List[Dict[str, Any]] = []
         for s in stocks:
+            if float(s.get("ltp") or 0.0) < min_px:
+                continue
             sym = s["symbol"]
             n_hits = news_counts.get(sym, 0)
             upcoming_bonus = 14.0 if (s.get("is_upcoming") or (float(s.get("vol_surge") or 0) >= 1.2 and abs(float(s.get("pct_change") or 0)) >= 0.7)) else 0.0
@@ -1222,6 +1238,273 @@ class MultiAgentOrchestrator:
 
         return alerts_sent
 
+    def _held_positions_monitor_loop(self):
+        """Dedicated background thread checking user-bought positions every 25s across all agents — even when website is closed."""
+        while self.running:
+            try:
+                active = self.storage.get_active_user_positions()
+                if active:
+                    self.refresh_news_tracked() if (time.time() - self.news_last_refresh_ts) > 180.0 else None
+                    self.monitor_user_held_positions(analyze_fresh=True)
+                    self.broadcast_state()
+            except Exception as exc:
+                logger.warning(f"Held position monitor warning: {exc}")
+            for _ in range(25):
+                if not self.running:
+                    return
+                time.sleep(1.0)
+
+    def _extract_symbol_from_text(self, txt: str) -> Optional[str]:
+        parsed = parse_natural_query(txt)
+        noise = {"HAVE", "BOUGHT", "BUYED", "PURCHASED", "ENTERED", "HOLDING", "SOLD", "EXITED", "CLOSED", "SHORTED", "MONITOR", "TRACK", "PLEASE", "STOCK", "SHARES", "SHARE", "POSITION", "TRADE", "IMMEDIATELY", "ASAP"}
+        for s in parsed.get("symbols") or []:
+            if s.upper() not in noise:
+                return s.upper()
+        # Check explicit word match in NSE universe if lowercase e.g. "i bought reliance"
+        try:
+            from core.nse_universe import get_nse_universe
+            eq_set = get_nse_universe().get("eq_set", set())
+        except Exception:
+            eq_set = set()
+        tokens = re.findall(r"[A-Za-z][A-Za-z0-9&-]{1,15}", txt.upper())
+        for tok in tokens:
+            clean = tok.replace(".NS", "")
+            if clean in noise:
+                continue
+            if clean in eq_set or clean in SYMBOL_TO_SECTOR:
+                return clean
+        return None
+
+    def register_user_position_from_text(self, txt: str) -> Dict[str, Any]:
+        """Parses 'I bought <SYMBOL> [at <price>] [qty <N>] [sl <price>]' and starts all-agent monitoring."""
+        sym = self._extract_symbol_from_text(txt)
+        if not sym:
+            return {"ok": False, "error": "Could not identify the stock symbol. Example: 'I bought TATASTEEL' or 'I bought RELIANCE at 1345'."}
+
+        low = txt.lower()
+        side = "SELL" if any(w in low for w in ("shorted", "i shorted", "sold fresh")) else "BUY"
+
+        m_px = re.search(r"(?:@|at|price|px|for)\s*(?:₹|rs\.?)?\s*(\d+(?:\.\d+)?)", low)
+        m_qty = re.search(r"(\d{1,5})\s*(?:sh|shares|qty|lots?)\b", low)
+        m_sl = re.search(r"\bsl\s*[:=@]?\s*(?:₹|rs\.?)?\s*(\d+(?:\.\d+)?)", low)
+
+        bundle = self.analyze_symbol(sym, timeframe="5m", enforce_time_rules=False, set_active=False, prefer_cache=False)
+        ind = (bundle or {}).get("indicators") or {}
+        dec = (bundle or {}).get("decision") or {}
+        q = self.latest_quotes.get(sym) or {}
+        live_ltp = float(ind.get("ltp") or q.get("ltp") or 0.0)
+        if live_ltp <= 0:
+            q_live = self.market_adapter.get_quote(sym)
+            live_ltp = float((q_live or {}).get("ltp") or 0.0)
+            if live_ltp > 0:
+                with self.lock:
+                    self.latest_quotes[sym] = q_live
+        if live_ltp <= 0:
+            return {"ok": False, "error": f"Unable to fetch live quote for {sym}. Check spelling (e.g. 'I bought TATASTEEL')."}
+
+        buy_price = round(float(m_px.group(1)), 2) if m_px else round(live_ltp, 2)
+        atr = max(0.5, float(ind.get("atr") or q.get("atr_14") or (buy_price * 0.015)))
+        if m_sl:
+            sl = round(float(m_sl.group(1)), 2)
+        elif dec.get("sl") and ((side == "BUY" and float(dec["sl"]) < buy_price) or (side == "SELL" and float(dec["sl"]) > buy_price)):
+            sl = round(float(dec["sl"]), 2)
+        else:
+            r_dist = max(0.5, 0.9 * atr)
+            sl = round(max(0.5, buy_price - r_dist) if side == "BUY" else buy_price + r_dist, 2)
+
+        risk_dist = max(0.5, abs(buy_price - sl))
+        t1 = round(buy_price + 2.1 * risk_dist if side == "BUY" else max(0.5, buy_price - 2.1 * risk_dist), 2)
+        t2 = round(buy_price + 3.1 * risk_dist if side == "BUY" else max(0.5, buy_price - 3.1 * risk_dist), 2)
+
+        prof = self.get_user_capital_profile()
+        default_qty = max(1, int(prof["buying_power_inr"] // max(1.0, buy_price)))
+        qty = int(m_qty.group(1)) if m_qty else default_qty
+
+        pos = self.storage.upsert_user_position(
+            symbol=sym,
+            side=side,
+            qty=qty,
+            buy_price=buy_price,
+            stop_loss=sl,
+            target_1=t1,
+            target_2=t2,
+        )
+        today_str = datetime.datetime.now(IST).strftime("%Y-%m-%d")
+        self.storage.upsert_monitored_picks(today_str, [{
+            "symbol": sym,
+            "direction": side,
+            "entry": buy_price,
+            "sl": sl,
+            "t1": t1,
+            "t2": t2,
+            "rr": round(abs(t1 - buy_price) / risk_dist, 2),
+            "ltp": live_ltp,
+        }])
+
+        # Check immediately if threats are already active at entry time
+        immediate_warnings = self.monitor_user_held_positions(analyze_fresh=False)
+        return {"ok": True, "position": pos, "immediate_warnings": immediate_warnings}
+
+    def monitor_user_held_positions(
+        self,
+        now_ist: Optional[datetime.datetime] = None,
+        analyze_fresh: bool = True,
+    ) -> List[str]:
+        """Runs all agents against active user-bought positions and fires urgent SELL ASAP alerts on threat."""
+        positions = self.storage.get_active_user_positions()
+        if not positions:
+            return []
+
+        dt = now_ist or datetime.datetime.now(IST)
+        hhmm = dt.strftime("%H:%M")
+        now_ts = time.time()
+        alerts_sent: List[str] = []
+        recent_news = self.storage.get_recent_news(limit=30)
+
+        for pos in positions:
+            sym = pos["symbol"]
+            pos_id = pos["id"]
+            is_buy = str(pos["side"]).upper() != "SELL"
+            buy_px = float(pos["buy_price"])
+            sl = float(pos["stop_loss"])
+            t1 = float(pos["target_1"])
+            evts = pos.get("notified_events") or {}
+
+            bundle = None
+            with self.lock:
+                cached = self.analysis_cache.get(sym)
+                q = dict(self.latest_quotes.get(sym) or {})
+
+            if analyze_fresh:
+                stale = not cached or (now_ts - float(cached.get("_cached_ts", 0))) > 20.0
+                if stale:
+                    try:
+                        bundle = self.analyze_symbol(sym, timeframe="5m", enforce_time_rules=False, set_active=False, prefer_cache=False)
+                    except Exception:
+                        bundle = cached
+                else:
+                    bundle = cached
+                if not q:
+                    try:
+                        q = self.market_adapter.get_quote(sym)
+                        if float((q or {}).get("ltp") or 0) > 0:
+                            with self.lock:
+                                self.latest_quotes[sym] = q
+                    except Exception:
+                        pass
+            else:
+                bundle = cached
+
+            ind = (bundle or {}).get("indicators") or {}
+            ltp = float(q.get("ltp") or ind.get("ltp") or 0.0)
+            if ltp <= 0:
+                continue
+
+            threats: List[str] = []
+            urgent_reason = None
+
+            # 1. Stop Loss Breach
+            sl_hit = (ltp <= sl) if is_buy else (ltp >= sl)
+            if sl_hit:
+                threats.append(f"SL breached (₹{ltp:.2f} vs SL ₹{sl:.2f})")
+                urgent_reason = "SL_BREACH"
+
+            # 2. 15:10 IST Forced Intraday Exit
+            if dt.weekday() < 5 and settings.trading.FORCE_EXIT_ALERT_TIME <= hhmm <= "15:29":
+                threats.append(f"15:10 IST square-off exit window ({hhmm} IST)")
+                urgent_reason = urgent_reason or "TIME_EXIT_1510"
+
+            # 3. Breaking Adverse News Catalyst
+            adverse_sent = "BEARISH" if is_buy else "BULLISH"
+            for n in recent_news:
+                tkrs = [str(t).upper() for t in (n.get("tickers") or [])]
+                if (sym in tkrs or sym.lower() in str(n.get("title") or "").lower()) and n.get("sentiment") == adverse_sent and int(n.get("strength") or 1) >= 4:
+                    threats.append(f"Adverse news: {str(n.get('title') or '')[:80]}")
+                    urgent_reason = urgent_reason or "NEGATIVE_NEWS"
+                    break
+
+            # 4. Technical (VWAP + EMA) Reversal
+            if bundle and not bundle.get("error"):
+                dec = bundle.get("decision") or {}
+                aiml = bundle.get("aiml") or {}
+                ma = bundle.get("ma20_200") or {}
+                ph = bundle.get("market_phase") or {}
+                scores = dec.get("agent_scores") or {}
+
+                vwap = float(ind.get("vwap") or 0.0)
+                ema9 = float(ind.get("ema9") or 0.0)
+                ema21 = float(ind.get("ema21") or 0.0)
+                if is_buy and vwap > 0 and ltp < vwap * 0.996 and ema9 > 0 and ema21 > 0 and ema9 < ema21:
+                    threats.append("Technical: Lost VWAP & bearish EMA 9/21 cross")
+                elif not is_buy and vwap > 0 and ltp > vwap * 1.004 and ema9 > 0 and ema21 > 0 and ema9 > ema21:
+                    threats.append("Technical: Reclaimed VWAP & bullish EMA 9/21 cross")
+
+                # 5. MA 20/200 Crossing or Downtrend Phase Shift
+                if is_buy and (ma.get("cross_status") == "DEATH_CROSS_20_200" or "DOWNTREND" in str(ph.get("expected_change") or "")):
+                    threats.append(f"MA/Phase shift: {ph.get('expected_change') or ma.get('cross_status')}")
+                elif not is_buy and (ma.get("cross_status") == "GOLDEN_CROSS_20_200" or "UPTREND" in str(ph.get("expected_change") or "")):
+                    threats.append(f"MA/Phase shift: {ph.get('expected_change') or ma.get('cross_status')}")
+
+                # 6. 5m AI/ML Flip
+                ml_dir = str(aiml.get("ml_direction") or "").upper()
+                if is_buy and ml_dir == "SHORT" and float(aiml.get("ml_bear_prob") or 50.0) >= 62.0:
+                    threats.append(f"5m AI/ML flipped SHORT ({aiml.get('ml_bear_prob')}%)")
+                elif not is_buy and ml_dir == "LONG" and float(aiml.get("ml_bull_prob") or 50.0) >= 62.0:
+                    threats.append(f"5m AI/ML flipped LONG ({aiml.get('ml_bull_prob')}%)")
+
+                # 7. SMC / Pattern Bearish Consensus
+                if is_buy and int(scores.get("smc_agent", 0)) < 0 and int(scores.get("pattern_agent", 0)) < 0:
+                    threats.append("SMC & Chart Pattern bearish reversal")
+                elif not is_buy and int(scores.get("smc_agent", 0)) > 0 and int(scores.get("pattern_agent", 0)) > 0:
+                    threats.append("SMC & Chart Pattern bullish reversal")
+
+            should_sell_asap = bool(urgent_reason) or len(threats) >= 2
+            pnl_pct = ((ltp - buy_px) / max(0.05, buy_px) * 100.0) * (1 if is_buy else -1)
+
+            if should_sell_asap:
+                evt_key = urgent_reason or "MULTI_AGENT_DANGER"
+                last_sent_ts = float(evts.get(evt_key, 0.0))
+                cooldown = 86400.0 if evt_key in ("SL_BREACH", "TIME_EXIT_1510") else 300.0
+                if (now_ts - last_sent_ts) >= cooldown:
+                    exit_cmd = "SELL ASAP" if is_buy else "COVER / EXIT SHORT ASAP"
+                    msg = (
+                        f"URGENT {exit_cmd}: {sym} NOW!\n"
+                        f"Live Price: ₹{ltp:.2f} (Your Entry: ₹{buy_px:.2f} | P&L {pnl_pct:+.2f}% | SL: ₹{sl:.2f})\n"
+                        f"Why: {' · '.join(threats)}\n"
+                        f"Action: Exit in your broker immediately! Reply 'SOLD {sym}' once closed."
+                    )
+                    self.alerts.broadcast(
+                        msg,
+                        symbol=f"{sym}_SELL_ASAP",
+                        channels=["NTFY", "TELEGRAM"],
+                        title=f"URGENT: SELL {sym} ASAP @ Rs.{ltp:.2f}",
+                        priority="urgent",
+                    )
+                    self.storage.record_user_position_event(
+                        pos_id, evt_key, now_ts, new_status="SELL_WARNED", warning_reason="; ".join(threats)
+                    )
+                    alerts_sent.append(msg)
+                continue
+
+            # Target 1 Reached Alert
+            t1_hit = (ltp >= t1) if is_buy else (ltp <= t1)
+            if t1_hit and "T1_HIT" not in evts:
+                msg = (
+                    f"TARGET HIT: {sym} reached ₹{ltp:.2f} (Target ₹{t1:.2f} | +{abs(pnl_pct):.2f}%)\n"
+                    f"Action: Book profit or move SL up to cost ₹{buy_px:.2f}. Reply 'SOLD {sym}' after exit."
+                )
+                self.alerts.broadcast(
+                    msg,
+                    symbol=f"{sym}_TARGET",
+                    channels=["NTFY", "TELEGRAM"],
+                    title=f"TARGET HIT: {sym}",
+                    priority="high",
+                )
+                self.storage.record_user_position_event(pos_id, "T1_HIT", now_ts)
+                alerts_sent.append(msg)
+
+        return alerts_sent
+
     def answer_assistant_query(
         self,
         question: str,
@@ -1254,15 +1537,19 @@ class MultiAgentOrchestrator:
         )
 
     def _handle_telegram_query(self, txt: str) -> str:
-        low = txt.strip().lower()
+        raw = txt.strip()
+        low = raw.lower()
         if low in ("/start", "/help", "help"):
             return (
                 "DHANVIX BY CMS AI BOT Ready.\n"
-                "Ask anything naturally:\n"
-                "- '9:24 am 10k capital which stock to buy'\n"
-                "- '/picks' or '/rally' (<=Rs.500 ascending order)\n"
-                "- 'more info SUZLON' (full Tech/SMC/News breakdown)"
+                "Commands & Natural Language:\n"
+                "- 'I bought TATASTEEL' (or 'I bought RELIANCE at 1345 sl 1330') -> starts 24x7/live all-agent monitoring & urgent SELL ASAP alerts\n"
+                "- 'Sold TATASTEEL' (or 'Sold all') -> stops monitoring exited trade\n"
+                "- 'Status' / '/positions' -> check your live monitored holdings\n"
+                "- '/picks' -> simple BUY/Target/SL/Exit calls (only non-penny >=₹90)\n"
+                "- 'more info SUZLON' -> full technical & news breakdown"
             )
+
         if low in ("/picks", "/rally", "/top5", "picks"):
             picks = self.get_daily_affordable_picks(
                 capital_inr=settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR,
@@ -1274,6 +1561,63 @@ class MultiAgentOrchestrator:
                 max_price=settings.trading.MAX_AFFORDABLE_PICK_PRICE,
                 detailed=False,
             )
+
+        # Exit / Sold Intent
+        is_sold = bool(re.search(r"\b(?:i(?:'?ve|\s+have)?\s+sold|sold|exited|closed|squared\s+off|/sold|/exit)\b", low))
+        if is_sold and not re.search(r"\b(?:should|can|if|when|why)\b", low):
+            if "all" in re.findall(r"[a-z]+", low):
+                closed = self.storage.close_user_position(None)
+                return f"Monitoring stopped for: {', '.join(closed)}." if closed else "No active monitored holdings right now."
+            sym = self._extract_symbol_from_text(raw)
+            if not sym:
+                active = self.storage.get_active_user_positions()
+                if len(active) == 1:
+                    sym = active[0]["symbol"]
+            if sym:
+                closed = self.storage.close_user_position(sym)
+                if closed:
+                    return f"Exited & stopped live monitoring for {sym}."
+                return f"{sym} was not in your active monitored holdings."
+            return "Please specify which stock you sold (example: 'Sold TATASTEEL' or 'Sold all')."
+
+        # Bought / Holding Intent (never hijack "should i buy / which stock to buy")
+        is_bought = bool(
+            re.search(r"\b(?:i(?:'?ve|\s+have)?\s+bought|bought|buyed|purchased|entered|holding|took\s+(?:a\s+)?(?:trade|buy|position)|/bought)\b", low)
+        ) and not re.search(r"\b(?:should|can|could|shall|which|what|if|when|good\s+to)\b", low)
+        if is_bought:
+            reg = self.register_user_position_from_text(raw)
+            if not reg.get("ok"):
+                return reg.get("error", "Could not start position tracking.")
+            p = reg["position"]
+            lines = [
+                f"LIVE MONITORING ACTIVE: {p['side']} {p['symbol']} @ ₹{p['buy_price']:.2f}",
+                f"Target: ₹{p['target_1']:.2f} (T2 ₹{p['target_2']:.2f}) | SL: ₹{p['stop_loss']:.2f} | Exit: 15:10 IST",
+                "All agents active (Technical 5m/15m, MA 20/200, SMC, Pattern, AI/ML, News, Risk). I will alert SELL ASAP immediately if anything turns wrong.",
+                f"Reply 'Sold {p['symbol']}' when you exit.",
+            ]
+            if reg.get("immediate_warnings"):
+                lines.append("")
+                lines.append("IMMEDIATE WARNING RIGHT NOW:")
+                lines.extend(reg["immediate_warnings"])
+            return "\n".join(lines)
+
+        # Status Intent
+        if low in ("/positions", "/holding", "/holdings", "/status", "status", "holding", "my trades", "my stocks", "what am i holding"):
+            active = self.storage.get_active_user_positions()
+            if not active:
+                return "No active holdings under watch. Reply 'I bought <STOCK>' (example: 'I bought TATASTEEL') to activate all-agent SELL ASAP monitoring."
+            out_lines = [f"ACTIVELY MONITORED POSITIONS ({len(active)}):"]
+            for p in active:
+                q = self.latest_quotes.get(p["symbol"]) or {}
+                ltp = float(q.get("ltp") or p["buy_price"])
+                is_buy = p["side"] != "SELL"
+                pnl = ((ltp - p["buy_price"]) / max(0.05, p["buy_price"]) * 100.0) * (1 if is_buy else -1)
+                warn = f" | WARNING: {p['warning_reason']}" if p.get("warning_reason") else " | Agents: OK"
+                out_lines.append(
+                    f"- {p['side']} {p['symbol']} @ ₹{p['buy_price']:.2f} (Now ₹{ltp:.2f}, {pnl:+.2f}%) | Target ₹{p['target_1']:.2f} | SL ₹{p['stop_loss']:.2f}{warn}"
+                )
+            return "\n".join(out_lines)
+
         res = self.answer_assistant_query(txt)
         return res.get("answer", "Unable to analyze right now.")
 
@@ -1361,6 +1705,7 @@ class MultiAgentOrchestrator:
             "trending_picks": trending_picks,
             "phase_signals": list(self.phase_signals),
             "daily_picks": daily_picks,
+            "held_positions": self.storage.get_active_user_positions(),
             "alert_channels": alert_channels,
             "gemini_enabled": bool((settings.ai.GEMINI_API_KEY or "").strip()),
             "news": news_rows,
