@@ -78,11 +78,11 @@
   --fs-xl: 22px;
   --fs-2xl: 28px;
 
-  /* ─── Radii & Restrained Elevation ─── */
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
-  --r-pill: 999px;
+  /* ─── Radii & Restrained Elevation (Sharp Rectangular Institutional Edges) ─── */
+  --r-sm: 0px;
+  --r-md: 0px;
+  --r-lg: 0px;
+  --r-pill: 0px;
   --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.35);
   --shadow-sheet: 0 18px 48px rgba(0, 0, 0, 0.72);
   --tr-fast: 160ms cubic-bezier(0.22, 1, 0.36, 1);

@@ -56,6 +56,15 @@ function updateChromeFromStore() {
   const modeChip = document.getElementById("hdr-mode-chip");
   if (modeChip) modeChip.textContent = isPro ? "PRO MODE" : "BEGINNER";
 
+  const themeChip = document.getElementById("hdr-theme-chip");
+  if (themeChip) {
+    const isLight = store.prefs.theme === "light";
+    themeChip.innerHTML = isLight
+      ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span class="dx-theme-lbl">LIGHT</span>`
+      : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg><span class="dx-theme-lbl">DARK</span>`;
+    themeChip.title = isLight ? "Switch to Obsidian Dark theme" : "Switch to Ivory Light theme";
+  }
+
   const drwMode = document.getElementById("drw-mode-toggle");
   if (drwMode) drwMode.textContent = `Mode: ${isPro ? "Pro" : "Beginner"}`;
 
@@ -233,6 +242,11 @@ function boot() {
   });
 
   // Beginner/Pro & Theme Toggles
+  document.getElementById("hdr-theme-chip")?.addEventListener("click", () => {
+    const next = store.prefs.theme === "dark" ? "light" : "dark";
+    store.setPref({ theme: next });
+    showToast(`Theme switched to ${next === "dark" ? "Obsidian Dark" : "Ivory Light"}`, "gold");
+  });
   document.getElementById("hdr-mode-chip")?.addEventListener("click", () => {
     const next = store.prefs.mode === "pro" ? "beginner" : "pro";
     store.setPref({ mode: next });
