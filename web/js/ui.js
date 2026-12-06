@@ -100,8 +100,7 @@ export function openSetupDetailSheet(pick, store, router) {
 
     <div class="dx-sheet-actions">
       <button type="button" class="dx-btn-gold" id="btn-sheet-validate">Validate setup</button>
-      <button type="button" class="dx-btn-outline" id="btn-sheet-alert">Send alert</button>
-      <button type="button" class="dx-btn-ghost" id="btn-sheet-chart">Open Pro Chart</button>
+      <button type="button" class="dx-btn-outline" id="btn-sheet-chart">Open Pro Chart</button>
     </div>
     <div id="dx-sheet-result" class="dx-muted-sm"></div>
   `;
@@ -129,12 +128,6 @@ export function openSetupDetailSheet(pick, store, router) {
       el.innerHTML = `<span class="neg">Vetoed: ${esc(out.error || "Risk rule violated")}</span>`;
       showToast(`${pick.symbol} blocked by Risk Agent`, "neg");
     }
-  });
-
-  document.getElementById("btn-sheet-alert")?.addEventListener("click", async () => {
-    const msg = `${dir} ${pick.symbol} @ ₹${entry} | SL ₹${sl} | T1 ₹${t1} | T2 ₹${t2} (1:${pick.rr || 2})`;
-    await store.sendAlert("ALL", pick.symbol, msg, "high");
-    showToast(`Alert dispatched for ${pick.symbol} (ntfy + Telegram)`, "gold");
   });
 
   document.getElementById("btn-sheet-chart")?.addEventListener("click", async () => {

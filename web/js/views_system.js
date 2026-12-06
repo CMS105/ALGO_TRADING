@@ -385,74 +385,111 @@ export function mountLogs(mountEl, store) {
   return { unmount: () => unsub() };
 }
 
-/* ═══════════════ ROUTE 17: ALERTS (NTFY + TELEGRAM; DEV HINTS IN ACCORDION) ═══════════════ */
+/* ═══════════════ ROUTE 17: ALERTS (AUTOMATIC AUTOPILOT; MANUAL TEST & DEV NOTES IN ACCORDION) ═══════════════ */
 export function mountAlerts(mountEl, store) {
   const render = () => safeRenderWidget(mountEl, () => {
     const st = store.state;
     const ch = st?.alert_channels || {};
     const alerts = st?.alerts || [];
-    const autoOn = Boolean(st?.daily_risk?.telegram_live_enabled ?? true);
+    const dr = st?.daily_risk || {};
+    const autoOn = Boolean(dr.telegram_live_enabled ?? true);
+    const anyChanReady = Boolean(ch.ntfy_configured || ch.telegram_configured);
+    const phaseCnt = Number((st?.phase_signals || []).length);
+    const lastPulse = dr.last_telegram_pulse_ist || "Automatic during live market (09:15–15:30 IST)";
 
     mountEl.innerHTML = `
       <div class="dx-page-head">
         <div>
-          <h1 class="dx-h1">iPhone ntfy &amp; Telegram Alerts</h1>
-          <p class="dx-sub">Real-time notifications for valid 20/200 MA crossings, market phase shifts, and top cash setups.</p>
+          <h1 class="dx-h1">Automatic ntfy &amp; Telegram Alerts</h1>
+          <p class="dx-sub">Zero manual action required — valid 20/200 MA crossings, market phase shifts, 5m updates, and daily picks push automatically.</p>
         </div>
         <div class="dx-row-gap">
-          <button type="button" class="dx-btn-gold dx-btn-sm" id="al-pulse-now">Push 5m Update</button>
-          <button type="button" class="dx-btn-outline dx-btn-sm" id="al-auto-tgl">Auto 5m: ${autoOn ? "ON" : "PAUSED"}</button>
+          <span class="dx-badge ${autoOn ? "pos" : "neg"}">${autoOn ? "AUTOPILOT ON" : "AUTOPILOT PAUSED"}</span>
+          <button type="button" class="dx-btn-outline dx-btn-sm" id="al-auto-tgl">${autoOn ? "Pause Auto-Alerts" : "Resume Auto-Alerts"}</button>
         </div>
       </div>
 
       <section class="dx-card">
-        <div class="dx-kv-strip" style="margin-bottom:12px;">
-          <span>iPhone Push (ntfy): <strong class="${ch.ntfy_configured ? "pos" : "neutral"}">${ch.ntfy_configured ? "Connected" : "Not set"}</strong></span>
-          <span>Telegram: <strong class="${ch.telegram_configured ? "pos" : "neutral"}">${ch.telegram_configured ? `Ready (${ch.telegram_recipients || 1} chat${(ch.telegram_recipients || 1) > 1 ? "s" : ""})` : "Not set"}</strong></span>
+        <div class="dx-card-head">
+          <h2>Automatic Delivery Channels &amp; Schedule</h2>
+          <span class="dx-badge ${anyChanReady ? "pos" : "gold"}">${anyChanReady ? "CONNECTED" : "CHANNELS PENDING SERVER KEYS"}</span>
         </div>
 
-        <form id="al-test-form" class="dx-form-grid">
-          <label class="dx-field">
-            <span>Channel</span>
-            <select id="al-chan">
-              <option value="ALL" selected>iPhone ntfy App + Telegram</option>
-              <option value="NTFY">iPhone ntfy App Only</option>
-              <option value="TELEGRAM">Telegram Only</option>
-            </select>
-          </label>
-          <label class="dx-field">
-            <span>Custom Message</span>
-            <input type="text" id="al-msg" value="DHANVIX BY CMS test notification"/>
-          </label>
-          <button type="submit" class="dx-btn-gold">Send Test Alert</button>
-        </form>
+        <div class="dx-kv-strip" style="margin-bottom:12px;">
+          <span>iPhone Push (ntfy): <strong class="${ch.ntfy_configured ? "pos" : "neutral"}">${ch.ntfy_configured ? "Connected" : "Not configured on this host"}</strong></span>
+          <span>Telegram: <strong class="${ch.telegram_configured ? "pos" : "neutral"}">${ch.telegram_configured ? `Connected (${ch.telegram_recipients || 1} chat${(ch.telegram_recipients || 1) > 1 ? "s" : ""})` : "Not configured on this host"}</strong></span>
+          <span>Last 5m Auto-Pulse: <strong>${esc(lastPulse)}</strong></span>
+        </div>
+
+        <div class="dx-kv-list">
+          <div>
+            <span class="dx-k">60s All-NSE 20/200 MA (Slanting/Horiz) &amp; Phase Shift Scanner</span>
+            <strong class="pos">Automatic · ${phaseCnt} active signal${phaseCnt === 1 ? "" : "s"}</strong>
+          </div>
+          <div>
+            <span class="dx-k">Live Intraday 5-Minute Update (09:15–15:30 IST, Mon–Fri)</span>
+            <strong class="${autoOn ? "pos" : "neg"}">${autoOn ? "Automatic every 5 min" : "Paused"}</strong>
+          </div>
+          <div>
+            <span class="dx-k">Scheduled Pre-Market / 09:10 Top Picks / 15:35 Review</span>
+            <strong class="pos">Automatic (08:30 · 09:10 · 15:35 IST)</strong>
+          </div>
+          <div>
+            <span class="dx-k">Trade Protection Alerts (SL Hit · Target 1 · 15:10 IST Exit Guard)</span>
+            <strong class="pos">Automatic monitoring</strong>
+          </div>
+        </div>
+
+        <p class="dx-muted-sm" style="margin-top:12px;">
+          Note: Alerts are triggered automatically by the server scheduler — you do not need to click Send or Push. If deployed on a free cloud tier that sleeps after 15 minutes idle, keep an external uptime monitor pinging <code>/ping</code> every 5 minutes during market hours.
+        </p>
 
         <details class="dx-accordion" style="margin-top:14px;">
-          <summary>Setup help (Developer configuration notes)</summary>
-          <p class="dx-muted-sm" style="margin-top:8px;">
-            Alerts are logged locally in SQLite and dispatched over HTTP. Configure server environment keys <code>NTFY_TOPIC</code>, <code>TELEGRAM_BOT_TOKEN</code>, and <code>TELEGRAM_CHAT_ID</code> (plus optional <code>TELEGRAM_CHAT_ID2</code>) in your hosting dashboard; Telegram recipients must send <code>/start</code> to your bot once.
-          </p>
+          <summary>Optional manual test &amp; developer configuration</summary>
+          <div style="margin-top:12px; display:flex; flex-direction:column; gap:12px;">
+            <div class="dx-row-gap">
+              <button type="button" class="dx-btn-outline dx-btn-sm" id="al-pulse-now">Run One-Off Diagnostic Pulse Now</button>
+            </div>
+            <form id="al-test-form" class="dx-form-grid">
+              <label class="dx-field">
+                <span>Channel</span>
+                <select id="al-chan">
+                  <option value="ALL" selected>iPhone ntfy App + Telegram</option>
+                  <option value="NTFY">iPhone ntfy App Only</option>
+                  <option value="TELEGRAM">Telegram Only</option>
+                </select>
+              </label>
+              <label class="dx-field">
+                <span>Test Message</span>
+                <input type="text" id="al-msg" value="DHANVIX BY CMS test notification"/>
+              </label>
+              <button type="submit" class="dx-btn-outline">Send Diagnostic Test</button>
+            </form>
+            <p class="dx-muted-sm" style="margin:0;">
+              Alerts are logged locally in SQLite and dispatched over HTTP. Configure server environment keys <code>NTFY_TOPIC</code>, <code>TELEGRAM_BOT_TOKEN</code>, and <code>TELEGRAM_CHAT_ID</code> (plus optional <code>TELEGRAM_CHAT_ID2</code>) in your hosting dashboard; Telegram recipients must send <code>/start</code> to your bot once.
+            </p>
+          </div>
         </details>
       </section>
 
       <section class="dx-card">
-        <div class="dx-card-head"><h2>Recent Dispatch History (${alerts.length})</h2></div>
-        ${alerts.length ? `<ul class="dx-clean-list">${alerts.map((x) => `<li><span class="dx-badge ${x.delivered ? "pos" : "gold"}">${esc(x.channel)}</span> <strong>${esc(x.symbol)}</strong> · ${esc(x.created_ist)} — ${esc(cleanAlertStatusNote(x.status_note))}<div class="dx-muted-sm">${esc(x.message)}</div></li>`).join("")}</ul>` : `<p class="dx-muted-sm">No alerts dispatched yet.</p>`}
+        <div class="dx-card-head"><h2>Recent Auto-Dispatch Log (${alerts.length})</h2></div>
+        ${alerts.length ? `<ul class="dx-clean-list">${alerts.map((x) => `<li><span class="dx-badge ${x.delivered ? "pos" : "gold"}">${esc(x.channel)}</span> <strong>${esc(x.symbol)}</strong> · ${esc(x.created_ist)} — ${esc(cleanAlertStatusNote(x.status_note))}<div class="dx-muted-sm">${esc(x.message)}</div></li>`).join("")}</ul>` : `<p class="dx-muted-sm">No dispatches logged yet.</p>`}
       </section>
     `;
 
     mountEl.querySelector("#al-test-form").onsubmit = async (e) => {
       e.preventDefault();
       await store.sendAlert(mountEl.querySelector("#al-chan").value, "DHANVIX", mountEl.querySelector("#al-msg").value);
-      showToast("Alert request processed", "gold");
+      showToast("Diagnostic test processed", "gold");
     };
     mountEl.querySelector("#al-pulse-now").onclick = async () => {
       await store.push5mAlerts();
-      showToast("5m pulse dispatched to ntfy + Telegram", "gold");
+      showToast("Diagnostic pulse processed", "gold");
     };
     mountEl.querySelector("#al-auto-tgl").onclick = async () => {
       await store.toggleAutoAlerts(!autoOn);
-      showToast(`Auto 5m updates ${!autoOn ? "resumed" : "paused"}`, "gold");
+      showToast(`Automatic alerts ${!autoOn ? "enabled" : "paused"}`, "gold");
     };
   });
   render();

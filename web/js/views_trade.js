@@ -181,7 +181,7 @@ export function mountHome(mountEl, store, router) {
               <p class="dx-sc-why">${esc(why)}</p>
               <div class="dx-sc-actions">
                 <button type="button" class="dx-btn-gold dx-btn-sm" data-val-idx="${i}">Validate setup</button>
-                <button type="button" class="dx-btn-outline dx-btn-sm" data-alert-idx="${i}">Send alert</button>
+                <button type="button" class="dx-btn-outline dx-btn-sm" data-chart-idx="${i}">Pro Chart</button>
               </div>
             </article>`;
         }).join("") : `
@@ -256,13 +256,12 @@ export function mountHome(mountEl, store, router) {
     mountEl.querySelectorAll("[data-val-idx]").forEach((b) => {
       b.addEventListener("click", () => openSetupDetailSheet(picks[Number(b.dataset.valIdx)], store, router));
     });
-    mountEl.querySelectorAll("[data-alert-idx]").forEach((b) => {
+    mountEl.querySelectorAll("[data-chart-idx]").forEach((b) => {
       b.addEventListener("click", async () => {
-        const p = picks[Number(b.dataset.alertIdx)];
+        const p = picks[Number(b.dataset.chartIdx)];
         if (!p) return;
-        const msg = `${p.direction || "LONG"} ${p.symbol} @ ₹${p.entry} | SL ₹${p.sl} | T1 ₹${p.t1}`;
-        await store.sendAlert("ALL", p.symbol, msg, "high");
-        showToast(`Alert sent for ${p.symbol} via ntfy + Telegram`, "gold");
+        await store.analyzeSymbol(p.symbol);
+        router.navigate("pro-chart");
       });
     });
   });
@@ -315,7 +314,7 @@ export function mountSignals(mountEl, store, router) {
           </div>
           <div class="dx-row-gap">
             <button type="button" class="dx-btn-gold" id="sig-btn-validate" ${d.entry ? "" : "disabled"}>Validate setup</button>
-            <button type="button" class="dx-btn-outline" id="sig-btn-alert" ${d.entry ? "" : "disabled"}>Send alert</button>
+            <button type="button" class="dx-btn-outline" id="sig-btn-chart">Open Pro Chart</button>
           </div>
         </section>
 
@@ -348,10 +347,7 @@ export function mountSignals(mountEl, store, router) {
     bindStockQuickBar(mountEl, store);
     mountEl.querySelector("#sig-to-chart")?.addEventListener("click", () => router.navigate("pro-chart"));
     mountEl.querySelector("#sig-btn-validate")?.addEventListener("click", () => openSetupDetailSheet({ ...d, symbol: sym, ltp: ind.ltp }, store, router));
-    mountEl.querySelector("#sig-btn-alert")?.addEventListener("click", async () => {
-      await store.sendAlert("ALL", sym, `${dir} ${sym} @ ₹${d.entry} SL ₹${d.sl} T1 ₹${d.t1}`, "high");
-      showToast(`Signal alert dispatched for ${sym}`, "gold");
-    });
+    mountEl.querySelector("#sig-btn-chart")?.addEventListener("click", () => router.navigate("pro-chart"));
 
     if (isPro) {
       chartsMod.drawConfluenceBars(mountEl.querySelector("#dx-sig-conf-canvas"), d.factor_votes || {});
