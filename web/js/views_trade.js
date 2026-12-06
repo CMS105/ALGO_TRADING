@@ -118,6 +118,9 @@ export function mountHome(mountEl, store, router) {
     const bseBadge = getExchangeBadge(st, "BSE");
     const fresh = getMarketFreshnessSummary(st, store.cachedAtIst);
     const guardInfo = formatSessionGuard(st);
+    const scannerCount = (st?.scanner?.stocks || []).length;
+    const scannerMode = st?.scanner?.scan_stats?.scan_mode || "LOADING";
+    const scannerLoading = scannerCount === 0 && scannerMode === "LOADING";
     const reasonTxt = ms.holiday_name || ms.special_session_name || ms.session?.name || ms.day || "";
     const mktMeta = !nseBadge.verified || nseBadge.status === "UNKNOWN"
       ? `${ms.error || "Holiday calendar unverified"} · ${ms.timezone || "Asia/Kolkata"}`
@@ -234,8 +237,12 @@ export function mountHome(mountEl, store, router) {
             </article>`;
         }).join("") : `
           <div class="dx-card dx-empty-wide">
-            <h3>No setups meet R:R &ge; 1:2 right now</h3>
-            <p class="dx-muted-sm">Market conditions are being scanned across all NSE cash stocks. Try the All-NSE Scanner or Next-Day Planner.</p>
+            <h3>${scannerLoading ? "Loading NSE stocks..." : scannerCount === 0 ? "Market data unavailable" : "No setups meet R:R &ge; 1:2 right now"}</h3>
+            <p class="dx-muted-sm">${scannerLoading
+              ? "DHANVIX is fetching the NSE/BSE cash-equity universe. Stock cards will appear automatically when the first scan completes."
+              : scannerCount === 0
+                ? esc(st?.scanner?.error || "The market-data provider has not returned usable prices yet. Check System Health or retry the scan.")
+                : "The scanner loaded " + scannerCount + " stocks, but none currently passed the high-conviction setup filter. Open the scanner to inspect the full ranked list."}</p>
             <div class="dx-row-gap">
               <button type="button" class="dx-btn-gold" id="empty-go-scanner">Open All-NSE Scanner</button>
               <button type="button" class="dx-btn-outline" id="empty-run-plan">Run Planner</button>
@@ -291,9 +298,33 @@ export function mountHome(mountEl, store, router) {
       </div>
     `;
 
-    mountEl.querySelector("#home-refresh-btn")?.addEventListener("click", () => {
-      showToast("Refreshing live market state...", "gold");
-      store.fetchState();
+    mountEl.querySelector("#home-refresh-btn")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      if (button?.disabled) return;
+      if (button) {
+        button.disabled = true;
+        button.textContent = "↻ Scanning...";
+      }
+      showToast("Scanning NSE/BSE stocks and rebuilding today's picks...", "gold");
+      try {
+        const result = await store.refreshScanner();
+        const count = Array.isArray(result?.stocks) ? result.stocks.length : 0;
+        if (count > 0) {
+          showToast(String(count) + " stocks loaded · picks refreshed", "gold");
+        } else if (result?.scanning) {
+          showToast("The market scan is already running. Stocks will appear as soon as it completes.", "gold");
+        } else {
+          showToast(result?.error || "No usable market data returned. Check Settings → System Health.", "neg");
+        }
+      } catch (err) {
+        showToast("Market scan failed: " + (err?.message || "network error"), "neg");
+        await store.fetchState();
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = "↻ Refresh";
+        }
+      }
     });
     mountEl.querySelector("#empty-go-scanner")?.addEventListener("click", () => router.navigate("scanner"));
     mountEl.querySelector("#empty-run-plan")?.addEventListener("click", async () => {

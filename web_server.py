@@ -53,7 +53,12 @@ async def lifespan(app: FastAPI):
         pass
     if settings.worker.ENABLE_EMBEDDED_WORKERS:
         ORCH.start_background_loops(force_embedded=True)
+    else:
+        # API-only Render deployments have no market worker attached. Start a
+        # small scanner/trending warmup so the homepage is not permanently empty.
+        ORCH.start_market_data_refresh_loop()
     yield
+    ORCH.stop_market_data_refresh_loop()
     ORCH.running = False
     ORCH.alerts.stop_telegram_bot()
 
@@ -265,6 +270,8 @@ def get_scanner(refresh: str = Query("0")):
         "ok": True,
         "updated_ist": st["scanner"]["updated_ist"],
         "error": st["scanner"]["error"],
+        "scanning": ORCH._scanner_refresh_lock.locked(),
+        "scan_stats": st["scanner"].get("scan_stats") or {},
         "stocks": stocks,
         "upcoming": st["scanner"]["upcoming"],
         "news": st["news"],

@@ -46,11 +46,18 @@ def test_01_api_starts_without_duplicate_workers(tmp_path, monkeypatch):
     monkeypatch.setattr(web_server.ORCH, "storage", temp_storage)
     monkeypatch.setattr(settings.worker, "ENABLE_EMBEDDED_WORKERS", False)
     web_server.ORCH.running = False
+    market_warmups = []
+    monkeypatch.setattr(
+        web_server.ORCH,
+        "start_market_data_refresh_loop",
+        lambda: market_warmups.append("started"),
+    )
 
     before_threads = {t.name for t in threading.enumerate()}
     with TestClient(web_server.app) as client:
         after_threads = {t.name for t in threading.enumerate()}
         assert web_server.ORCH.running is False
+        assert market_warmups == ["started"]
         assert "warmup-thread" not in (after_threads - before_threads)
         assert "planner-loop" not in (after_threads - before_threads)
 

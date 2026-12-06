@@ -100,6 +100,10 @@ class MultiAgentOrchestrator:
         self.phase_signals: List[Dict[str, Any]] = []
         self._ma_phase_alert_ts: Dict[str, float] = {}
         self.scanner_stocks: List[Dict[str, Any]] = []
+        self._scanner_refresh_lock = threading.Lock()
+        self._market_data_thread_lock = threading.Lock()
+        self._market_data_stop_event = threading.Event()
+        self._market_data_thread: Optional[threading.Thread] = None
         self.scanner_updated_ist: Optional[str] = None
         self.scanner_last_refresh_ts: float = 0.0
         self.news_last_refresh_ts: float = 0.0
@@ -107,7 +111,7 @@ class MultiAgentOrchestrator:
         self.last_tg_pulse_ist: Optional[str] = None
         self.last_tg_top_sig: str = ""
         self.scanner_error: Optional[str] = None
-        self.scanner_stats: Dict[str, Any] = {}
+        self.scanner_stats: Dict[str, Any] = {"scan_mode": "LOADING"}
         self.instrument_coverage: Dict[str, Any] = {}
         self.latest_quotes: Dict[str, Dict[str, Any]] = {}
         self.last_planner_slot: str = ""
@@ -183,6 +187,59 @@ class MultiAgentOrchestrator:
         threading.Thread(target=self._planner_and_market_loop, daemon=True, name="planner-loop").start()
         threading.Thread(target=self._held_positions_monitor_loop, daemon=True, name="held-positions-monitor").start()
         self.alerts.start_telegram_bot(self._handle_telegram_query)
+
+    def start_market_data_refresh_loop(self) -> bool:
+        """Start a lightweight scanner/trending warmup for API-only deployments."""
+        with self._market_data_thread_lock:
+            if self._market_data_thread and self._market_data_thread.is_alive():
+                return False
+            self._market_data_stop_event.clear()
+            self._market_data_thread = threading.Thread(
+                target=self._market_data_refresh_loop,
+                daemon=True,
+                name="market-data-refresh",
+            )
+            self._market_data_thread.start()
+        logger.info("API-only market-data warmup started.")
+        return True
+
+    def stop_market_data_refresh_loop(self) -> None:
+        self._market_data_stop_event.set()
+        thread = self._market_data_thread
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+
+    def _market_data_refresh_loop(self) -> None:
+        """Populate scanner/trending state immediately, then refresh on a market-aware cadence."""
+        while not self._market_data_stop_event.is_set():
+            rows: List[Dict[str, Any]] = []
+            try:
+                rows = self.refresh_cash_scanner(force=True)
+                if rows:
+                    self.refresh_trending_picks(max_picks=6, deep_analyze_count=0)
+                    self.broadcast_state()
+                    logger.info(
+                        f"API market-data refresh populated {len(rows)} NSE/BSE stocks; "
+                        f"trending picks={len(self.trending_picks)}."
+                    )
+                else:
+                    logger.warning(
+                        "API market-data refresh returned no stocks: "
+                        f"{self.scanner_error or 'provider returned no usable rows'}"
+                    )
+            except Exception as exc:
+                logger.exception(f"API market-data refresh failed: {exc}")
+
+            try:
+                market = self.market_calendar.evaluate_exchange("NSE")
+                is_open = bool(market.get("is_open"))
+            except Exception:
+                is_open = False
+
+            # Refresh every five minutes during market hours; less often when closed.
+            wait_seconds = 300 if (is_open or not rows) else 3600
+            if self._market_data_stop_event.wait(wait_seconds):
+                break
 
     def _initial_warmup(self):
         try:
@@ -327,6 +384,16 @@ class MultiAgentOrchestrator:
         }
 
     def refresh_cash_scanner(self, force: bool = False) -> List[Dict[str, Any]]:
+        if not force and self.scanner_stocks:
+            return self.scanner_stocks
+        if not self._scanner_refresh_lock.acquire(blocking=False):
+            return self.scanner_stocks
+        try:
+            return self._refresh_cash_scanner_impl(force=force)
+        finally:
+            self._scanner_refresh_lock.release()
+
+    def _refresh_cash_scanner_impl(self, force: bool = False) -> List[Dict[str, Any]]:
         if not force and self.scanner_stocks:
             return self.scanner_stocks
 
