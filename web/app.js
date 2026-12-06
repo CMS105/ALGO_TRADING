@@ -8,7 +8,7 @@
 import { DHANVIX_BULL_SVG, APP_VERSION, esc, getDynamicAgentCount } from "/js/branding.js";
 import { store } from "/js/store.js";
 import { DhanvixRouter, NAV_GROUPS } from "/js/router.js";
-import { initTooltips, maybeShowOnboarding, showToast, initInteractiveShine } from "/js/ui.js";
+import { initTooltips, maybeShowOnboarding, showToast } from "/js/ui.js";
 
 function renderNavMenus(router) {
   const navEl = document.getElementById("dx-drawer-nav");
@@ -54,14 +54,17 @@ function updateChromeFromStore() {
   const isPro = store.prefs.mode === "pro";
 
   const modeChip = document.getElementById("hdr-mode-chip");
-  if (modeChip) modeChip.textContent = isPro ? "PRO MODE" : "BEGINNER";
+  const nextModeTxt = isPro ? "Pro Mode" : "Beginner";
+  if (modeChip && modeChip.textContent !== nextModeTxt) modeChip.textContent = nextModeTxt;
 
   const themeChip = document.getElementById("hdr-theme-chip");
-  if (themeChip) {
-    const isLight = store.prefs.theme === "light";
+  const nextTheme = store.prefs.theme === "light" ? "light" : "dark";
+  if (themeChip && themeChip.dataset.renderedTheme !== nextTheme) {
+    themeChip.dataset.renderedTheme = nextTheme;
+    const isLight = nextTheme === "light";
     themeChip.innerHTML = isLight
-      ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span class="dx-theme-lbl">LIGHT</span>`
-      : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg><span class="dx-theme-lbl">DARK</span>`;
+      ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span class="dx-theme-lbl">Light</span>`
+      : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg><span class="dx-theme-lbl">Dark</span>`;
     themeChip.title = isLight ? "Switch to Obsidian Dark theme" : "Switch to Ivory Light theme";
   }
 
@@ -69,12 +72,12 @@ function updateChromeFromStore() {
   if (drwMode) drwMode.textContent = `Mode: ${isPro ? "Pro" : "Beginner"}`;
 
   const drwTheme = document.getElementById("drw-theme-toggle");
-  if (drwTheme) drwTheme.textContent = `Theme: ${store.prefs.theme === "light" ? "Light" : "Dark"}`;
+  if (drwTheme) drwTheme.textContent = `Theme: ${nextTheme === "light" ? "Light" : "Dark"}`;
 
   const agCountEl = document.getElementById("dx-drawer-agent-count");
   if (agCountEl) {
     const cnt = getDynamicAgentCount(st);
-    agCountEl.textContent = cnt ? `${cnt} ACTIVE AGENTS` : "CASH EQUITY PIPELINE";
+    agCountEl.textContent = cnt ? `${cnt} active agents` : "Cash equity pipeline";
   }
 
   const mChip = document.getElementById("hdr-market-chip");
@@ -124,9 +127,13 @@ function updateChromeFromStore() {
           <button type="button" class="dx-btn-outline dx-btn-xs" id="bn-retry">Retry</button>
         </div>`);
     }
-    banners.innerHTML = parts.join("");
-    document.getElementById("bn-refresh")?.addEventListener("click", () => store.fetchState());
-    document.getElementById("bn-retry")?.addEventListener("click", () => store.wakeAndLoad());
+    const nextHtml = parts.join("");
+    if (banners.dataset.lastHtml !== nextHtml) {
+      banners.dataset.lastHtml = nextHtml;
+      banners.innerHTML = nextHtml;
+      document.getElementById("bn-refresh")?.addEventListener("click", () => store.fetchState());
+      document.getElementById("bn-retry")?.addEventListener("click", () => store.wakeAndLoad());
+    }
   }
 }
 
@@ -241,26 +248,25 @@ function boot() {
     rail?.classList.toggle("expanded", next);
   });
 
-  // Beginner/Pro & Theme Toggles
-  document.getElementById("hdr-theme-chip")?.addEventListener("click", () => {
+  // Beginner/Pro & Theme Toggles (delegated + direct so SSE/DOM updates never interrupt clicks)
+  const toggleTheme = () => {
     const next = store.prefs.theme === "dark" ? "light" : "dark";
     store.setPref({ theme: next });
     showToast(`Theme switched to ${next === "dark" ? "Obsidian Dark" : "Ivory Light"}`, "gold");
-  });
-  document.getElementById("hdr-mode-chip")?.addEventListener("click", () => {
+  };
+  const toggleMode = () => {
     const next = store.prefs.mode === "pro" ? "beginner" : "pro";
     store.setPref({ mode: next });
-    showToast(`Switched to ${next.toUpperCase()} mode`, "gold");
-  });
-  document.getElementById("drw-mode-toggle")?.addEventListener("click", () => {
-    const next = store.prefs.mode === "pro" ? "beginner" : "pro";
-    store.setPref({ mode: next });
-    showToast(`Switched to ${next.toUpperCase()} mode`, "gold");
-  });
-  document.getElementById("drw-theme-toggle")?.addEventListener("click", () => {
-    const next = store.prefs.theme === "dark" ? "light" : "dark";
-    store.setPref({ theme: next });
-    showToast(`Theme set to ${next}`, "gold");
+    showToast(`Switched to ${next === "pro" ? "Pro" : "Beginner"} mode`, "gold");
+  };
+  document.addEventListener("click", (e) => {
+    if (e.target.closest?.("#hdr-theme-chip, #drw-theme-toggle")) {
+      toggleTheme();
+      return;
+    }
+    if (e.target.closest?.("#hdr-mode-chip, #drw-mode-toggle")) {
+      toggleMode();
+    }
   });
 
   // Live IST Clock (1s tick; compact HH:MM IST below 460px to fit clean header)
@@ -281,7 +287,6 @@ function boot() {
   setInterval(tickClock, 1000);
 
   initTooltips();
-  initInteractiveShine();
   initFloatingAiSheet();
   store.subscribe(updateChromeFromStore);
   updateChromeFromStore();

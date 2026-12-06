@@ -71,7 +71,7 @@ export function drawConfluenceBars(canvas, votes = {}) {
     { key: "news",      lbl: "NEWS",    wt: 12 },
   ];
   const rowH = h / rows.length;
-  ctx.font = "600 10.5px 'JetBrains Mono', monospace";
+  ctx.font = "600 10.5px 'IBM Plex Mono', monospace";
 
   rows.forEach((r, idx) => {
     const vote = votes[r.key] || "NEUTRAL";
@@ -101,7 +101,7 @@ export function drawTechSpark(canvas, candles = [], vwapArr = []) {
   const { ctx, w, h, col } = prep;
   if (!candles.length) {
     ctx.fillStyle = col.neutral;
-    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.font = "11px 'IBM Plex Mono', monospace";
     ctx.fillText("No intraday bars loaded yet.", 10, h / 2);
     return;
   }
@@ -136,13 +136,13 @@ export function drawBacktestBars(canvas, scoreboard = []) {
   const { ctx, w, h, col } = prep;
   if (!scoreboard.length) {
     ctx.fillStyle = col.neutral;
-    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.font = "11px 'IBM Plex Mono', monospace";
     ctx.fillText("Run Backtest in Strategy Scoreboard to inspect win rates.", 10, h / 2);
     return;
   }
   const items = scoreboard.slice(0, 6);
   const rowH = h / items.length;
-  ctx.font = "600 10.5px 'JetBrains Mono', monospace";
+  ctx.font = "600 10.5px 'IBM Plex Mono', monospace";
 
   items.forEach((s, i) => {
     const y = i * rowH + 3;
@@ -175,7 +175,7 @@ export function drawUniverseHeatmap(canvas, stocks = []) {
   const { ctx, w, h, col } = prep;
   if (!stocks.length) {
     ctx.fillStyle = col.neutral;
-    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.font = "11px 'IBM Plex Mono', monospace";
     ctx.fillText("No scanner telemetry loaded yet.", 12, h / 2);
     return;
   }
@@ -184,7 +184,7 @@ export function drawUniverseHeatmap(canvas, stocks = []) {
   const rows = Math.ceil(items.length / cols);
   const cw = w / cols;
   const ch = h / Math.max(1, rows);
-  ctx.font = "700 10.5px 'JetBrains Mono', monospace";
+  ctx.font = "700 10.5px 'IBM Plex Mono', monospace";
 
   items.forEach((s, i) => {
     const r = Math.floor(i / cols);
@@ -254,7 +254,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
   const allCandles = analysis?.candles || [];
   if (!allCandles.length) {
     ctx.fillStyle = col.neutral;
-    ctx.font = "600 12px 'JetBrains Mono', monospace";
+    ctx.font = "600 12px 'IBM Plex Mono', monospace";
     ctx.fillText("No candle bars loaded for this symbol yet.", 20, h / 2);
     return { start: 0, count: 0, plotL: 14, plotR: 88, plotW: 100 };
   }
@@ -312,7 +312,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
   const toX = (i) => padL + (i + 0.5) * stepX;
 
   // Grid & Accessible Right Price Axis
-  ctx.font = "11px 'JetBrains Mono', monospace";
+  ctx.font = "11px 'IBM Plex Mono', monospace";
   for (let g = 0; g <= 5; g++) {
     const p = minP + (g / 5) * (maxP - minP);
     const y = Math.round(toY(p)) + 0.5;
@@ -484,7 +484,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
       ctx.beginPath();
       ctx.arc(px, py, 4.4, 0, Math.PI * 2);
       ctx.fill();
-      ctx.font = "bold 10.5px 'JetBrains Mono', monospace";
+      ctx.font = "bold 10.5px 'IBM Plex Mono', monospace";
       ctx.fillText(p.name, Math.max(padL + 4, Math.min(plotRight - 95, px - 26)), Math.max(padT + 14, py - 9));
     }
   }
@@ -517,7 +517,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
     ctx.fillStyle = col.gold;
     ctx.fillRect(plotRight + 2, ly - 10, padR - 6, 20);
     ctx.fillStyle = col.inkDark;
-    ctx.font = "bold 11px 'JetBrains Mono', monospace";
+    ctx.font = "bold 11px 'IBM Plex Mono', monospace";
     ctx.fillText(`₹${lastC.close.toFixed(2)}`, plotRight + 7, ly + 4);
   }
 
@@ -565,11 +565,11 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
       ctx.lineWidth = 1;
       const lastRsi = rsiSlice[rsiSlice.length - 1];
       ctx.fillStyle = col.gold;
-      ctx.font = "bold 10.5px 'JetBrains Mono', monospace";
+      ctx.font = "bold 10.5px 'IBM Plex Mono', monospace";
       ctx.fillText(`RSI ${lastRsi ?? "—"}`, plotRight + 8, subTop + subH * 0.52);
     }
     ctx.fillStyle = col.neutral;
-    ctx.font = "10px 'JetBrains Mono', monospace";
+    ctx.font = "10px 'IBM Plex Mono', monospace";
     ctx.fillText("VOL + RSI(14)", padL + 6, subTop + 12);
   }
 
@@ -590,7 +590,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
     ctx.fillStyle = col.champagne;
     ctx.fillRect(plotRight + 2, Math.max(padT, Math.min(mainBot - 18, hy - 9)), padR - 6, 18);
     ctx.fillStyle = col.inkDark;
-    ctx.font = "bold 10.5px 'JetBrains Mono', monospace";
+    ctx.font = "bold 10.5px 'IBM Plex Mono', monospace";
     ctx.fillText(`₹${hc.close.toFixed(2)}`, plotRight + 6, Math.max(padT + 12, Math.min(mainBot - 5, hy + 4)));
   }
 

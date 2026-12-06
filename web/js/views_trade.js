@@ -160,10 +160,12 @@ export function mountHome(mountEl, store, router) {
           return `
             <article class="dx-card dx-setup-card" data-pick-idx="${i}" tabindex="0" role="button" aria-label="Inspect ${esc(p.symbol)} setup details">
               <div class="dx-sc-head">
-                <div>
-                  <span class="dx-rank-chip">#${i + 1}</span>
-                  <strong class="dx-sc-sym">${esc(p.symbol)}</strong>
-                  <span class="dx-sc-ltp">${fmtINR(p.ltp || entry)}</span>
+                <div class="dx-sc-id">
+                  <div class="dx-sc-title-row">
+                    <span class="dx-rank-chip">#${i + 1}</span>
+                    <strong class="dx-sc-sym">${esc(p.symbol)}</strong>
+                  </div>
+                  <div class="dx-sc-ltp">${fmtINR(p.ltp || entry)}</div>
                 </div>
                 <span class="dx-badge ${dirCls}">${esc(dir)}</span>
               </div>

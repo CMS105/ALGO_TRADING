@@ -32,7 +32,7 @@ export const ROUTE_ICONS = {
 
 export const NAV_GROUPS = [
   {
-    group: "TRADE",
+    group: "Trade",
     items: [
       { id: "home", path: "#/home", label: "Home / Top Picks", short: "Home", icon: ROUTE_ICONS.home },
       { id: "signals", path: "#/signals", label: "Signals", short: "Signals", icon: ROUTE_ICONS.signals },
@@ -43,7 +43,7 @@ export const NAV_GROUPS = [
     ],
   },
   {
-    group: "PLAN",
+    group: "Plan",
     items: [
       { id: "planner", path: "#/planner", label: "Next-Day Planner", short: "Planner", icon: ROUTE_ICONS.planner },
       { id: "scanner", path: "#/scanner", label: "All-NSE Scanner", short: "Scanner", icon: ROUTE_ICONS.scanner },
@@ -52,21 +52,21 @@ export const NAV_GROUPS = [
     ],
   },
   {
-    group: "INTELLIGENCE",
+    group: "Intelligence",
     items: [
       { id: "news", path: "#/news", label: "News Agent", short: "News", icon: ROUTE_ICONS.news },
       { id: "assistant", path: "#/assistant", label: "AI Assistant", short: "AI", icon: ROUTE_ICONS.assistant },
     ],
   },
   {
-    group: "PERFORMANCE",
+    group: "Performance",
     items: [
       { id: "backtest", path: "#/backtest", label: "Backtest / Scoreboard", short: "Backtest", icon: ROUTE_ICONS.backtest },
       { id: "journal", path: "#/journal", label: "Journal", short: "Journal", icon: ROUTE_ICONS.journal },
     ],
   },
   {
-    group: "SYSTEM",
+    group: "System",
     items: [
       { id: "agents", path: "#/agents", label: "Agents", short: "Agents", icon: ROUTE_ICONS.agents },
       { id: "logs", path: "#/logs", label: "Audit Logs", short: "Logs", icon: ROUTE_ICONS.logs },

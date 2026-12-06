@@ -19,7 +19,6 @@
   --bg-sidebar: #0B0908;
   --bg-charcoal: #110906;
   --bg-card: #110906;
-  --card-grad: linear-gradient(162deg, #1B100A 0%, #110906 54%, #090607 100%);
   --bg-elevated: #1A100A;
   --bg-bronze-dark: #301807;
   --bg-input: #0B0908;
@@ -32,10 +31,25 @@
   --border-gold: rgba(227, 139, 24, 0.45);
   --border-focus: #FCE38E;
 
-  /* ─── Typography & Ink Ramp ─── */
-  --font-display: 'Orbitron', 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
-  --font-ui: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
+  /* ─── Typography & Golden Ratio Scale (φ = 1.618) ─── */
+  --font-display: 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-ui: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
+  --fs-md: 16px;
+  --fs-lg: 23px;
+  --fs-xl: 36px;
+  --lh-body: 1.618;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 20px;
+  --sp-5: 32px;
+  --sp-6: 52px;
+  --tr-fast: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  --tr-med: 220ms cubic-bezier(0.22, 1, 0.36, 1);
   --text-primary: #EFEDE6;
   --text-secondary: #A69B8D;
   --text-muted-raw: #766B60;
@@ -62,32 +76,17 @@
   --warn-tint: rgba(227, 139, 24, 0.14);
   --neutral: #A69B8D;
 
-  /* ─── Spacing Scale (4px / 8px Institutional Rhythm) ─── */
-  --sp-1: 4px;
-  --sp-2: 8px;
-  --sp-3: 12px;
-  --sp-4: 16px;
-  --sp-5: 20px;
-  --sp-6: 24px;
+  /* ─── Golden Ratio Spacing & Scale already declared above; keep drawer alias + muted shadows ─── */
   --sp-8: 32px;
-
-  /* ─── Type Scale ─── */
-  --fs-xs: 11px;
-  --fs-sm: 12px;
-  --fs-base: 14px;
-  --fs-md: 15px;
-  --fs-lg: 18px;
-  --fs-xl: 22px;
-  --fs-2xl: 28px;
+  --fs-2xl: 36px;
 
   /* ─── Radii & Restrained Elevation (Sharp Rectangular Institutional Edges) ─── */
   --r-sm: 0px;
   --r-md: 0px;
   --r-lg: 0px;
   --r-pill: 0px;
-  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.35);
-  --shadow-sheet: 0 18px 48px rgba(0, 0, 0, 0.72);
-  --tr-fast: 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  --shadow-card: none;
+  --shadow-sheet: 0 12px 32px rgba(0, 0, 0, 0.56);
   --tr-drawer: 220ms cubic-bezier(0.22, 1, 0.36, 1);
 
   /* ─── Chart Canvas Variables ─── */
@@ -109,7 +108,6 @@
   --bg-sidebar: #EFEAE0;
   --bg-charcoal: #FFFFFF;
   --bg-card: #FFFFFF;
-  --card-grad: linear-gradient(162deg, #FFFFFF 0%, #FBF8F2 60%, #F4EEE3 100%);
   --bg-elevated: #F3EDE2;
   --bg-bronze-dark: #E8DCCB;
   --bg-input: #FAF8F4;
@@ -142,8 +140,8 @@
   --neg-border: rgba(200, 55, 55, 0.38);
   --neutral: #5C5044;
 
-  --shadow-card: 0 2px 8px rgba(48, 32, 20, 0.08);
-  --shadow-sheet: 0 18px 40px rgba(48, 32, 20, 0.22);
+  --shadow-card: none;
+  --shadow-sheet: 0 10px 28px rgba(48, 32, 20, 0.16);
 
   --chart-bg: #FFFFFF;
   --chart-grid: rgba(165, 91, 17, 0.14);
