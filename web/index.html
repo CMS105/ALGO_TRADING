@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="DHANVIX BY CMS — NSE cash-equity intraday decision-support platform with multi-agent technical analysis, Fibonacci, MA 20/200 posture & live Telegram/ntfy alerts." />
   <title>DHANVIX BY CMS // NSE Cash-Equity Decision Intelligence</title>
-  <link rel="stylesheet" href="/tokens.css?v=dhanvix26" />
-  <link rel="stylesheet" href="/styles.css?v=dhanvix26" />
+  <link rel="stylesheet" href="/tokens.css?v=dhanvix27" />
+  <link rel="stylesheet" href="/styles.css?v=dhanvix27" />
 </head>
 <body>
   <a href="#app-route-mount" class="dx-skip-link">Skip to main content</a>
@@ -68,7 +68,9 @@
   <!-- ═══════════════ SHELL BODY (OPTIONAL >=1200PX RAIL + ACTIVE ROUTE) ═══════════════ -->
   <div class="dx-shell">
     <aside class="dx-rail" id="dx-desktop-rail" aria-label="Quick desktop navigation">
-      <button type="button" class="dx-rail-expand" id="btn-rail-expand" aria-label="Toggle compact labels" title="Toggle labels">⇥</button>
+      <button type="button" class="dx-rail-expand" id="btn-rail-expand" aria-label="Toggle compact labels" title="Toggle labels">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/><line x1="4" y1="6" x2="4" y2="18"/></svg>
+      </button>
       <div class="dx-rail-links" id="dx-rail-links"></div>
     </aside>
 
@@ -89,16 +91,32 @@
 
   <!-- ═══════════════ MOBILE BOTTOM NAV BAR (5 CORE ITEMS) ═══════════════ -->
   <nav class="dx-mob-bar" aria-label="Mobile quick navigation">
-    <a href="#/home" class="dx-mob-item" data-route-id="home"><span class="dx-mob-ico">◆</span><span>Home</span></a>
-    <a href="#/signals" class="dx-mob-item" data-route-id="signals"><span class="dx-mob-ico">⚡</span><span>Signals</span></a>
-    <a href="#/pro-chart" class="dx-mob-item" data-route-id="pro-chart"><span class="dx-mob-ico">📈</span><span>Chart</span></a>
-    <a href="#/planner" class="dx-mob-item" data-route-id="planner"><span class="dx-mob-ico">⚑</span><span>Planner</span></a>
-    <button type="button" class="dx-mob-item" id="mob-btn-more" aria-label="Open all sections"><span class="dx-mob-ico">☰</span><span>More</span></button>
+    <a href="#/home" class="dx-mob-item" data-route-id="home">
+      <span class="dx-mob-ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1V9.5z"/></svg></span>
+      <span>Home</span>
+    </a>
+    <a href="#/signals" class="dx-mob-item" data-route-id="signals">
+      <span class="dx-mob-ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>
+      <span>Signals</span>
+    </a>
+    <a href="#/pro-chart" class="dx-mob-item" data-route-id="pro-chart">
+      <span class="dx-mob-ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v18M12 3v18M18 3v18"/><rect x="4" y="7" width="4" height="8" fill="currentColor" fill-opacity="0.22"/><rect x="10" y="10" width="4" height="6" fill="currentColor" fill-opacity="0.22"/><rect x="16" y="5" width="4" height="8" fill="currentColor" fill-opacity="0.22"/></svg></span>
+      <span>Chart</span>
+    </a>
+    <a href="#/planner" class="dx-mob-item" data-route-id="planner">
+      <span class="dx-mob-ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="1"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 15h4M15 15h1"/></svg></span>
+      <span>Planner</span>
+    </a>
+    <button type="button" class="dx-mob-item" id="mob-btn-more" aria-label="Open all sections">
+      <span class="dx-mob-ico"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg></span>
+      <span>More</span>
+    </button>
   </nav>
 
   <!-- ═══════════════ FLOATING AI ASSISTANT FAB + BOTTOM SHEET ═══════════════ -->
-  <button type="button" class="dx-ai-fab" id="btn-ai-fab" aria-label="Open AI Trading Assistant">
-    <span>✦ Ask AI</span>
+  <button type="button" class="dx-ai-fab" id="btn-ai-fab" aria-label="Open AI Trading Assistant" style="display:inline-flex;align-items:center;gap:6px;">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+    <span>Ask AI</span>
   </button>
 
   <div id="dx-ai-sheet-overlay" class="dx-sheet-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="dx-ai-title">
@@ -141,6 +159,6 @@
   <div id="dx-tooltip-pop" class="dx-tooltip-pop hidden" role="tooltip"></div>
   <div id="dx-toast-stack" class="dx-toast-stack" aria-live="polite"></div>
 
-  <script type="module" src="/app.js?v=dhanvix25"></script>
+  <script type="module" src="/app.js?v=dhanvix27"></script>
 </body>
 </html>
