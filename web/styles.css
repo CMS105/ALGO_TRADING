@@ -108,7 +108,7 @@ code {
   object-fit: cover;
   background: #050406;
   border: 1px solid var(--border-gold);
-  border-radius: 4px;
+  border-radius: 0;
 }
 .dx-full-logo {
   width: 96px;
@@ -117,19 +117,26 @@ code {
   object-fit: cover;
   background: #050406;
   border: 1px solid var(--border-gold);
-  border-radius: 6px;
+  border-radius: 0;
   margin-bottom: var(--sp-2);
 }
-.dx-brand-text { display: flex; flex-direction: column; min-width: 0; }
+.dx-brand-text { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
 .dx-brand-name {
-  font-size: var(--fs-md);
+  font-family: var(--font-display);
+  font-size: 16px;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.14em;
+  line-height: 1;
   background: var(--gold-grad);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
   white-space: nowrap;
+}
+[data-theme="light"] .dx-brand-name {
+  background: linear-gradient(90deg, #6B3404 0%, #B8650A 55%, #8F4A09 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
 }
 .dx-brand-tag { font-size: 10px; color: var(--text-muted); letter-spacing: 0.05em; white-space: nowrap; display: none; }
 .dx-clock { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-secondary); white-space: nowrap; }
@@ -602,7 +609,7 @@ html[data-mode="pro"] .dx-info-btn { display: none; }
   .dx-hdr-left, .dx-hdr-right { gap: 5px; }
   .dx-hamburger { width: 34px; height: 34px; }
   .dx-bull-logo { width: 24px; height: 24px; }
-  .dx-brand-name { font-size: 11.5px; letter-spacing: 0.02em; }
+  .dx-brand-name { font-size: 14px; letter-spacing: 0.1em; }
   #hdr-mode-chip { display: none; }
   .dx-theme-btn { padding: 4px 6px; min-height: 26px; }
   .dx-theme-lbl { display: none; }
@@ -611,8 +618,8 @@ html[data-mode="pro"] .dx-info-btn { display: none; }
 }
 @media (max-width: 420px) {
   .dx-header { padding: 6px 6px; gap: 4px; }
-  .dx-hdr-left, .dx-hdr-right, .dx-brand { gap: 4px; }
-  .dx-brand-name { font-size: 11px; letter-spacing: 0.01em; }
+  .dx-hdr-left, .dx-hdr-right, .dx-brand { gap: 5px; }
+  .dx-brand-name { font-size: 13.5px; letter-spacing: 0.09em; }
   #hdr-market-chip { font-size: 9px; padding: 3px 5px; }
   .dx-clock { font-size: 9.5px; }
 }

@@ -32,7 +32,8 @@
   --border-focus: #FCE38E;
 
   /* ─── Typography & Ink Ramp ─── */
-  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Orbitron', 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+  --font-ui: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
   --text-primary: #EFEDE6;
   --text-secondary: #A69B8D;
