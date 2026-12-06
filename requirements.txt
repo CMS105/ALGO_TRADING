@@ -15,6 +15,8 @@ lxml>=5.0.0
 google-genai>=3.5.0
 
 # Data & Math
+# PyTorch is intentionally optional: keep the low-memory web/API service lightweight.
+# Install CPU-only PyTorch only in a separate compatible RL worker with sufficient memory.
 pandas>=2.0.0
 numpy>=1.26.0
 

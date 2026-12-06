@@ -13,9 +13,31 @@ from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
-import torch
-import torch.nn as nn
-import torch.optim as optim
+
+try:
+    import torch
+    import torch.nn as nn
+    import torch.optim as optim
+except (ImportError, OSError) as exc:  # PyTorch is optional for the web/API runtime.
+    torch = None  # type: ignore[assignment]
+    nn = None  # type: ignore[assignment]
+    optim = None  # type: ignore[assignment]
+    TORCH_AVAILABLE = False
+    TORCH_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
+else:
+    TORCH_AVAILABLE = True
+    TORCH_IMPORT_ERROR = None
+
+
+def _require_torch() -> None:
+    if not TORCH_AVAILABLE:
+        detail = f" ({TORCH_IMPORT_ERROR})" if TORCH_IMPORT_ERROR else ""
+        raise RuntimeError(
+            "PyTorch is an optional dependency and is not available in this environment. "
+            "The DHANVIX web/API runtime can operate without it; RL training and neural "
+            f"inference are disabled until PyTorch is installed in a compatible worker{detail}."
+        )
+
 
 from core.rl.observation import OBSERVATION_DIM, OBSERVATION_SCHEMA_VERSION
 from core.strategy_engine import CORE_STRATEGY_VERSIONS, evaluate_raw_strategy_at_bar
@@ -98,22 +120,29 @@ def select_best_candidate_setup(candidates: List[Any], session_bucket: str = "",
     return max(candidates, key=_score)
 
 
-class QNetwork(nn.Module):
-    """Compact CPU-friendly MLP estimating masked action values Q(s, a)."""
+if TORCH_AVAILABLE:
+    class QNetwork(nn.Module):
+        """Compact CPU-friendly MLP estimating masked action values Q(s, a)."""
 
-    def __init__(self, state_dim: int = OBSERVATION_DIM, action_dim: int = ACTION_COUNT, hidden_dim: int = 64):
-        super().__init__()
-        self.net = nn.Sequential(
-            nn.Linear(state_dim, hidden_dim),
-            nn.LayerNorm(hidden_dim),
-            nn.ReLU(),
-            nn.Linear(hidden_dim, hidden_dim),
-            nn.ReLU(),
-            nn.Linear(hidden_dim, action_dim),
-        )
+        def __init__(self, state_dim: int = OBSERVATION_DIM, action_dim: int = ACTION_COUNT, hidden_dim: int = 64):
+            super().__init__()
+            self.net = nn.Sequential(
+                nn.Linear(state_dim, hidden_dim),
+                nn.LayerNorm(hidden_dim),
+                nn.ReLU(),
+                nn.Linear(hidden_dim, hidden_dim),
+                nn.ReLU(),
+                nn.Linear(hidden_dim, action_dim),
+            )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.net(x)
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            return self.net(x)
+else:
+    class QNetwork:
+        """Unavailable placeholder that keeps non-RL application imports safe."""
+
+        def __init__(self, *args: Any, **kwargs: Any):
+            _require_torch()
 
 
 class ReplayBuffer:
@@ -142,6 +171,7 @@ class ReplayBuffer:
         )
 
     def sample(self, batch_size: int) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        _require_torch()
         batch = self._rng.sample(self.buffer, batch_size)
         states, actions, rewards, next_states, dones, masks = zip(*batch)
         return (
@@ -174,6 +204,7 @@ class DoubleDQNPolicy:
         lr: float = 1e-3,
         seed: int = 42,
     ):
+        _require_torch()
         self.model_version = model_version
         self.state_dim = state_dim
         self.hidden_dim = hidden_dim
@@ -270,6 +301,7 @@ class DoubleDQNPolicy:
 
     @classmethod
     def load(cls, filepath: str) -> "DoubleDQNPolicy":
+        _require_torch()
         payload = torch.load(filepath, map_location="cpu", weights_only=True)
         if payload.get("feature_schema_version") != OBSERVATION_SCHEMA_VERSION:
             raise ValueError(

@@ -2113,6 +2113,7 @@ class MultiAgentOrchestrator:
             "agent_logs": self.storage.get_agent_logs(limit=60),
             "alerts": self.storage.get_alerts(limit=25),
             "rl_research": {
+                "runtime": self.rl_shadow.runtime_status,
                 "active_model": self.storage.get_active_rl_model(),
                 "recent_shadow_decisions": self.storage.get_rl_experiences(limit=15, mode="SHADOW"),
             },

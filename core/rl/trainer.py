@@ -18,6 +18,8 @@ from core.rl.observation import OBSERVATION_SCHEMA_VERSION
 from core.rl.policy import (
     ACTION_COUNT,
     ACTION_NAMES,
+    TORCH_AVAILABLE,
+    TORCH_IMPORT_ERROR,
     DoubleDQNPolicy,
     NoTradeBaselinePolicy,
     RLAction,
@@ -164,6 +166,13 @@ def train_and_evaluate_rl_candidate(
          and deterministic multi-strategy selector baselines.
       4. Persist model artifact and register CANDIDATE/REJECTED record (never auto-promoted!).
     """
+    if not TORCH_AVAILABLE:
+        detail = f" ({TORCH_IMPORT_ERROR})" if TORCH_IMPORT_ERROR else ""
+        raise RuntimeError(
+            "RL training requires the optional PyTorch dependency. Install it only in a "
+            f"compatible dedicated worker; the DHANVIX web/API runtime does not require it{detail}."
+        )
+
     if train_df is not None and val_df is not None and test_df is not None:
         splits = {"train": train_df, "val": val_df, "test": test_df}
     elif df is not None:

@@ -20,6 +20,8 @@ from core.market_data import FreshnessStatus
 from core.rl.observation import RLObservation, build_market_observation
 from core.rl.policy import (
     ACTION_NAMES,
+    TORCH_AVAILABLE,
+    TORCH_IMPORT_ERROR,
     DoubleDQNPolicy,
     RLAction,
     SELECTOR_ACTION_NAMES,
@@ -48,7 +50,20 @@ class RLShadowEngine:
         self._cached_policy: Optional[DoubleDQNPolicy] = None
         self._cached_version: Optional[str] = None
 
+    @property
+    def runtime_status(self) -> Dict[str, Any]:
+        """Report optional PyTorch availability without affecting the web/API runtime."""
+        return {
+            "torch_available": TORCH_AVAILABLE,
+            "runtime_dependency_status": "AVAILABLE" if TORCH_AVAILABLE else "UNAVAILABLE_DEPENDENCY",
+            "dependency_error": TORCH_IMPORT_ERROR,
+        }
+
     def _load_active_policy(self) -> Optional[DoubleDQNPolicy]:
+        if not TORCH_AVAILABLE:
+            self._cached_policy = None
+            self._cached_version = None
+            return None
         active = self.storage.get_active_rl_model()
         if not active:
             self._cached_policy = None
@@ -312,6 +327,7 @@ class RLShadowEngine:
 
         policy = self._load_active_policy()
         if policy is None:
+            dependency_missing = not TORCH_AVAILABLE
             return {
                 "shadow_only": True,
                 "manual_only": True,
@@ -328,8 +344,15 @@ class RLShadowEngine:
                 "rl_action_label": RLAction.NO_TRADE.name if not cur_open else RLAction.EXIT.name,
                 "selected_strategy_id": None,
                 "candidate_counts": cand_res.get("counts", {}),
-                "model_version": "NONE_UNAPPROVED",
-                "explanation": "No approved RL model is active; shadow mode defaults safely without trading.",
+                "model_status": "UNAVAILABLE_DEPENDENCY" if dependency_missing else "NO_APPROVED_MODEL",
+                "model_version": "UNAVAILABLE_DEPENDENCY" if dependency_missing else "NONE_UNAPPROVED",
+                "runtime_dependency_status": self.runtime_status["runtime_dependency_status"],
+                "explanation": (
+                    "PyTorch is unavailable; RL inference is disabled and the decision safely defaults to NO_TRADE. "
+                    "Install the optional dependency in a compatible dedicated worker to enable neural inference."
+                    if dependency_missing
+                    else "No approved RL model is active; shadow mode defaults safely without trading."
+                ),
                 "reconciled": reconciled,
                 "decision_id": None,
             }
@@ -504,6 +527,8 @@ class RLShadowEngine:
             "rl_action_label": rl_action_label,
             "selected_strategy_id": selected_strategy_id,
             "candidate_counts": cand_res.get("counts", {}),
+            "model_status": "APPROVED_MODEL_ACTIVE",
+            "runtime_dependency_status": self.runtime_status["runtime_dependency_status"],
             "model_version": policy.model_version,
             "market_regime": obs.market_regime,
             "observation_timestamp": obs.observation_timestamp,
