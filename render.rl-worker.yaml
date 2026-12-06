@@ -1,0 +1,24 @@
+# Optional dedicated Render Background Worker.
+# This is a separate blueprint file because Render Background Workers are paid.
+# Use it only after configuring the same persistent PostgreSQL DATABASE_URL
+# used by the API service. Do not point it at an ephemeral SQLite file.
+services:
+  - type: worker
+    name: dhanvix-rl-worker
+    runtime: docker
+    plan: 1c-2g
+    region: oregon
+    dockerfilePath: ./Dockerfile.rl-worker
+    dockerContext: .
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: SERVICE_ROLE
+        value: rl_worker
+      - key: RL_WORKER_ID
+        value: render-rl-worker-1
+      - key: RL_INFERENCE_REMOTE
+        value: "false"
+      - key: DATABASE_URL
+        sync: false

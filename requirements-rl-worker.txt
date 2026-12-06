@@ -1,0 +1,5 @@
+# Dedicated PyTorch dependency set for the RL inference worker only.
+-r requirements.txt
+--index-url https://download.pytorch.org/whl/cpu
+--extra-index-url https://pypi.org/simple
+torch>=2.2.0,<3

@@ -27,6 +27,7 @@ class JobType:
     POST_MARKET_EVAL = "POST_MARKET_EVAL"
     LIVE_VALIDATION = "LIVE_VALIDATION"
     RL_RESEARCH_MAINTENANCE = "RL_RESEARCH_MAINTENANCE"
+    RL_INFERENCE = "RL_INFERENCE"
 
 
 def _ist_now(now_dt: Optional[datetime.datetime] = None) -> datetime.datetime:
@@ -94,19 +95,30 @@ class JobQueueService:
             self.storage.conn.commit()
         return {"enqueued": True, "duplicate": False, "job_id": job_id, "status": "PENDING"}
 
-    def claim_next_job(self, worker_id: str, now_epoch: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    def claim_next_job(
+        self,
+        worker_id: str,
+        now_epoch: Optional[float] = None,
+        job_types: Optional[tuple[str, ...]] = None,
+        exclude_job_types: Optional[tuple[str, ...]] = None,
+    ) -> Optional[Dict[str, Any]]:
         now_ep = float(now_epoch if now_epoch is not None else time.time())
         now_s = now_ist_str()
+        clauses = ["status = 'PENDING'", "available_after_epoch <= ?"]
+        params: List[Any] = [now_ep]
+        if job_types:
+            clauses.append("job_type IN (" + ",".join("?" for _ in job_types) + ")")
+            params.extend(str(j).upper() for j in job_types)
+        if exclude_job_types:
+            clauses.append("job_type NOT IN (" + ",".join("?" for _ in exclude_job_types) + ")")
+            params.extend(str(j).upper() for j in exclude_job_types)
+        query = (
+            "SELECT * FROM background_jobs WHERE "
+            + " AND ".join(clauses)
+            + " ORDER BY available_after_epoch ASC, created_ist ASC LIMIT 1"
+        )
         with self.storage.lock:
-            row = self.storage.conn.execute(
-                """
-                SELECT * FROM background_jobs
-                WHERE status = 'PENDING' AND available_after_epoch <= ?
-                ORDER BY available_after_epoch ASC, created_ist ASC
-                LIMIT 1
-                """,
-                (now_ep,),
-            ).fetchone()
+            row = self.storage.conn.execute(query, tuple(params)).fetchone()
             if not row:
                 return None
 
@@ -145,10 +157,19 @@ class JobQueueService:
                     updated_ist = ?
                 WHERE job_id = ? AND status = 'RUNNING'
                 """,
-                (now_s, str(summary or "")[:400], now_s, str(job_id)),
+                (now_s, str(summary or "")[:20000], now_s, str(job_id)),
             )
             self.storage.conn.commit()
             return cur.rowcount == 1
+
+    def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
+        """Return one queue record so an API caller can collect a worker result."""
+        with self.storage.lock:
+            row = self.storage.conn.execute(
+                "SELECT * FROM background_jobs WHERE job_id = ?",
+                (str(job_id),),
+            ).fetchone()
+        return self._hydrate_job(row) if row else None
 
     def fail_job(
         self,
@@ -201,13 +222,25 @@ class JobQueueService:
         self,
         now_epoch: Optional[float] = None,
         backoff_base_sec: Optional[float] = None,
+        job_types: Optional[tuple[str, ...]] = None,
+        exclude_job_types: Optional[tuple[str, ...]] = None,
     ) -> List[Dict[str, Any]]:
-        """Detect timed-out RUNNING jobs from crashed workers and safely requeue/dead-letter them."""
+        """Detect timed-out RUNNING jobs, optionally scoped to one worker's job types."""
         now_ep = float(now_epoch if now_epoch is not None else time.time())
+        clauses = ["status = 'RUNNING'"]
+        params: List[Any] = []
+        if job_types:
+            clauses.append("job_type IN (" + ",".join("?" for _ in job_types) + ")")
+            params.extend(str(j).upper() for j in job_types)
+        if exclude_job_types:
+            clauses.append("job_type NOT IN (" + ",".join("?" for _ in exclude_job_types) + ")")
+            params.extend(str(j).upper() for j in exclude_job_types)
+        query = (
+            "SELECT job_id, job_type, worker_id, available_after_epoch, timeout_seconds "
+            "FROM background_jobs WHERE " + " AND ".join(clauses)
+        )
         with self.storage.lock:
-            running = self.storage.conn.execute(
-                "SELECT job_id, job_type, worker_id, available_after_epoch, timeout_seconds FROM background_jobs WHERE status = 'RUNNING'"
-            ).fetchall()
+            running = self.storage.conn.execute(query, tuple(params)).fetchall()
 
         recovered: List[Dict[str, Any]] = []
         for r in running:
@@ -403,7 +436,7 @@ class MarketSchedulePlanner:
 
     def tick(self, now_dt: Optional[datetime.datetime] = None, scheduler_id: str = "scheduler-1") -> Dict[str, Any]:
         now = _ist_now(now_dt)
-        recovered = self.queue.recover_stuck_jobs()
+        recovered = self.queue.recover_stuck_jobs(exclude_job_types=("RL_INFERENCE",))
         due_jobs = self.compute_due_jobs(now_dt=now)
         enqueued: List[Dict[str, Any]] = []
         for spec in due_jobs:

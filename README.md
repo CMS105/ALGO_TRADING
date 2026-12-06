@@ -142,3 +142,42 @@ This repository includes [`render.yaml`](./render.yaml) configured for one-click
 ## Disclaimer
 
 This project runs in **simulation/paper mode** by default for educational, quantitative research, and visualization purposes. Do not deploy with real capital or live broker credentials without thorough independent testing and risk validation.
+
+
+## Dedicated RL inference worker
+
+DHANVIX keeps the web/API process lightweight. When 'RL_INFERENCE_REMOTE=true',
+the API submits validated OHLCV bars to the durable 'RL_INFERENCE' queue and
+waits for a bounded response. 'rl_worker.py' claims only these jobs, loads the
+optional PyTorch runtime, performs **shadow-only** inference, and stores the
+result in the shared database. The ordinary 'worker.py' explicitly excludes
+these jobs. No worker path places broker orders or auto-promotes a model.
+
+### Docker Compose (recommended for a self-hosted always-on VM)
+
+1. Configure '.env' with the same persistent PostgreSQL 'DATABASE_URL' for all services.
+2. Keep the database external/persistent; do not use a container-local SQLite file for split services.
+3. Run 'docker compose up -d --build'.
+4. Check 'rl_worker' heartbeat in Settings → System Health and the RL status card under Agents.
+
+The RL worker image installs CPU-only PyTorch independently of the web/API image.
+The API container forwards RL inference only when 'RL_INFERENCE_REMOTE=true'.
+A missing/stale worker, invalid payload, timeout, or unavailable approved model
+fails closed to 'NO_TRADE'; the deterministic non-RL selector and actual user
+positions remain separate.
+
+### Optional Render Background Worker
+
+Render Background Workers are not included in the free service types. The 2 GB worker plan in this blueprint is currently listed at US$25/month, before any separate persistent-disk or database costs. The separate
+'render.rl-worker.yaml' blueprint is intentionally not included in the live
+'render.yaml', so a normal web deployment cannot unexpectedly create a bill.
+To deploy on Render, create the worker from that blueprint, give it the same
+persistent PostgreSQL 'DATABASE_URL' as the API service, then set
+'RL_INFERENCE_REMOTE=true' on the API service. Do not enable remote inference
+until the worker heartbeat is healthy.
+
+### RL governance
+
+Training creates a candidate/rejected model record. A candidate is never
+automatically promoted. Only a model whose validation gate passes can be
+promoted, and promotion still requires an explicit operator approval.

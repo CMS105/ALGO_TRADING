@@ -8,7 +8,9 @@ immutable RL decisions, and calculates realized rewards when outcomes complete.
 from __future__ import annotations
 
 import datetime
+import json
 import os
+import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -30,6 +32,7 @@ from core.rl.policy import (
 )
 from core.rl.reward import RewardConfig, compute_trade_reward
 from core.storage import AssistantStorage, IST, now_ist_str
+from core.jobs import JobQueueService, JobType
 from core.strategy_catalogue import classify_session_bucket
 from core.strategy_engine import MarketRegime, SHORT_CASH_CONSTRAINT, generate_candidate_setups
 
@@ -199,6 +202,106 @@ class RLShadowEngine:
                 )
         return updates
 
+    @staticmethod
+    def _serialize_bars(frame: Optional[pd.DataFrame], limit: int = 260) -> List[Dict[str, Any]]:
+        if frame is None or frame.empty:
+            return []
+        rows: List[Dict[str, Any]] = []
+        for idx, row in frame.tail(limit).iterrows():
+            item: Dict[str, Any] = {"timestamp": pd.Timestamp(idx).isoformat()}
+            for key, value in row.items():
+                try:
+                    item[str(key)] = float(value) if pd.notna(value) else None
+                except (TypeError, ValueError):
+                    item[str(key)] = None
+            rows.append(item)
+        return rows
+
+    def _evaluate_remote_observation(self, **kwargs: Any) -> Dict[str, Any]:
+        """Submit a bounded, non-executing inference request to the dedicated PyTorch worker."""
+        sym = str(kwargs.get("symbol") or "")
+        ex = str(kwargs.get("exchange") or "NSE")
+        tf = str(kwargs.get("timeframe") or "5m")
+        df = kwargs.get("df")
+        fallback = {
+            "shadow_only": True,
+            "manual_only": True,
+            "order_executed": False,
+            "valid": bool(df is not None and not df.empty),
+            "symbol": sym,
+            "exchange": ex,
+            "timeframe": tf,
+            "selected_action": RLAction.NO_TRADE.name,
+            "rl_action_label": RLAction.NO_TRADE.name,
+            "selected_strategy_id": None,
+            "model_status": "WORKER_UNAVAILABLE",
+            "model_version": "NONE_UNAPPROVED",
+            "runtime_dependency_status": "REMOTE_WORKER_REQUIRED",
+            "explanation": "Dedicated RL worker is not responding; neural inference safely defaults to NO_TRADE. The deterministic strategy selector remains separate.",
+            "decision_id": None,
+            "inference_backend": "remote_worker_unavailable",
+        }
+        if df is None or df.empty:
+            fallback["valid"] = False
+            fallback["explanation"] = "No validated OHLCV bars were supplied for RL inference."
+            return fallback
+
+        params = {
+            key: kwargs.get(key)
+            for key in (
+                "symbol", "exchange", "timeframe", "provider", "is_market_open",
+                "news_items", "capital_inr", "daily_pnl_inr", "trades_today",
+                "strategy_context", "enforce_time_rules", "record", "selector_mode",
+                "strategy_ids", "consecutive_losses", "open_positions",
+            )
+        }
+        params["now_dt"] = kwargs["now_dt"].isoformat() if kwargs.get("now_dt") else None
+        payload = {
+            "params": params,
+            "bars": self._serialize_bars(df),
+            "index_bars": self._serialize_bars(kwargs.get("index_df"), limit=260),
+        }
+        queue = JobQueueService(self.storage)
+        try:
+            queued = queue.enqueue_job(
+                JobType.RL_INFERENCE,
+                payload=payload,
+                max_retries=1,
+                timeout_seconds=max(180, settings.worker.STUCK_JOB_TIMEOUT_SECONDS, int(settings.worker.RL_INFERENCE_TIMEOUT_SECONDS * 4)),
+            )
+            job_id = queued.get("job_id")
+            if not job_id:
+                fallback["explanation"] = "RL inference request could not be queued; neural inference safely defaults to NO_TRADE."
+                return fallback
+
+            deadline = time.monotonic() + max(0.5, settings.worker.RL_INFERENCE_TIMEOUT_SECONDS)
+            while time.monotonic() < deadline:
+                job = queue.get_job(job_id)
+                if job:
+                    status = str(job.get("status") or "").upper()
+                    if status == "COMPLETED":
+                        try:
+                            result = json.loads(str(job.get("result_summary") or "{}"))
+                            if isinstance(result, dict):
+                                result["inference_backend"] = "dedicated_rl_worker"
+                                return result
+                        except (TypeError, ValueError, json.JSONDecodeError):
+                            fallback["explanation"] = "RL worker returned an invalid inference result; safe NO_TRADE fallback applied."
+                            return fallback
+                    if status in ("DEAD_LETTER", "FAILED"):
+                        fallback["explanation"] = f"RL inference worker job failed: {job.get('last_error') or status}. Safe NO_TRADE fallback applied."
+                        return fallback
+                time.sleep(0.25)
+            fallback["inference_job_id"] = job_id
+            fallback["explanation"] = (
+                "Dedicated RL worker did not respond before the inference deadline; neural inference safely defaults to NO_TRADE. "
+                "The queued job may still complete, but this request will not promote or execute a trade."
+            )
+            return fallback
+        except Exception as exc:
+            fallback["explanation"] = f"RL worker queue unavailable ({type(exc).__name__}); neural inference safely defaults to NO_TRADE."
+            return fallback
+
     def evaluate_live_observation(
         self,
         df: Optional[pd.DataFrame],
@@ -220,6 +323,7 @@ class RLShadowEngine:
         strategy_ids: Optional[Tuple[str, ...]] = None,
         consecutive_losses: int = 0,
         open_positions: int = 0,
+        force_local: bool = False,
     ) -> Dict[str, Any]:
         """
         Evaluate current market bar in strict non-executing SHADOW mode.
@@ -234,6 +338,17 @@ class RLShadowEngine:
         tf = str(timeframe or "5m").lower().strip()
         ref_dt = (now_dt or datetime.datetime.now(IST)).astimezone(IST)
         session_bucket = classify_session_bucket(ref_dt)
+
+        if settings.worker.RL_INFERENCE_REMOTE and not force_local:
+            return self._evaluate_remote_observation(
+                df=df, symbol=sym, exchange=ex, timeframe=tf, provider=provider,
+                now_dt=ref_dt, is_market_open=is_market_open, news_items=news_items,
+                capital_inr=capital_inr, daily_pnl_inr=daily_pnl_inr,
+                trades_today=trades_today, strategy_context=strategy_context,
+                enforce_time_rules=enforce_time_rules, record=record, index_df=index_df,
+                selector_mode=selector_mode, strategy_ids=strategy_ids,
+                consecutive_losses=consecutive_losses, open_positions=open_positions,
+            )
 
         reconciled = self.reconcile_shadow_positions(sym, df, exchange=ex, now_dt=ref_dt)
 

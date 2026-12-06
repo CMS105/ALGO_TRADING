@@ -24,6 +24,7 @@ builtins.__import__ = block_torch
 
 import core.rl
 import engine.orchestrator  # The Render web-server startup import path.
+import rl_worker  # The dedicated worker must also import without optional PyTorch.
 from core.rl.policy import (
     TORCH_AVAILABLE,
     DoubleDQNPolicy,

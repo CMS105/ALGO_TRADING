@@ -43,10 +43,10 @@ class CloudWorkerRunner:
     def run_once(self) -> int:
         """Process at most all currently due PENDING jobs and emit heartbeat cleanly."""
         self._emit_heartbeat("OPERATIONAL")
-        self.queue.recover_stuck_jobs()
+        self.queue.recover_stuck_jobs(exclude_job_types=("RL_INFERENCE",))
         processed = 0
         while self.running:
-            job = self.queue.claim_next_job(self.worker_id)
+            job = self.queue.claim_next_job(self.worker_id, exclude_job_types=("RL_INFERENCE",))
             if not job:
                 break
             job_id = job["job_id"]

@@ -758,3 +758,13 @@ html[data-mode="pro"] .dx-info-btn { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+
+/* Dedicated reinforcement-learning runtime telemetry */
+.dx-rl-health { margin: 12px 0; }
+.dx-rl-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-2); }
+.dx-rl-grid .dx-stat { min-width: 0; }
+.dx-rl-grid .dx-stat strong { overflow-wrap: anywhere; font-size: var(--fs-sm); }
+.dx-rl-note { margin-top: 10px; line-height: 1.6; }
+@media (max-width: 1050px) { .dx-rl-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 620px) { .dx-rl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

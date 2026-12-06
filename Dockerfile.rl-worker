@@ -1,0 +1,17 @@
+# Dedicated CPU PyTorch worker image; keep this separate from the lightweight web image.
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    SERVICE_ROLE=rl_worker \
+    RL_INFERENCE_REMOTE=false
+
+WORKDIR /app
+
+COPY requirements.txt requirements.txt
+COPY requirements-rl-worker.txt requirements-rl-worker.txt
+RUN pip install --no-cache-dir -r requirements-rl-worker.txt
+
+COPY . .
+
+CMD ["python", "-u", "rl_worker.py"]

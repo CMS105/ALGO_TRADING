@@ -17,6 +17,10 @@ services:
         value: api
       - key: ENABLE_EMBEDDED_WORKERS
         value: "false"
+      - key: RL_INFERENCE_REMOTE
+        value: "false"
+      - key: RL_INFERENCE_TIMEOUT_SECONDS
+        value: "6"
       - key: PYTHON_VERSION
         value: "3.11.9"
       - key: PYTHONUNBUFFERED

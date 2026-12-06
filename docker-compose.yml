@@ -1,5 +1,5 @@
 # Separated ₹0/month Cloud Architecture (Oracle Cloud Always Free VM + Neon Free PostgreSQL or local volume)
-# Run all 3 independent processes cleanly without duplicate workers:
+# Run all 4 independent services cleanly without duplicate workers:
 #   docker compose up -d
 services:
   api:
@@ -14,6 +14,8 @@ services:
       APP_ENV: production
       SERVICE_ROLE: api
       ENABLE_EMBEDDED_WORKERS: "false"
+      RL_INFERENCE_REMOTE: "true"
+      RL_INFERENCE_TIMEOUT_SECONDS: "6"
     volumes:
       - dhanvix_data:/app/data_store
     restart: unless-stopped
@@ -41,6 +43,23 @@ services:
     environment:
       APP_ENV: production
       SERVICE_ROLE: scheduler
+    volumes:
+      - dhanvix_data:/app/data_store
+    restart: unless-stopped
+
+  rl-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.rl-worker
+    container_name: dhanvix-rl-worker
+    command: python -u rl_worker.py
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      SERVICE_ROLE: rl_worker
+      RL_WORKER_ID: cloud-rl-worker-1
+      RL_INFERENCE_REMOTE: "false"
     volumes:
       - dhanvix_data:/app/data_store
     restart: unless-stopped

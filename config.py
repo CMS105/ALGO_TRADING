@@ -263,6 +263,8 @@ class WorkerConfig:
     HEARTBEAT_INTERVAL_SECONDS: int = int(os.getenv("HEARTBEAT_INTERVAL_SECONDS", "15"))
     STUCK_JOB_TIMEOUT_SECONDS: int = int(os.getenv("STUCK_JOB_TIMEOUT_SECONDS", "180"))
     STALE_HEARTBEAT_SECONDS: int = int(os.getenv("STALE_HEARTBEAT_SECONDS", "60"))
+    RL_INFERENCE_REMOTE: bool = os.getenv("RL_INFERENCE_REMOTE", "false").strip().lower() in ("1", "true", "yes")
+    RL_INFERENCE_TIMEOUT_SECONDS: float = float(os.getenv("RL_INFERENCE_TIMEOUT_SECONDS", "6"))
     MAX_JOB_RETRIES: int = int(os.getenv("MAX_JOB_RETRIES", "3"))
     RETRY_BACKOFF_BASE_SECONDS: int = int(os.getenv("RETRY_BACKOFF_BASE_SECONDS", "15"))
 

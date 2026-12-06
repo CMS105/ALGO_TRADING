@@ -9,6 +9,36 @@ import { showToast, safeRenderWidget } from "/js/ui.js";
 
 const MIN_WINRATE_SAMPLE = 30;
 
+function renderRlHealthPanel(rl = {}) {
+  const h = rl.health || {};
+  const worker = h.rl_worker_status || "NOT_DEPLOYED";
+  const values = [
+    ["PyTorch availability", h.torch_status || "WORKER NOT CONNECTED"],
+    ["RL model availability", (h.model_status || "NOT_TRAINED") + (h.active_model_version ? " · " + h.active_model_version : "")],
+    ["Last training date", h.last_training_ist || "No training run recorded"],
+    ["Model validation", h.validation_status || "NOT VALIDATED"],
+    ["Shadow inference", (h.shadow_status || "WORKER NOT CONNECTED") + (h.last_inference_ist ? " · " + h.last_inference_ist : "")],
+  ];
+  const cls = (v) => (
+    ["OPERATIONAL", "ACTIVE", "APPROVED", "AVAILABLE ON RL WORKER"].some((x) => String(v).includes(x)) ? "pos"
+      : ["FAILED", "STALE", "REJECTED", "MISSING", "NOT CONNECTED"].some((x) => String(v).includes(x)) ? "neg"
+        : "neutral"
+  );
+  return '<section class="dx-card dx-rl-health">' +
+    '<div class="dx-card-head"><div><h2>RL Intelligence Runtime</h2>' +
+    '<p class="dx-muted-sm">Dedicated model runtime and validation telemetry · shadow-only</p></div>' +
+    '<span class="dx-badge ' + cls(worker) + '">RL WORKER ' + esc(worker) + '</span></div>' +
+    '<div class="dx-rl-grid">' +
+    values.map((item) => '<div class="dx-stat"><span class="dx-k">' + esc(item[0]) +
+      '</span><strong class="' + cls(item[1]) + '">' + esc(item[1]) + '</strong></div>').join("") +
+    '</div><div class="dx-muted-sm dx-rl-note">Heartbeat: ' + esc(h.rl_worker_heartbeat_ist || "Not received") +
+    ' · Inference jobs: ' + Number(h.processed_inference_jobs || 0) +
+    ' · ' + esc(h.inference_mode || "SHADOW ONLY - NO ORDERS") +
+    ' · Auto-promotion: disabled</div>' +
+    (h.rl_worker_error ? '<p class="dx-muted-sm neg">' + esc(h.rl_worker_error) + '</p>' : '') +
+    '</section>';
+}
+
 function cleanAlertStatusNote(raw) {
   const s = String(raw || "");
   return s
@@ -492,6 +522,7 @@ export function mountAgents(mountEl, store) {
         <span class="dx-badge gold">${count} AGENTS ACTIVE</span>
       </div>
 
+      ${renderRlHealthPanel(store.state?.rl_research || {})}
       <div class="dx-2col">
         <section class="dx-card">
           <div class="dx-ag-list">
@@ -753,6 +784,7 @@ export function mountSettings(mountEl, store) {
               <div><span class="dx-k">Market Calendar (NSE/BSE · IST)</span><strong class="${st?.market_status?.calendar_verified ? "pos" : "neg"}">${esc(st?.market_status?.calendar_verified ? `${st.market_status.status_label} · Verified` : `UNVERIFIED (${st?.market_status?.error || "Check calendar"})`)}</strong></div>
               <div><span class="dx-k">Market Data Freshness (${esc(h.yfinance?.provider || "yfinance")})</span><strong>${esc(sysh.market_data?.freshness || h.yfinance?.status || "IDLE")}</strong></div>
               <div><span class="dx-k">Notification Channels</span><strong>TG: ${esc(ch.telegram_status || "DISABLED")} · WA: ${esc(ch.whatsapp_status || "DISABLED")} · ntfy: ${esc(ch.ntfy_status || "DISABLED")}</strong></div>
+              ${(() => { const rh = st?.rl_research?.health || {}; return '<div><span class=\"dx-k\">RL Worker / PyTorch</span><strong>' + esc(rh.rl_worker_status || 'NOT_DEPLOYED') + ' · ' + esc(rh.torch_status || 'UNKNOWN') + '</strong></div><div><span class=\"dx-k\">RL Model / Validation</span><strong>' + esc(rh.model_status || 'NOT_TRAINED') + ' · ' + esc(rh.validation_status || 'NOT VALIDATED') + '</strong></div>'; })()}
               <div><span class="dx-k">Client Version</span><strong>${APP_VERSION}</strong></div>
             </div>`;
             })()}

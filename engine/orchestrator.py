@@ -2071,6 +2071,106 @@ class MultiAgentOrchestrator:
             for s in scanner[:20]
         ]
 
+        # Separate worker telemetry; API uptime does not imply PyTorch/model readiness.
+        rl_models = self.storage.get_rl_models(limit=1)
+        latest_rl_model = rl_models[0] if rl_models else None
+        active_rl_model = self.storage.get_active_rl_model()
+        heartbeat = (self.storage.get_heartbeats() or {}).get("rl_worker") or None
+        rl_worker_meta = (heartbeat or {}).get("meta") or {}
+        heartbeat_age = None
+        if heartbeat:
+            heartbeat_age = max(0, int(time.time() - float(heartbeat.get("last_heartbeat_epoch") or 0.0)))
+        heartbeat_fresh = bool(
+            heartbeat and heartbeat_age is not None
+            and heartbeat_age <= settings.worker.STALE_HEARTBEAT_SECONDS
+            and str(heartbeat.get("status") or "").upper() not in ("FAILED", "STOPPED")
+        )
+        heartbeat_state = str((heartbeat or {}).get("status") or "").upper()
+        if not heartbeat:
+            rl_worker_status = "NOT_DEPLOYED"
+        elif heartbeat_state == "DEGRADED" and heartbeat_fresh:
+            rl_worker_status = "DEGRADED"
+        elif heartbeat_fresh:
+            rl_worker_status = "OPERATIONAL"
+        else:
+            rl_worker_status = "STALE" if heartbeat_state != "FAILED" else "FAILED"
+
+        # The model file belongs to the worker's filesystem, not necessarily the API
+        # container. Only trust an artifact check reported by a fresh worker heartbeat.
+        active_model_artifact_exists = bool(
+            active_rl_model and heartbeat_fresh and rl_worker_meta.get("active_model_available")
+        )
+
+        if active_rl_model and active_model_artifact_exists:
+            rl_model_status = "ACTIVE"
+            rl_model_version = str(active_rl_model.get("model_version") or "")
+        elif active_rl_model and heartbeat_fresh:
+            rl_model_status = "ARTIFACT_MISSING"
+            rl_model_version = str(active_rl_model.get("model_version") or "")
+        elif active_rl_model:
+            rl_model_status = "REGISTERED - WORKER UNVERIFIED"
+            rl_model_version = str(active_rl_model.get("model_version") or "")
+        elif latest_rl_model:
+            rl_model_status = str(latest_rl_model.get("status") or "CANDIDATE").upper()
+            rl_model_version = str(latest_rl_model.get("model_version") or "")
+        else:
+            rl_model_status, rl_model_version = "NOT_TRAINED", ""
+
+        if active_rl_model and active_model_artifact_exists:
+            rl_validation_status = "APPROVED"
+        elif active_rl_model:
+            rl_validation_status = "APPROVED"
+        elif latest_rl_model and bool(latest_rl_model.get("gate_passed")):
+            rl_validation_status = "PASSED - AWAITING APPROVAL"
+        elif latest_rl_model and str(latest_rl_model.get("status") or "").upper() == "REJECTED":
+            rl_validation_status = "REJECTED"
+        elif latest_rl_model:
+            rl_validation_status = "NOT PASSED"
+        else:
+            rl_validation_status = "NOT VALIDATED"
+
+        recent_rl_decisions = self.storage.get_rl_experiences(limit=15, mode="SHADOW")
+        last_shadow_ts = recent_rl_decisions[0].get("timestamp_ist") if recent_rl_decisions else None
+        last_inference_ist = rl_worker_meta.get("last_inference_ist") or None
+        if rl_worker_status != "OPERATIONAL":
+            rl_shadow_status = "WORKER " + rl_worker_status
+        elif not active_rl_model:
+            rl_shadow_status = "WAITING FOR APPROVED MODEL"
+        elif not active_model_artifact_exists:
+            rl_shadow_status = "MODEL ARTIFACT MISSING"
+        elif last_inference_ist:
+            rl_shadow_status = "ACTIVE"
+        else:
+            rl_shadow_status = "IDLE - NO INFERENCE YET"
+
+        rl_dashboard_health = {
+            "torch_available": bool(rl_worker_meta.get("torch_available")) if heartbeat_fresh else False,
+            "torch_status": (
+                "AVAILABLE ON RL WORKER" if heartbeat_fresh and rl_worker_meta.get("torch_available")
+                else "MISSING ON RL WORKER" if heartbeat_fresh else "WORKER NOT CONNECTED"
+            ),
+            "api_torch_available": bool(self.rl_shadow.runtime_status.get("torch_available")),
+            "rl_worker_status": rl_worker_status,
+            "rl_worker_heartbeat_ist": (heartbeat or {}).get("last_heartbeat_ist"),
+            "rl_worker_heartbeat_age_seconds": heartbeat_age,
+            "rl_worker_error": (heartbeat or {}).get("last_error") or None,
+            "model_available": bool(active_model_artifact_exists),
+            "model_status": rl_model_status,
+            "active_model_version": rl_model_version if active_rl_model else None,
+            "active_model_artifact_exists": active_model_artifact_exists,
+            "latest_model_version": rl_model_version or None,
+            "last_training_ist": (latest_rl_model or {}).get("created_ist"),
+            "validation_status": rl_validation_status,
+            "validation_gate_passed": bool((latest_rl_model or {}).get("gate_passed")),
+            "shadow_status": rl_shadow_status,
+            "last_inference_ist": last_inference_ist,
+            "processed_inference_jobs": int(rl_worker_meta.get("processed_count") or 0),
+            "last_shadow_decision_ist": last_shadow_ts,
+            "recent_shadow_decision_count": len(recent_rl_decisions),
+            "inference_mode": "SHADOW ONLY - NO ORDERS",
+            "model_auto_promotion": False,
+        }
+
         decision = (analysis or {}).get("decision", {})
         return {
             "mode": settings.trading.TRADING_MODE,
@@ -2114,8 +2214,10 @@ class MultiAgentOrchestrator:
             "alerts": self.storage.get_alerts(limit=25),
             "rl_research": {
                 "runtime": self.rl_shadow.runtime_status,
-                "active_model": self.storage.get_active_rl_model(),
-                "recent_shadow_decisions": self.storage.get_rl_experiences(limit=15, mode="SHADOW"),
+                "health": rl_dashboard_health,
+                "active_model": active_rl_model,
+                "latest_model": latest_rl_model,
+                "recent_shadow_decisions": recent_rl_decisions,
             },
             "validation": self.get_validation_state(),
             "strategy_catalogue": get_strategy_catalogue_summary(scoreboard),
