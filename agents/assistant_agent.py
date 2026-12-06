@@ -182,6 +182,7 @@ class AssistantAdvisorAgent(BaseAgent):
         leverage_x: float = 5.0,
         aiml_by_symbol: Optional[Dict[str, Dict[str, Any]]] = None,
         min_price: Optional[float] = None,
+        validated_signals: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Selects non-penny NSE Cash candidates >= min_price (default ₹90) and <= max_price (default ₹500),
@@ -196,10 +197,13 @@ class AssistantAdvisorAgent(BaseAgent):
         risk_budget = cap * (settings.trading.MAX_RISK_PER_TRADE_PCT / 100.0)
 
         eligible = [s for s in (scanner_stocks or []) if floor <= float(s.get("ltp") or 0.0) <= min(ceiling, buying_power)]
-        if not eligible and scanner_stocks:
+        if not eligible and scanner_stocks and validated_signals is None:
             eligible = [s for s in scanner_stocks if floor <= float(s.get("ltp") or 0.0) <= buying_power]
 
         aiml_map = aiml_by_symbol or {}
+        validated_map = validated_signals or {}
+        if validated_signals is not None:
+            eligible = [s for s in eligible if s.get("symbol") in validated_map]
         scored: List[Dict[str, Any]] = []
         for s in eligible:
             ltp = float(s.get("ltp") or 0.0)
@@ -217,21 +221,31 @@ class AssistantAdvisorAgent(BaseAgent):
             ml_prob = round(max(ml_bull, ml_bear), 1) if ml_info else None
             ml_regime = ml_info.get("regime") or "MOMENTUM_SCAN"
 
-            bias = str(s.get("bias") or ("BULLISH" if pct >= 0 else "BEARISH")).upper()
-            if ml_dir in ("LONG", "SHORT") and (ml_prob or 0.0) >= 60.0:
-                direction = "BUY" if ml_dir == "LONG" else "SELL"
+            validated = validated_map.get(s["symbol"])
+            if validated:
+                direction = "BUY" if str(validated["direction"]).upper() == "LONG" else "SELL"
             else:
-                direction = "BUY" if bias != "BEARISH" else "SELL"
+                bias = str(s.get("bias") or ("BULLISH" if pct >= 0 else "BEARISH")).upper()
+                if ml_dir in ("LONG", "SHORT") and (ml_prob or 0.0) >= 60.0:
+                    direction = "BUY" if ml_dir == "LONG" else "SELL"
+                else:
+                    direction = "BUY" if bias != "BEARISH" else "SELL"
 
-            # Entry, tight ATR-scaled SL, and guaranteed >= 1:2 R:R targets
+            # Alert path reuses exact validated Confluence prices; research callers retain ATR scenarios.
             risk_dist = round(max(0.2, 0.85 * atr), 2)
-            if direction == "BUY":
+            if validated:
+                entry = round(float(validated["entry"]), 2)
+                sl = round(float(validated["sl"]), 2)
+                t1 = round(float(validated["t1"]), 2)
+                t2 = round(float(validated.get("t2") or t1), 2)
+                actual_risk = (entry - sl) if direction == "BUY" else (sl - entry)
+            elif direction == "BUY":
                 entry = round(ltp, 2)
                 sl = round(max(0.5, entry - risk_dist), 2)
                 actual_risk = max(0.15, entry - sl)
                 t1 = round(entry + max(1.85 * atr, 2.15 * actual_risk), 2)
                 t2 = round(entry + max(2.85 * atr, 3.20 * actual_risk), 2)
-            else:
+            elif direction == "SELL":
                 entry = round(ltp, 2)
                 sl = round(entry + risk_dist, 2)
                 actual_risk = max(0.15, sl - entry)

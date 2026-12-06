@@ -722,11 +722,17 @@ class MultiAgentOrchestrator:
             if (now_ts - last_ts) < 1800.0:
                 continue
 
-            is_bearish = (
-                "DEATH" in str(sig.get("ma_cross_status") or "")
-                or "DOWNTREND" in str(sig.get("expected_change") or "")
-            )
-            action = "SELL" if is_bearish else "BUY"
+            expected_change = str(sig.get("expected_change") or "")
+            destination = expected_change.split("->")[-1].strip().upper() if "->" in expected_change else ""
+            cross_status = str(sig.get("ma_cross_status") or "").upper()
+            if destination in ("UPTREND", "DOWNTREND"):
+                action = "BUY" if destination == "UPTREND" else "SELL"
+            elif "GOLDEN" in cross_status:
+                action = "BUY"
+            elif "DEATH" in cross_status:
+                action = "SELL"
+            else:
+                continue
             risk_dist = round(max(1.0, ltp * 0.012), 2)
             sl = round(ltp + risk_dist if action == "SELL" else max(1.0, ltp - risk_dist), 2)
             t1 = round(max(1.0, ltp - 2.2 * risk_dist) if action == "SELL" else ltp + 2.2 * risk_dist, 2)
@@ -922,9 +928,19 @@ class MultiAgentOrchestrator:
             ind = (cached or {}).get("indicators") or {}
             ltp = float(ind.get("ltp") or s.get("ltp") or 0.0)
             atr = max(0.5, float(ind.get("atr") or s.get("atr_14") or (ltp * 0.015)))
-            direction = dec.get("candidate_direction") or ("LONG" if s.get("bias") != "BEARISH" else "SHORT")
-            entry = float(dec.get("entry") or round(ltp, 2))
-            if dec.get("sl"):
+            quality = (cached or {}).get("data_quality") or {}
+            validated = (
+                quality.get("is_usable_for_strategy") is True
+                and str(quality.get("freshness") or "").upper() != "STALE"
+                and dec.get("signal_active") is True
+                and dec.get("risk_approved") is True
+                and str(dec.get("trade_decision") or dec.get("direction") or "").upper() in ("LONG", "SHORT")
+                and not dec.get("risk_vetoes")
+                and not dec.get("strategy_disabled")
+            )
+            direction = str(dec.get("trade_decision") or dec.get("direction")).upper() if validated else "WAIT"
+            entry = float(dec.get("entry") or round(ltp, 2)) if validated else round(ltp, 2)
+            if validated and dec.get("sl"):
                 sl = float(dec["sl"])
                 t1 = float(dec.get("t1") or entry)
                 t2 = float(dec.get("t2") or t1)
@@ -963,6 +979,8 @@ class MultiAgentOrchestrator:
                 "news_hits": int(s.get("_news_hits") or 0),
                 "catalyst": s.get("_catalyst") or "",
                 "analyzed": bool(cached),
+                "signal_active": bool(validated),
+                "signal_status": "CONFIRMED" if validated else ("STALE_DATA" if cached and quality.get("freshness") == "STALE" else "WAITING_FOR_VALIDATED_SIGNAL"),
                 "updated_ist": (cached or {}).get("updated_ist") or self.scanner_updated_ist or now_ist_str(),
             })
         return picks
@@ -1036,7 +1054,9 @@ class MultiAgentOrchestrator:
 
         try:
             cal_open = bool(self.market_calendar.evaluate_exchange(ex).get("is_open"))
-            strict_freshness = bool(block_stale_data if block_stale_data is not None else (enforce_time_rules or (cal_open and tf in ("5m", "15m"))))
+            # Intraday signals are never valid on stale candles, including weekends/off-hours.
+            # A closed exchange does not make Friday's 5m bars suitable for a Sunday alert.
+            strict_freshness = bool(block_stale_data if block_stale_data is not None else (tf in ("5m", "15m")))
 
             if hasattr(self.market_adapter, "get_ohlcv_with_meta"):
                 r5 = self.market_adapter.get_ohlcv_with_meta(sym, interval="5m", period="5d", exchange=ex, allow_stale_cache=False, is_market_open=cal_open)
@@ -1534,6 +1554,48 @@ class MultiAgentOrchestrator:
                 if bundle.get("aiml")
             }
 
+    def _validated_intraday_signal_map(self) -> Dict[str, Dict[str, Any]]:
+        """Return the single source of truth for actionable intraday directions."""
+        out: Dict[str, Dict[str, Any]] = {}
+        with self.lock:
+            cached_rows = list(self.analysis_cache.items())
+        for sym, bundle in cached_rows:
+            quality = bundle.get("data_quality") or {}
+            decision = bundle.get("decision") or {}
+            direction = str(decision.get("trade_decision") or decision.get("direction") or "").upper()
+            if (
+                bundle.get("timeframe") not in ("5m", "15m")
+                or quality.get("is_usable_for_strategy") is not True
+                or str(quality.get("freshness") or "").upper() == "STALE"
+                or decision.get("signal_active") is not True
+                or decision.get("risk_approved") is not True
+                or direction not in ("LONG", "SHORT")
+                or decision.get("strategy_disabled")
+                or decision.get("risk_vetoes")
+            ):
+                continue
+            entry = float(decision.get("entry") or 0.0)
+            sl = float(decision.get("sl") or 0.0)
+            t1 = float(decision.get("t1") or 0.0)
+            t2 = float(decision.get("t2") or t1)
+            if entry <= 0 or sl <= 0 or t1 <= 0:
+                continue
+            risk = (entry - sl) if direction == "LONG" else (sl - entry)
+            reward = (t1 - entry) if direction == "LONG" else (entry - t1)
+            if risk <= 0 or reward <= 0:
+                continue
+            rr = round(reward / risk, 2)
+            if rr < float(settings.trading.MIN_PLANNER_RR):
+                continue
+            out[sym] = {
+                "direction": direction, "entry": entry, "sl": sl, "t1": t1, "t2": t2,
+                "rr": rr, "confidence": int(bundle.get("confidence") or 0),
+                "agreeing_factors": int(decision.get("agreeing_factors") or 0),
+                "strategy": decision.get("strategy") or decision.get("strategy_id") or "CONFLUENCE",
+                "updated_ist": bundle.get("updated_ist"),
+            }
+        return out
+
     def get_daily_affordable_picks(
         self,
         capital_inr: Optional[float] = None,
@@ -1552,6 +1614,7 @@ class MultiAgentOrchestrator:
             top_n=5,
             leverage_x=lev,
             aiml_by_symbol=self._aiml_snapshot_map(),
+            validated_signals=self._validated_intraday_signal_map(),
         )
 
     def push_5m_telegram_update(self, force: bool = False, now_ist: Optional[datetime.datetime] = None) -> Dict[str, Any]:
@@ -2095,13 +2158,10 @@ class MultiAgentOrchestrator:
             daily_locked=bool(daily_risk.get("daily_locked", False)),
             latest_data_ist=scanner_updated,
         )
-        daily_picks = self.assistant.build_affordable_rally_picks(
-            scanner,
+        daily_picks = self.get_daily_affordable_picks(
             capital_inr=daily_risk["capital_inr"],
             max_price=settings.trading.MAX_AFFORDABLE_PICK_PRICE,
-            top_n=5,
             leverage_x=daily_risk["leverage_x"],
-            aiml_by_symbol=self._aiml_snapshot_map(),
         )
         news_rows = self.storage.get_recent_news(limit=40)
         scoreboard = self.storage.get_strategy_stats()

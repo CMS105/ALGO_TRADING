@@ -768,6 +768,58 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
     assert "BUY BHEL" in sent_alerts[0][2] and "Target:" in sent_alerts[0][2] and "SL:" in sent_alerts[0][2] and "Exit:" in sent_alerts[0][2]
     assert "GOLDEN_CROSS_20_200" in sent_alerts[0][2] and "LIVE NOW (11:20 IST)" in sent_alerts[0][2]
 
+    # A transition ending in UPTREND must not be mislabeled SELL because
+    # its previous phase contains the word DOWNTREND.
+    sig_reversal = {
+        **sig, "symbol": "ADSL", "ma_cross_valid": False, "ma_cross_status": "NONE",
+        "phase_state": "TRIGGERED", "phase_prev": "DOWNTREND", "phase_now": "UPTREND",
+        "expected_change": "DOWNTREND -> UPTREND",
+    }
+    assert orch._dispatch_ma_phase_alerts([sig_reversal], max_per_cycle=1) == 1
+    assert "BUY ADSL" in sent_alerts[-1][2]
+
+    # Fresh, risk-approved Confluence must be the sole direction/pricing source
+    # for both website daily picks and Telegram auto calls.
+    orch.analysis_cache = {
+        "BHEL": {
+            "timeframe": "5m",
+            "updated_ist": "2026-12-04 11:20 IST",
+            "data_quality": {"is_usable_for_strategy": True, "freshness": "FRESH"},
+            "confidence": 81,
+            "decision": {
+                "signal_active": True, "risk_approved": True, "trade_decision": "SHORT",
+                "direction": "SHORT", "entry": 112.5, "sl": 114.5, "t1": 108.5,
+                "t2": 106.5, "rr": 2.0, "agreeing_factors": 5,
+            },
+        },
+        "PNB": {
+            "timeframe": "5m",
+            "data_quality": {"is_usable_for_strategy": False, "freshness": "STALE"},
+            "decision": {
+                "signal_active": True, "risk_approved": True, "trade_decision": "SHORT",
+                "entry": 149.8, "sl": 152.0, "t1": 145.4, "t2": 143.0,
+            },
+        },
+    }
+    valid_map = orch._validated_intraday_signal_map()
+    assert set(valid_map) == {"BHEL"}
+    from agents.assistant_agent import AssistantAdvisorAgent
+    adv = AssistantAdvisorAgent(tmp_storage)
+    bhel_stock = [{
+        "symbol": "BHEL", "ltp": 112.5, "pct_change": 2.9, "vol_surge": 2.5,
+        "atr_14": 2.8, "atr_pct": 2.5, "rsi_14": 63.0, "bias": "BULLISH",
+        "setup": "ORB_BREAKOUT", "sector": "INFRA",
+    }]
+    unified = adv.build_affordable_rally_picks(
+        bhel_stock, capital_inr=10_000, max_price=500, top_n=5,
+        leverage_x=1, validated_signals=valid_map,
+    )
+    assert len(unified) == 1
+    assert unified[0]["symbol"] == "BHEL"
+    assert unified[0]["direction"] == "SELL"  # overrides the daily scanner's bullish bias
+    assert (unified[0]["entry"], unified[0]["sl"], unified[0]["t1"], unified[0]["t2"]) == (112.5, 114.5, 108.5, 106.5)
+    assert unified[0]["rr"] == 2.0
+
     # 5. Telegram 'I bought <STOCK>' tracking + continuous all-agent SELL ASAP alert
     urgent_calls = []
     monkeypatch.setattr(orch, "analyze_symbol", lambda sym, **kw: {

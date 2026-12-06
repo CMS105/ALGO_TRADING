@@ -256,9 +256,48 @@ export function mountScanner(mountEl, store, router) {
       b.onclick = async () => { await store.analyzeSymbol(b.dataset.scChart); router.navigate("pro-chart"); };
     });
     mountEl.querySelectorAll("[data-sc-pick]").forEach((b) => {
-      b.onclick = () => {
+      b.onclick = async () => {
         const s = stocks.find((x) => x.symbol === b.dataset.scPick);
-        if (s) openSetupDetailSheet({ symbol: s.symbol, name: s.name, sector: s.sector, direction: s.bias === "BEARISH" ? "SHORT" : "LONG", ltp: s.ltp, entry: s.ltp, sl: s.stop_loss, t1: s.expected_high, t2: s.expected_high, rr: "2.0", confidence: s.priority_score, vol_surge: s.vol_surge, setup: s.setup }, store, router);
+        if (!s) return;
+        showToast("Validating " + s.symbol + " with fresh 5m data...", "gold");
+        try {
+          const response = await store.analyzeSymbol(s.symbol, "5m", true);
+          const bundle = response?.analysis || response?.result || response?.state?.analysis || store.state?.analysis;
+          const q = bundle?.data_quality || {};
+          const d = bundle?.decision || {};
+          const direction = String(d.trade_decision || d.direction || "").toUpperCase();
+          const valid = q.is_usable_for_strategy === true
+            && String(q.freshness || "").toUpperCase() !== "STALE"
+            && d.signal_active === true
+            && d.risk_approved === true
+            && !d.strategy_disabled
+            && !(d.risk_vetoes || []).length
+            && ["LONG", "SHORT"].includes(direction);
+          if (!valid) {
+            showToast(s.symbol + ": no fresh, risk-approved intraday signal. Daily scanner bias is not a trade call.", "neg");
+            return;
+          }
+          const entry = Number(d.entry || bundle.indicators?.ltp || s.ltp);
+          const sl = Number(d.sl || 0);
+          const t1 = Number(d.t1 || 0);
+          const t2 = Number(d.t2 || t1);
+          const risk = direction === "LONG" ? entry - sl : sl - entry;
+          const reward = direction === "LONG" ? t1 - entry : entry - t1;
+          const rr = risk > 0 && reward > 0 ? (reward / risk).toFixed(2) : "0.00";
+          if (Number(rr) < 2) {
+            showToast(s.symbol + ": recalculated reward/risk is below 1:2. Setup blocked.", "neg");
+            return;
+          }
+          openSetupDetailSheet({
+            symbol: s.symbol, name: s.name, sector: s.sector,
+            direction: direction, ltp: bundle.indicators?.ltp || entry,
+            entry: entry, sl: sl, t1: t1, t2: t2, rr: rr,
+            confidence: bundle.confidence, agreeing_factors: d.agreeing_factors,
+            vol_surge: s.vol_surge, setup: d.strategy || s.setup,
+          }, store, router);
+        } catch (err) {
+          showToast(s.symbol + ": fresh analysis unavailable. No trade call generated.", "neg");
+        }
       };
     });
   });
