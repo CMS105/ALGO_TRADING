@@ -1,12 +1,21 @@
 /**
  * web/neural_shell.js
- * Three.js WebGL 3D Cash Watchlist Telemetry Topology:
+ * DHANVIX BY CMS — Three.js WebGL 3D Watchlist Telemetry Topology:
  * Plots Relative Volume x % Change x ATR across the NSE Cash Watchlist
- * with bullish/bearish coloring, concentric radar HUD rings, drag-to-orbit,
- * scroll-to-zoom, and live Bezier filaments linking Signal/Paper Fills -> 3D Nodes.
+ * in Metallic Gold (#E38B18), Champagne (#FCE38E), Dark Bronze (#301807),
+ * and Semantic Green/Red (#16A36A / #E05252), with full WebGL lifecycle disposal.
  */
 
 import * as THREE from "/vendor/three.module.min.js";
+
+export function detectWebGLSupport() {
+  try {
+    const c = document.createElement("canvas");
+    return Boolean(window.WebGLRenderingContext && (c.getContext("webgl2") || c.getContext("webgl") || c.getContext("experimental-webgl")));
+  } catch (_) {
+    return false;
+  }
+}
 
 function createGlowSpriteTexture() {
   const size = 64;
@@ -15,10 +24,10 @@ function createGlowSpriteTexture() {
   c.height = size;
   const ctx = c.getContext("2d");
   const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  grad.addColorStop(0.0, "rgba(255, 255, 255, 1.0)");
-  grad.addColorStop(0.25, "rgba(165, 243, 252, 0.85)");
-  grad.addColorStop(0.55, "rgba(56, 189, 248, 0.28)");
-  grad.addColorStop(1.0, "rgba(0, 0, 0, 0.0)");
+  grad.addColorStop(0.0, "rgba(252, 227, 142, 0.95)");
+  grad.addColorStop(0.3, "rgba(227, 139, 24, 0.65)");
+  grad.addColorStop(0.65, "rgba(165, 91, 17, 0.22)");
+  grad.addColorStop(1.0, "rgba(5, 4, 6, 0.0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(c);
@@ -26,20 +35,20 @@ function createGlowSpriteTexture() {
   return tex;
 }
 
-function makeLabelSprite(text, colorHex = "#d8e6f8") {
+function makeLabelSprite(text, colorHex = "#EFEDE6") {
   const c = document.createElement("canvas");
-  c.width = 160;
+  c.width = 168;
   c.height = 42;
   const ctx = c.getContext("2d");
-  ctx.font = "bold 16px 'JetBrains Mono', Consolas, monospace";
+  ctx.font = "bold 15px 'JetBrains Mono', Consolas, monospace";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = "rgba(4, 9, 18, 0.78)";
-  ctx.fillRect(10, 6, 140, 28);
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.32)";
-  ctx.strokeRect(10, 6, 140, 28);
+  ctx.fillStyle = "rgba(17, 9, 6, 0.88)";
+  ctx.fillRect(8, 6, 152, 30);
+  ctx.strokeStyle = "rgba(227, 139, 24, 0.45)";
+  ctx.strokeRect(8, 6, 152, 30);
   ctx.fillStyle = colorHex;
-  ctx.fillText(text, 80, 20);
+  ctx.fillText(text, 84, 21);
   const tex = new THREE.CanvasTexture(c);
   tex.needsUpdate = true;
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
@@ -49,10 +58,10 @@ function makeLabelSprite(text, colorHex = "#d8e6f8") {
 }
 
 export class NeuralShell3D {
-  constructor(mountEl, overlayCanvasEl) {
+  constructor(mountEl) {
     this.mount = mountEl;
-    this.overlay = overlayCanvasEl;
-    this.overlayCtx = overlayCanvasEl ? overlayCanvasEl.getContext("2d") : null;
+    this.disposed = false;
+    this._rafId = null;
 
     this.scene = new THREE.Scene();
     const w = mountEl?.clientWidth || 720;
@@ -65,12 +74,15 @@ export class NeuralShell3D {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: true,
-      powerPreference: "high-performance",
+      powerPreference: "low-power",
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h);
     this.renderer.setClearColor(0x000000, 0);
-    if (mountEl) mountEl.appendChild(this.renderer.domElement);
+    if (mountEl) {
+      mountEl.innerHTML = "";
+      mountEl.appendChild(this.renderer.domElement);
+    }
 
     this.rootGroup = new THREE.Group();
     this.scene.add(this.rootGroup);
@@ -78,19 +90,12 @@ export class NeuralShell3D {
     this.rootGroup.add(this.barsGroup);
 
     this.spriteTex = createGlowSpriteTexture();
-    this.anchorNodes = [
-      new THREE.Vector3(-1.62, 0.65, 0.35),
-      new THREE.Vector3(-1.72, 0.25, 0.42),
-      new THREE.Vector3(-1.70, -0.15, 0.38),
-      new THREE.Vector3(-1.55, -0.55, 0.28),
-    ];
-    this.lastTopologyKey = "";
     this.activeRing = null;
-
-    // Orbit state
+    this.lastTopologyKey = "";
     this.isDragging = false;
     this.prevPtr = { x: 0, y: 0 };
     this.targetRot = { x: 0.24, y: -0.32 };
+    this.reducedMotion = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
 
     this._buildRadarReticle();
     this._buildAmbientShell();
@@ -99,6 +104,12 @@ export class NeuralShell3D {
 
     this.clock = new THREE.Clock();
     this._animate();
+  }
+
+  resetView() {
+    this.targetRot = { x: 0.24, y: -0.32 };
+    this.camera.position.set(0, 1.45, 6.1);
+    this.camera.lookAt(0, 0, 0);
   }
 
   _buildRadarReticle() {
@@ -113,9 +124,9 @@ export class NeuralShell3D {
       }
       const geom = new THREE.BufferGeometry().setFromPoints(pts);
       const mat = new THREE.LineBasicMaterial({
-        color: idx === 1 ? 0x22d3ee : 0x1e3a5f,
+        color: idx === 1 ? 0xE38B18 : 0xA55B11,
         transparent: true,
-        opacity: idx === 1 ? 0.32 : 0.22,
+        opacity: idx === 1 ? 0.42 : 0.24,
       });
       this.reticleGroup.add(new THREE.Line(geom, mat));
     });
@@ -130,53 +141,47 @@ export class NeuralShell3D {
         new THREE.Vector3(Math.cos(a) * rOut, -0.12, Math.sin(a) * rOut)
       );
     }
-    const tickGeom = new THREE.BufferGeometry().setFromPoints(tickPts);
     this.reticleGroup.add(
       new THREE.LineSegments(
-        tickGeom,
-        new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.36 })
+        new THREE.BufferGeometry().setFromPoints(tickPts),
+        new THREE.LineBasicMaterial({ color: 0xFCE38E, transparent: true, opacity: 0.35 })
       )
     );
     this.rootGroup.add(this.reticleGroup);
   }
 
   _buildAmbientShell() {
-    // Subtle wireframe geodesic dome in the background to retain the signature cockpit shell feel
     const ico = new THREE.IcosahedronGeometry(2.35, 1);
     const wire = new THREE.WireframeGeometry(ico);
+    ico.dispose();
     const mat = new THREE.LineBasicMaterial({
-      color: 0x38bdf8,
+      color: 0xA55B11,
       transparent: true,
-      opacity: 0.08,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.14,
       depthWrite: false,
     });
     this.shellWire = new THREE.LineSegments(wire, mat);
     this.rootGroup.add(this.shellWire);
   }
 
-  /**
-   * Updates 3D pillars representing Watchlist RelVol x % Change x ATR.
-   */
   updateTopology(items) {
-    const list = (items && items.length)
+    if (this.disposed) return;
+    const list = items && items.length
       ? items.slice(0, 18)
-      : [
-          { symbol: "SYNC", pct_change: 0, rel_volume: 1.0, atr_pct: 1.0, is_active: true, placeholder: true },
-        ];
+      : [{ symbol: "CACHE", pct_change: 0, rel_volume: 1.0, atr_pct: 1.0, is_active: true, placeholder: true }];
 
-    const sigKey = list
-      .map((x) => `${x.symbol}:${x.pct_change}:${x.rel_volume}:${x.atr_pct}:${x.is_active ? 1 : 0}`)
-      .join("|");
+    const sigKey = list.map((x) => `${x.symbol}:${x.pct_change}:${x.rel_volume}:${x.atr_pct}:${x.is_active ? 1 : 0}`).join("|");
     if (sigKey === this.lastTopologyKey) return;
     this.lastTopologyKey = sigKey;
 
     while (this.barsGroup.children.length > 0) {
       const ch = this.barsGroup.children.pop();
       if (ch.geometry) ch.geometry.dispose();
-      if (ch.material) ch.material.dispose();
+      if (ch.material) {
+        if (ch.material.map && ch.material.map !== this.spriteTex) ch.material.map.dispose();
+        ch.material.dispose();
+      }
     }
-    this.anchorNodes = [];
     this.activeRing = null;
 
     const count = list.length;
@@ -187,53 +192,34 @@ export class NeuralShell3D {
       const pct = Number(item.pct_change || 0);
       const relVol = Math.max(0.2, Math.min(4.0, Number(item.rel_volume || 1.0)));
       const atrPct = Math.max(0.3, Math.min(4.0, Number(item.atr_pct || 1.2)));
-
-      // Radial orbit offset driven by ATR%; Pillar height driven by RelVol x ATR%
       const orbitR = 1.15 + Math.min(1.15, atrPct * 0.35);
       const x = Math.cos(angle) * orbitR;
       const z = Math.sin(angle) * orbitR;
-
-      const metricMag = Math.max(0.28, Math.min(1.75, (relVol * atrPct * 0.42) + Math.abs(pct) * 0.14));
+      const metricMag = Math.max(0.28, Math.min(1.75, relVol * atrPct * 0.42 + Math.abs(pct) * 0.14));
       const isUp = pct >= 0.15;
       const isDown = pct <= -0.15;
-      const colorHex = item.placeholder ? 0x5d7392 : (isUp ? 0x10f59d : isDown ? 0xff3b5c : 0x22d3ee);
+      const colorHex = item.placeholder ? 0xA69B8D : isUp ? 0x16A36A : isDown ? 0xE05252 : 0xE38B18;
       const dirSign = isDown ? -1 : 1;
 
       const barW = item.is_active ? 0.13 : 0.085;
-      const geom = new THREE.BoxGeometry(barW, metricMag, barW);
-      const mat = new THREE.MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: item.is_active ? 0.92 : 0.72,
-      });
-      const bar = new THREE.Mesh(geom, mat);
-      const centerY = dirSign * (metricMag * 0.5) - 0.12;
-      bar.position.set(x, centerY, z);
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(barW, metricMag, barW),
+        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: item.is_active ? 0.92 : 0.76 })
+      );
+      bar.position.set(x, dirSign * (metricMag * 0.5) - 0.12, z);
       this.barsGroup.add(bar);
 
-      // Tip glow sprite on top/bottom of each telemetry pillar
       const tipY = dirSign * metricMag - 0.12;
-      const tipMat = new THREE.SpriteMaterial({
-        map: this.spriteTex,
-        color: colorHex,
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const tipSprite = new THREE.Sprite(tipMat);
+      const tipSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: this.spriteTex, color: colorHex, transparent: true, opacity: 0.85, depthWrite: false })
+      );
       tipSprite.position.set(x, tipY, z);
       tipSprite.scale.setScalar(item.is_active ? 0.28 : 0.18);
       this.barsGroup.add(tipSprite);
-
       meshPts.push(new THREE.Vector3(x, tipY, z));
-      if (this.anchorNodes.length < 4 && !item.placeholder) {
-        this.anchorNodes.push(new THREE.Vector3(x, tipY, z));
-      }
 
-      // Label top movers & active stock cleanly
-      if (!item.placeholder && (item.is_active || idx < 5)) {
-        const lblCol = isUp ? "#10f59d" : isDown ? "#ff3b5c" : "#22d3ee";
+      if (!item.placeholder && (item.is_active || idx < 6)) {
+        const lblCol = isUp ? "#16A36A" : isDown ? "#E05252" : "#FCE38E";
         const sp = makeLabelSprite(`${item.symbol} ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`, lblCol);
         sp.position.set(x, tipY + dirSign * 0.22, z);
         this.barsGroup.add(sp);
@@ -245,66 +231,55 @@ export class NeuralShell3D {
           const a = (s / 40) * Math.PI * 2;
           ringPts.push(new THREE.Vector3(Math.cos(a) * 0.24, 0, Math.sin(a) * 0.24));
         }
-        const rGeom = new THREE.BufferGeometry().setFromPoints(ringPts);
         this.activeRing = new THREE.Line(
-          rGeom,
-          new THREE.LineBasicMaterial({ color: 0xffb830, transparent: true, opacity: 0.9 })
+          new THREE.BufferGeometry().setFromPoints(ringPts),
+          new THREE.LineBasicMaterial({ color: 0xFCE38E, transparent: true, opacity: 0.9 })
         );
-        this.activeRing.position.set(x, -0.10, z);
+        this.activeRing.position.set(x, -0.1, z);
         this.barsGroup.add(this.activeRing);
       }
     });
 
-    // Connect pillar tips with glowing topological ridge web
     if (meshPts.length >= 2) {
-      const linePts = [...meshPts, meshPts[0]];
-      const webGeom = new THREE.BufferGeometry().setFromPoints(linePts);
       this.barsGroup.add(
         new THREE.Line(
-          webGeom,
-          new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.34 })
+          new THREE.BufferGeometry().setFromPoints([...meshPts, meshPts[0]]),
+          new THREE.LineBasicMaterial({ color: 0xE38B18, transparent: true, opacity: 0.36 })
         )
       );
-    }
-
-    if (!this.anchorNodes.length) {
-      this.anchorNodes = [
-        new THREE.Vector3(-1.4, 0.4, 0.3),
-        new THREE.Vector3(-1.5, 0.1, 0.2),
-      ];
     }
   }
 
   _bindEvents() {
     const dom = this.renderer.domElement;
-    dom.addEventListener("pointerdown", (e) => {
+    this._onDown = (e) => {
       this.isDragging = true;
       this.prevPtr = { x: e.clientX, y: e.clientY };
-    });
-    window.addEventListener("pointerup", () => {
-      this.isDragging = false;
-    });
-    window.addEventListener("pointermove", (e) => {
+    };
+    this._onUp = () => { this.isDragging = false; };
+    this._onMove = (e) => {
       if (!this.isDragging) return;
       const dx = e.clientX - this.prevPtr.x;
       const dy = e.clientY - this.prevPtr.y;
       this.prevPtr = { x: e.clientX, y: e.clientY };
       this.targetRot.y += dx * 0.008;
       this.targetRot.x = Math.max(-0.65, Math.min(0.85, this.targetRot.x + dy * 0.007));
-    });
-    dom.addEventListener(
-      "wheel",
-      (e) => {
-        e.preventDefault();
-        this.camera.position.z = Math.max(3.9, Math.min(8.8, this.camera.position.z + e.deltaY * 0.003));
-      },
-      { passive: false }
-    );
-    window.addEventListener("resize", () => this.resize());
+    };
+    this._onWheel = (e) => {
+      e.preventDefault();
+      this.camera.position.z = Math.max(3.9, Math.min(8.8, this.camera.position.z + e.deltaY * 0.003));
+    };
+    this._onResize = () => this.resize();
+
+    dom.addEventListener("pointerdown", this._onDown);
+    window.addEventListener("pointerup", this._onUp);
+    window.addEventListener("pointermove", this._onMove);
+    dom.addEventListener("wheel", this._onWheel, { passive: false });
+    window.addEventListener("resize", this._onResize);
   }
 
   resize() {
-    if (!this.mount) return;
+    if (this.disposed || !this.mount) return;
     const w = this.mount.clientWidth || 720;
     const h = this.mount.clientHeight || 420;
     this.camera.aspect = w / h;
@@ -312,95 +287,57 @@ export class NeuralShell3D {
     this.renderer.setSize(w, h);
   }
 
-  _drawBezierLinks(elapsed) {
-    if (!this.overlay || !this.overlayCtx) return;
-    const ow = window.innerWidth;
-    const oh = window.innerHeight;
-    if (this.overlay.width !== ow || this.overlay.height !== oh) {
-      this.overlay.width = ow;
-      this.overlay.height = oh;
-    }
-    const ctx = this.overlayCtx;
-    ctx.clearRect(0, 0, ow, oh);
-
-    const cockpitEl = document.getElementById("view-cockpit");
-    if (!cockpitEl || cockpitEl.classList.contains("hidden")) return;
-
-    const tradeRows = document.querySelectorAll("#live-trades-list .trade-row");
-    const canvasRect = this.renderer.domElement.getBoundingClientRect();
-    if (!tradeRows.length || canvasRect.width < 20 || !this.anchorNodes.length) return;
-
-    const maxLinks = Math.min(3, tradeRows.length, this.anchorNodes.length);
-    this.rootGroup.updateMatrixWorld();
-
-    for (let i = 0; i < maxLinks; i++) {
-      const row = tradeRows[i];
-      const rowRect = row.getBoundingClientRect();
-      const containerRect = document.getElementById("live-trades-list")?.getBoundingClientRect();
-      if (!containerRect || containerRect.width < 10 || rowRect.width < 10 || rowRect.top < containerRect.top - 4 || rowRect.bottom > containerRect.bottom + 4) {
-        continue;
-      }
-      const startX = rowRect.right - 2;
-      const startY = rowRect.top + rowRect.height / 2;
-
-      const worldPt = this.anchorNodes[i].clone().applyMatrix4(this.rootGroup.matrixWorld);
-      const proj = worldPt.project(this.camera);
-      const endX = canvasRect.left + ((proj.x + 1) / 2) * canvasRect.width;
-      const endY = canvasRect.top + ((-proj.y + 1) / 2) * canvasRect.height;
-
-      const tone = row.dataset.tone || "green";
-      const strokeCol =
-        tone === "amber" ? "rgba(255, 184, 48, 0.65)" :
-        tone === "red"   ? "rgba(255, 59, 92, 0.55)" :
-        tone === "cyan"  ? "rgba(34, 211, 238, 0.65)" :
-                           "rgba(16, 245, 157, 0.65)";
-
-      const cp1X = startX + (endX - startX) * 0.42;
-      const cp1Y = startY + Math.sin(elapsed * 1.4 + i) * 12;
-      const cp2X = startX + (endX - startX) * 0.72;
-      const cp2Y = endY + Math.cos(elapsed * 1.1 + i) * 14;
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(startX, startY);
-      ctx.bezierCurveTo(cp1X, cp1Y, cp2X, cp2Y, endX, endY);
-      ctx.strokeStyle = strokeCol;
-      ctx.lineWidth = 1.25;
-      ctx.shadowBlur = 7;
-      ctx.shadowColor = strokeCol;
-      ctx.stroke();
-
-      const t = (elapsed * 0.5 + i * 0.25) % 1.0;
-      const mt = 1 - t;
-      const px = mt * mt * mt * startX + 3 * mt * mt * t * cp1X + 3 * mt * t * t * cp2X + t * t * t * endX;
-      const py = mt * mt * mt * startY + 3 * mt * mt * t * cp1Y + 3 * mt * t * t * cp2Y + t * t * t * endY;
-
-      ctx.beginPath();
-      ctx.arc(px, py, 2.2, 0, Math.PI * 2);
-      ctx.fillStyle = "#ffffff";
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
   _animate() {
-    requestAnimationFrame(() => this._animate());
+    if (this.disposed) return;
+    this._rafId = requestAnimationFrame(() => this._animate());
     const elapsed = this.clock.getElapsedTime();
 
-    if (!this.isDragging) {
-      this.targetRot.y += 0.0022;
+    if (!this.isDragging && !this.reducedMotion) {
+      this.targetRot.y += 0.002;
     }
     this.rootGroup.rotation.y += (this.targetRot.y - this.rootGroup.rotation.y) * 0.08;
     this.rootGroup.rotation.x += (this.targetRot.x - this.rootGroup.rotation.x) * 0.08;
-    this.reticleGroup.rotation.y = elapsed * 0.04;
-    if (this.activeRing) {
-      this.activeRing.rotation.y = elapsed * 1.2;
+    this.reticleGroup.rotation.y = this.reducedMotion ? 0 : elapsed * 0.035;
+    if (this.activeRing && !this.reducedMotion) {
+      this.activeRing.rotation.y = elapsed * 1.1;
     }
 
-    const mountRect = this.mount?.getBoundingClientRect();
-    if (mountRect && mountRect.width > 10 && mountRect.height > 10) {
+    const r = this.mount?.getBoundingClientRect();
+    if (r && r.width > 10 && r.height > 10) {
       this.renderer.render(this.scene, this.camera);
     }
-    this._drawBezierLinks(elapsed);
+  }
+
+  dispose() {
+    this.disposed = true;
+    if (this._rafId !== null) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = null;
+    }
+    const dom = this.renderer?.domElement;
+    if (dom) {
+      dom.removeEventListener("pointerdown", this._onDown);
+      dom.removeEventListener("wheel", this._onWheel);
+    }
+    window.removeEventListener("pointerup", this._onUp);
+    window.removeEventListener("pointermove", this._onMove);
+    window.removeEventListener("resize", this._onResize);
+
+    this.scene?.traverse((obj) => {
+      if (obj.geometry) obj.geometry.dispose();
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => {
+          if (m.map) m.map.dispose();
+          m.dispose();
+        });
+      }
+    });
+    if (this.spriteTex) this.spriteTex.dispose();
+    try {
+      this.renderer?.dispose();
+      this.renderer?.forceContextLoss?.();
+    } catch (_) {}
+    if (this.mount) this.mount.innerHTML = "";
   }
 }

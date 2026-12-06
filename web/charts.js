@@ -1,7 +1,26 @@
 /**
  * web/charts.js
- * High-DPI 2D HTML5 Canvas charts strictly aligned to OLD NSE-QUANT cockpit colors.
+ * High-DPI 2D HTML5 Canvas charts aligned strictly to the DHANVIX BY CMS Brand & Financial Palette:
+ *   Positive: #16A36A | Negative: #E05252 | Primary Analytical: #E38B18 | Secondary: #FCE38E | Neutral: #A69B8D
  */
+
+function palette() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (k, fallback) => cs.getPropertyValue(k).trim() || fallback;
+  return {
+    bg: v("--chart-bg", "#050406"),
+    grid: v("--chart-grid", "rgba(48, 32, 20, 0.65)"),
+    axis: v("--chart-axis", "#A69B8D"),
+    gold: v("--chart-primary", "#E38B18"),
+    champagne: v("--chart-secondary", "#FCE38E"),
+    bronze: v("--bronze", "#A55B11"),
+    up: v("--chart-up", "#16A36A"),
+    down: v("--chart-down", "#E05252"),
+    neutral: v("--chart-neutral", "#A69B8D"),
+    platinum: v("--text-primary", "#EFEDE6"),
+    inkDark: "#050406",
+  };
+}
 
 function prepCanvas(canvas) {
   if (!canvas) return null;
@@ -17,11 +36,11 @@ function prepCanvas(canvas) {
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  return { ctx, w, h };
+  return { ctx, w, h, col: palette() };
 }
 
-function drawGrid(ctx, w, h, rows = 3, cols = 5) {
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
+function drawGrid(ctx, w, h, col, rows = 3, cols = 5) {
+  ctx.strokeStyle = col.grid;
   ctx.lineWidth = 1;
   for (let r = 1; r < rows; r++) {
     const y = Math.round((h / rows) * r) + 0.5;
@@ -39,10 +58,10 @@ function drawGrid(ctx, w, h, rows = 3, cols = 5) {
   }
 }
 
-export function drawConfluenceBars(canvas, votes = {}, candidateDir = "LONG") {
+export function drawConfluenceBars(canvas, votes = {}) {
   const prep = prepCanvas(canvas);
   if (!prep) return;
-  const { ctx, w, h } = prep;
+  const { ctx, w, h, col } = prep;
   const rows = [
     { key: "trend",     lbl: "TREND",   wt: 20 },
     { key: "structure", lbl: "SMC",     wt: 20 },
@@ -52,41 +71,41 @@ export function drawConfluenceBars(canvas, votes = {}, candidateDir = "LONG") {
     { key: "news",      lbl: "NEWS",    wt: 12 },
   ];
   const rowH = h / rows.length;
-  ctx.font = "bold 8.5px monospace";
+  ctx.font = "600 10.5px 'JetBrains Mono', monospace";
 
   rows.forEach((r, idx) => {
     const vote = votes[r.key] || "NEUTRAL";
-    const y = idx * rowH + 2;
-    const bh = Math.max(4, rowH - 4);
-    ctx.fillStyle = "#7dd3fc";
-    ctx.fillText(r.lbl, 2, y + bh * 0.78);
+    const y = idx * rowH + 3;
+    const bh = Math.max(8, rowH - 6);
+    ctx.fillStyle = col.axis;
+    ctx.fillText(r.lbl, 2, y + bh * 0.72);
 
-    const tx = 48;
-    const tw = Math.max(20, w - 92);
-    ctx.fillStyle = "rgba(56, 189, 248, 0.08)";
+    const tx = 60;
+    const tw = Math.max(30, w - 116);
+    ctx.fillStyle = col.grid;
     ctx.fillRect(tx, y, tw, bh);
 
-    const col = vote === "BULLISH" ? "#10f59d" : vote === "BEARISH" ? "#ff3b5c" : "#5d7392";
+    const barCol = vote === "BULLISH" ? col.up : vote === "BEARISH" ? col.down : col.neutral;
     const fillRatio = vote === "NEUTRAL" ? 0.22 : (r.wt / 20) * 0.92 + 0.08;
-    ctx.fillStyle = col;
+    ctx.fillStyle = barCol;
     ctx.fillRect(tx, y, tw * fillRatio, bh);
 
-    ctx.fillStyle = col;
-    ctx.fillText(vote.slice(0, 4), tx + tw + 5, y + bh * 0.78);
+    ctx.fillStyle = barCol;
+    ctx.fillText(vote.slice(0, 4), tx + tw + 8, y + bh * 0.72);
   });
 }
 
 export function drawTechSpark(canvas, candles = [], vwapArr = []) {
   const prep = prepCanvas(canvas);
   if (!prep) return;
-  const { ctx, w, h } = prep;
+  const { ctx, w, h, col } = prep;
   if (!candles.length) {
-    ctx.fillStyle = "#5d7392";
-    ctx.font = "9px monospace";
-    ctx.fillText("Waiting 5m/15m bars...", 6, h / 2);
+    ctx.fillStyle = col.neutral;
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillText("No intraday bars loaded yet.", 10, h / 2);
     return;
   }
-  drawGrid(ctx, w, h, 2, 4);
+  drawGrid(ctx, w, h, col, 2, 4);
   const sub = candles.slice(-40);
   const vwSub = vwapArr.slice(-sub.length);
   const closes = sub.map((c) => c.close);
@@ -94,370 +113,150 @@ export function drawTechSpark(canvas, candles = [], vwapArr = []) {
   const minV = Math.min(...all);
   const maxV = Math.max(...all);
   const range = Math.max(0.05, maxV - minV);
-  const toY = (v) => h - 4 - ((v - minV) / range) * (h - 8);
+  const toY = (v) => h - 6 - ((v - minV) / range) * (h - 12);
   const toX = (i) => (i / Math.max(1, sub.length - 1)) * w;
 
   if (vwSub.length === sub.length) {
     ctx.beginPath();
     vwSub.forEach((v, i) => (i === 0 ? ctx.moveTo(toX(i), toY(v)) : ctx.lineTo(toX(i), toY(v))));
-    ctx.strokeStyle = "#ffb830";
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = col.champagne;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
   }
   ctx.beginPath();
   closes.forEach((v, i) => (i === 0 ? ctx.moveTo(toX(i), toY(v)) : ctx.lineTo(toX(i), toY(v))));
-  ctx.strokeStyle = "#22d3ee";
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = col.gold;
+  ctx.lineWidth = 2;
   ctx.stroke();
 }
 
 export function drawBacktestBars(canvas, scoreboard = []) {
   const prep = prepCanvas(canvas);
   if (!prep) return;
-  const { ctx, w, h } = prep;
+  const { ctx, w, h, col } = prep;
   if (!scoreboard.length) {
-    ctx.fillStyle = "#5d7392";
-    ctx.font = "9.5px monospace";
-    ctx.fillText("Click RUN BACKTEST to evaluate 6-12M strategies...", 8, h / 2 + 3);
+    ctx.fillStyle = col.neutral;
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillText("Run Backtest in Strategy Scoreboard to inspect win rates.", 10, h / 2);
     return;
   }
-  const rowH = h / scoreboard.length;
-  ctx.font = "bold 8.5px monospace";
-  scoreboard.forEach((s, idx) => {
-    const y = idx * rowH + 2;
-    const bh = Math.max(5, rowH - 5);
-    const label = s.strategy.replaceAll("_", " ").slice(0, 16);
-    ctx.fillStyle = s.enabled ? "#10f59d" : "#ff3b5c";
-    ctx.fillText(label, 2, y + bh * 0.78);
+  const items = scoreboard.slice(0, 6);
+  const rowH = h / items.length;
+  ctx.font = "600 10.5px 'JetBrains Mono', monospace";
 
-    const tx = 108;
-    const tw = Math.max(30, w - 196);
-    ctx.fillStyle = "rgba(56, 189, 248, 0.08)";
-    ctx.fillRect(tx, y, tw, bh);
+  items.forEach((s, i) => {
+    const y = i * rowH + 3;
+    const bh = Math.max(9, rowH - 6);
+    const lbl = s.strategy.replaceAll("_", " ").slice(0, 14);
+    ctx.fillStyle = col.platinum;
+    ctx.fillText(lbl, 2, y + bh * 0.72);
 
-    const wr = Math.max(0.05, Math.min(1, Number(s.win_rate_pct || 0) / 100));
-    ctx.fillStyle = s.enabled ? "#10f59d" : "rgba(255, 59, 92, 0.78)";
-    ctx.fillRect(tx, y, tw * wr, bh);
+    const bx = 110;
+    const bw = Math.max(30, w - 232);
+    ctx.fillStyle = col.grid;
+    ctx.fillRect(bx, y, bw, bh);
 
-    ctx.fillStyle = "#d8e6f8";
-    ctx.fillText(`${s.win_rate_pct}% ${s.avg_r}R`, tx + tw + 6, y + bh * 0.78);
+    const wr = Math.max(0, Math.min(100, Number(s.win_rate_pct ?? s.win_rate ?? 0)));
+    const avgR = Number(s.avg_r ?? s.expectancy_r ?? 0);
+    const trades = Number(s.trades || 0);
+    const barCol = !s.enabled ? col.down : wr >= 55 ? col.up : col.gold;
+    ctx.fillStyle = barCol;
+    ctx.fillRect(bx, y, bw * (wr / 100), bh);
+
+    ctx.fillStyle = barCol;
+    const wrTxt = trades < 30 ? `<30 tr (${avgR}R)` : `${wr.toFixed(1)}% (${avgR}R)`;
+    ctx.fillText(wrTxt, bx + bw + 8, y + bh * 0.72);
   });
 }
 
 export function drawUniverseHeatmap(canvas, stocks = []) {
   const prep = prepCanvas(canvas);
   if (!prep) return;
-  const { ctx, w, h } = prep;
+  const { ctx, w, h, col } = prep;
   if (!stocks.length) {
-    ctx.fillStyle = "#5d7392";
-    ctx.font = "9.5px monospace";
-    ctx.fillText("Syncing live NSE cash universe...", 8, h / 2);
+    ctx.fillStyle = col.neutral;
+    ctx.font = "11px 'JetBrains Mono', monospace";
+    ctx.fillText("No scanner telemetry loaded yet.", 12, h / 2);
     return;
   }
-  const items = stocks.slice(0, 12);
-  const cols = 4;
+  const items = stocks.slice(0, 16);
+  const cols = w > 520 ? 4 : 3;
   const rows = Math.ceil(items.length / cols);
   const cw = w / cols;
   const ch = h / Math.max(1, rows);
-  ctx.font = "bold 8.5px monospace";
+  ctx.font = "700 10.5px 'JetBrains Mono', monospace";
 
   items.forEach((s, i) => {
     const r = Math.floor(i / cols);
     const c = i % cols;
-    const x = c * cw + 1.5;
-    const y = r * ch + 1.5;
-    const bw = Math.max(10, cw - 3);
-    const bh = Math.max(10, ch - 3);
+    const x = c * cw + 3;
+    const y = r * ch + 3;
+    const bw = Math.max(20, cw - 6);
+    const bh = Math.max(20, ch - 6);
     const pct = Number(s.pct_change || 0);
-    const alpha = Math.min(0.45, 0.1 + Math.abs(pct) * 0.09);
+    const alpha = Math.min(0.42, 0.14 + Math.abs(pct) * 0.08);
 
-    ctx.fillStyle = pct > 0.1 ? `rgba(16, 245, 157, ${alpha})` : pct < -0.1 ? `rgba(255, 59, 92, ${alpha})` : "rgba(34, 211, 238, 0.1)";
+    ctx.fillStyle = pct > 0.1 ? `rgba(22, 163, 106, ${alpha})` : pct < -0.1 ? `rgba(224, 82, 82, ${alpha})` : "rgba(227, 139, 24, 0.12)";
     ctx.fillRect(x, y, bw, bh);
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+    ctx.strokeStyle = col.grid;
     ctx.strokeRect(x, y, bw, bh);
 
-    ctx.fillStyle = "#f8fafc";
-    ctx.fillText(s.symbol.slice(0, 11), x + 4, y + 11);
-    ctx.fillStyle = pct >= 0 ? "#10f59d" : "#ff3b5c";
-    ctx.fillText(`${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% ${s.vol_surge}x`, x + 4, y + Math.min(bh - 3, 21));
+    ctx.fillStyle = col.platinum;
+    ctx.fillText(String(s.symbol).slice(0, 11), x + 7, y + 16);
+    ctx.fillStyle = pct > 0.05 ? col.up : pct < -0.05 ? col.down : col.neutral;
+    ctx.fillText(`${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% · ${s.vol_surge}x`, x + 7, y + Math.min(bh - 6, 32));
   });
 }
 
-export function drawIntradayStockChart(canvas, analysis, toggles, hoverIdx = -1) {
-  const prep = prepCanvas(canvas);
-  if (!prep) return;
-  const { ctx, w, h } = prep;
-  const candles = analysis?.candles || [];
-  if (!candles.length) {
-    ctx.fillStyle = "#5d7392";
-    ctx.font = "11px monospace";
-    ctx.fillText("Waiting for live or cached 5m/15m bars...", 16, 36);
-    return;
-  }
-
-  const padL = 56, padR = 92, padT = 18, padB = 24;
-  const plotW = Math.max(40, w - padL - padR);
-  const plotH = Math.max(40, h - padT - padB);
-
-  let minP = Infinity, maxP = -Infinity;
-  for (const c of candles) {
-    minP = Math.min(minP, c.low);
-    maxP = Math.max(maxP, c.high);
-  }
-  const ind = analysis.indicators || {};
-  if (toggles.pivots) {
-    if (ind.pdh) maxP = Math.max(maxP, ind.pdh);
-    if (ind.pdl) minP = Math.min(minP, ind.pdl);
-  }
-  const padPrice = (maxP - minP) * 0.08 || 1.0;
-  minP -= padPrice;
-  maxP += padPrice;
-
-  const toY = (p) => padT + ((maxP - p) / (maxP - minP)) * plotH;
-  const stepX = plotW / candles.length;
-  const toX = (i) => padL + (i + 0.5) * stepX;
-
-  // Grid & Price Axis
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
-  ctx.fillStyle = "#5d7392";
-  ctx.font = "9.5px monospace";
-  for (let g = 0; g <= 5; g++) {
-    const p = minP + (g / 5) * (maxP - minP);
-    const y = toY(p);
-    ctx.beginPath();
-    ctx.moveTo(padL, y);
-    ctx.lineTo(w - padR, y);
-    ctx.stroke();
-    ctx.fillText(p.toFixed(1), 4, y + 3);
-  }
-
-  // Volume Profile
-  if (toggles.vp && ind.volume_profile?.bins?.length) {
-    for (const b of ind.volume_profile.bins) {
-      const y1 = toY(b.high);
-      const y2 = toY(b.low);
-      const bw = b.norm * 54;
-      ctx.fillStyle = b.is_poc ? "rgba(255, 184, 48, 0.48)" : "rgba(56, 189, 248, 0.18)";
-      ctx.fillRect(w - padR + 4, y1, bw, Math.max(2, y2 - y1 - 1));
-    }
-    if (ind.volume_profile.poc) {
-      const py = toY(ind.volume_profile.poc);
-      ctx.strokeStyle = "rgba(255, 184, 48, 0.45)";
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(padL, py);
-      ctx.lineTo(w - padR, py);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-  }
-
-  // SMC Zones
-  if (toggles.smc && analysis.smc_zones?.length) {
-    for (const z of analysis.smc_zones) {
-      const x1 = toX(Math.max(0, z.start_idx));
-      const x2 = Math.min(w - padR, toX(Math.min(candles.length - 1, z.end_idx)) + stepX * 0.5);
-      const yHi = toY(z.high);
-      const yLo = toY(z.low);
-      if (z.kind === "BOS" || z.kind === "CHOCH") {
-        ctx.strokeStyle = z.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
-        ctx.setLineDash([5, 3]);
-        ctx.beginPath();
-        ctx.moveTo(x1, yHi);
-        ctx.lineTo(x2, yHi);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = ctx.strokeStyle;
-        ctx.fillText(z.label, x1 + 4, yHi - 3);
-      } else if (z.kind === "PREMIUM" || z.kind === "DISCOUNT") {
-        ctx.fillStyle = z.kind === "DISCOUNT" ? "rgba(16, 245, 157, 0.04)" : "rgba(255, 59, 92, 0.04)";
-        ctx.fillRect(x1, yHi, Math.max(8, x2 - x1), Math.max(4, yLo - yHi));
-      } else {
-        ctx.fillStyle =
-          z.kind === "FVG"
-            ? z.direction === "BULLISH" ? "rgba(34, 211, 238, 0.14)" : "rgba(167, 139, 250, 0.16)"
-            : z.direction === "BULLISH" ? "rgba(16, 245, 157, 0.16)" : "rgba(255, 59, 92, 0.16)";
-        ctx.fillRect(x1, yHi, Math.max(8, x2 - x1), Math.max(4, yLo - yHi));
-        ctx.fillStyle = z.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
-        ctx.fillText(z.label, x1 + 3, yHi + 10);
-      }
-    }
-  }
-
-  // Stacked Pivot / ORB / CPR Lines without label overlap
-  if (toggles.pivots) {
-    const usedYs = [];
-    const drawHLine = (p, col, txt) => {
-      if (!p) return;
-      const y = toY(p);
-      ctx.strokeStyle = col;
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(padL, y);
-      ctx.lineTo(w - padR, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = col;
-      let labelY = y + 3;
-      while (usedYs.some((uy) => Math.abs(uy - labelY) < 11)) {
-        labelY += y > h - 40 ? -11 : 11;
-      }
-      usedYs.push(labelY);
-      ctx.fillText(`${txt} ${p}`, w - padR + 6, labelY);
-    };
-    drawHLine(ind.pdh, "rgba(255, 59, 92, 0.72)", "PDH");
-    drawHLine(ind.pdl, "rgba(16, 245, 157, 0.72)", "PDL");
-    drawHLine(ind.orb_high, "rgba(34, 211, 238, 0.75)", "ORB-H");
-    drawHLine(ind.orb_low, "rgba(34, 211, 238, 0.75)", "ORB-L");
-  }
-
-  const ser = analysis.series || {};
-  const drawLine = (arr, col, width = 1.2) => {
-    if (!arr?.length) return;
-    ctx.strokeStyle = col;
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    let started = false;
-    arr.forEach((v, i) => {
-      if (v === null || v === undefined || Number.isNaN(Number(v)) || Number(v) <= 0) return;
-      if (!started) {
-        ctx.moveTo(toX(i), toY(Number(v)));
-        started = true;
-      } else {
-        ctx.lineTo(toX(i), toY(Number(v)));
-      }
-    });
-    if (started) ctx.stroke();
-    ctx.lineWidth = 1;
-  };
-  if (toggles.fib && analysis.fibonacci?.levels) {
-    const fib = analysis.fibonacci;
-    const lvls = fib.levels;
-    if (fib.golden_pocket?.length === 2) {
-      const yTop = toY(Math.max(fib.golden_pocket[0], fib.golden_pocket[1]));
-      const yBot = toY(Math.min(fib.golden_pocket[0], fib.golden_pocket[1]));
-      ctx.fillStyle = "rgba(255, 184, 48, 0.08)";
-      ctx.fillRect(padL, yTop, w - padL - padR, Math.max(3, yBot - yTop));
-    }
-    const fibColors = {
-      "38.2%": "rgba(56, 189, 248, 0.65)",
-      "50.0%": "rgba(255, 184, 48, 0.78)",
-      "61.8%": "#ffb830",
-      "78.6%": "rgba(167, 139, 250, 0.65)",
-    };
-    Object.entries(lvls).forEach(([k, p]) => {
-      if (p < minP || p > maxP) return;
-      const y = toY(p);
-      ctx.strokeStyle = fibColors[k] || "rgba(148, 163, 184, 0.35)";
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(padL, y);
-      ctx.lineTo(w - padR, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = ctx.strokeStyle;
-      ctx.fillText(`FIB ${k} ${p}`, padL + 6, y - 3);
-    });
-  }
-  if (toggles.ma200) {
-    drawLine(ser.ma20, "#facc15", 1.55);
-    drawLine(ser.ma200, "#f8fafc", 1.9);
-    if (analysis.ma20_200?.cross_alert_valid && candles.length > 2) {
-      const cx = toX(candles.length - 1);
-      const cy = toY(analysis.ma20_200.ma20 || candles[candles.length - 1].close);
-      ctx.strokeStyle = "#10f59d";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 7, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.lineWidth = 1;
-    }
-  }
-  if (toggles.vwap) {
-    drawLine(ser.vwap, "#ffb830", 1.7);
-    drawLine(ser.ema9, "#22d3ee", 1.1);
-    drawLine(ser.ema21, "#a78bfa", 1.1);
-    drawLine(ser.ema50, "#5d7392", 1.0);
-  }
-  if (toggles.bbst) {
-    drawLine(ser.bb_upper, "rgba(93, 115, 146, 0.45)", 0.9);
-    drawLine(ser.bb_lower, "rgba(93, 115, 146, 0.45)", 0.9);
-    drawLine(ser.supertrend, "#38bdf8", 1.1);
-  }
-
-  // Candlesticks
-  const bodyW = Math.max(2, stepX * 0.62);
+function drawCommonCandles(ctx, candles, toX, toY, bodyW, col) {
   candles.forEach((c, i) => {
     const x = toX(i);
     const up = c.close >= c.open;
-    ctx.strokeStyle = up ? "#10f59d" : "#ff3b5c";
-    ctx.fillStyle = up ? "#10f59d" : "#ff3b5c";
+    const tone = up ? col.up : col.down;
+    ctx.strokeStyle = tone;
+    ctx.fillStyle = tone;
+    ctx.lineWidth = Math.max(1.2, Math.min(2.2, bodyW * 0.16));
     ctx.beginPath();
     ctx.moveTo(x, toY(c.high));
     ctx.lineTo(x, toY(c.low));
     ctx.stroke();
     const yTop = toY(Math.max(c.open, c.close));
     const yBot = toY(Math.min(c.open, c.close));
-    ctx.fillRect(x - bodyW / 2, yTop, bodyW, Math.max(1.5, yBot - yTop));
+    ctx.fillRect(x - bodyW / 2, yTop, bodyW, Math.max(2, yBot - yTop));
   });
+  ctx.lineWidth = 1;
+}
 
-  // Patterns
-  if (toggles.patterns && analysis.patterns?.length) {
-    for (const p of analysis.patterns.slice(0, 4)) {
-      const px = toX(Math.min(candles.length - 1, Math.max(0, p.end_idx)));
-      const py = toY(p.trigger_price);
-      ctx.fillStyle = p.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
-      ctx.beginPath();
-      ctx.arc(px, py, 3.8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillText(p.name, Math.max(padL, Math.min(w - padR - 80, px - 24)), py - 8);
-    }
-  }
-
-  // Entry / SL / T1 Lines
-  const dec = analysis.decision;
-  if (dec?.entry) {
-    const drawTradeLvl = (price, col, label) => {
-      if (!price) return;
-      const y = toY(price);
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.moveTo(padL, y);
-      ctx.lineTo(w - padR, y);
-      ctx.stroke();
-      ctx.fillStyle = col;
-      ctx.fillText(`${label} ${price}`, padL + 6, y - 3);
-    };
-    drawTradeLvl(dec.entry, "#22d3ee", "ENTRY");
-    drawTradeLvl(dec.sl, "#ff3b5c", "SL");
-    drawTradeLvl(dec.t1, "#10f59d", "T1");
-    if (dec.t2) drawTradeLvl(dec.t2, "#10f59d", "T2");
-  }
-
-    // Crosshair
-  if (hoverIdx >= 0 && hoverIdx < candles.length) {
-    const hx = toX(hoverIdx);
-    ctx.strokeStyle = "rgba(216, 230, 248, 0.35)";
-    ctx.setLineDash([2, 2]);
-    ctx.beginPath();
-    ctx.moveTo(hx, padT);
-    ctx.lineTo(hx, h - padB);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
+export function drawIntradayStockChart(canvas, analysis, toggles = {}, hoverIdx = -1) {
+  return drawProInteractiveChart(
+    canvas,
+    analysis,
+    {
+      vwap: toggles.vwap ?? true,
+      ma200: toggles.ma200 ?? true,
+      fib: toggles.fib ?? true,
+      bbst: toggles.bbst ?? false,
+      pivots: toggles.pivots ?? true,
+      smc: toggles.smc ?? true,
+      patterns: toggles.patterns ?? true,
+      vp: toggles.vp ?? true,
+      rsiVol: toggles.rsiVol ?? true,
+    },
+    { count: (analysis?.candles || []).length || 120, offsetRight: 0 },
+    hoverIdx
+  );
 }
 
 export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport = {}, hoverLocalIdx = -1) {
   const prep = prepCanvas(canvas);
-  if (!prep) return { start: 0, count: 0, plotL: 12, plotR: 86, plotW: 100 };
-  const { ctx, w, h } = prep;
+  if (!prep) return { start: 0, count: 0, plotL: 14, plotR: 88, plotW: 100 };
+  const { ctx, w, h, col } = prep;
   const allCandles = analysis?.candles || [];
   if (!allCandles.length) {
-    ctx.fillStyle = "#93c5fd";
-    ctx.font = "bold 13px monospace";
-    ctx.fillText("Loading live market candles...", 24, h / 2);
-    return { start: 0, count: 0, plotL: 12, plotR: 86, plotW: 100 };
+    ctx.fillStyle = col.neutral;
+    ctx.font = "600 12px 'JetBrains Mono', monospace";
+    ctx.fillText("No candle bars loaded for this symbol yet.", 20, h / 2);
+    return { start: 0, count: 0, plotL: 14, plotR: 88, plotW: 100 };
   }
 
   const total = allCandles.length;
@@ -470,7 +269,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
   const count = candles.length;
 
   const padL = 14;
-  const padR = 86;
+  const padR = 88;
   const padT = 26;
   const padB = 26;
   const showSub = enabled.rsiVol !== false;
@@ -512,22 +311,21 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
   const stepX = plotW / Math.max(1, count);
   const toX = (i) => padL + (i + 0.5) * stepX;
 
-  // Background Grid & Crisp Readable Right Price Axis (11.5px font)
-  ctx.font = "11px monospace";
+  // Grid & Accessible Right Price Axis
+  ctx.font = "11px 'JetBrains Mono', monospace";
   for (let g = 0; g <= 5; g++) {
     const p = minP + (g / 5) * (maxP - minP);
     const y = Math.round(toY(p)) + 0.5;
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.09)";
+    ctx.strokeStyle = col.grid;
     ctx.beginPath();
     ctx.moveTo(padL, y);
     ctx.lineTo(plotRight, y);
     ctx.stroke();
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = col.axis;
     ctx.fillText(`₹${p.toFixed(2)}`, plotRight + 8, y + 4);
   }
 
-  // Right vertical divider line & Time Axis ticks (crisp 11px)
-  ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+  ctx.strokeStyle = col.grid;
   ctx.beginPath();
   ctx.moveTo(plotRight, padT);
   ctx.lineTo(plotRight, subBot);
@@ -537,55 +335,55 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
   for (let t = 0; t < timeTicks; t++) {
     const idx = Math.min(count - 1, Math.floor((t / Math.max(1, timeTicks - 1)) * (count - 1)));
     const x = toX(idx);
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.06)";
+    ctx.strokeStyle = col.grid;
     ctx.beginPath();
     ctx.moveTo(x, padT);
     ctx.lineTo(x, subBot);
     ctx.stroke();
-    ctx.fillStyle = "#64748b";
+    ctx.fillStyle = col.neutral;
     ctx.fillText(candles[idx].time || "", Math.max(padL, Math.min(plotRight - 72, x - 28)), h - 7);
   }
 
-  // Volume Profile along right edge inside main plot
+  // Volume Profile
   if (enabled.vp && ind.volume_profile?.bins?.length) {
     for (const b of ind.volume_profile.bins) {
       if (b.high < minP || b.low > maxP) continue;
       const y1 = toY(Math.min(maxP, b.high));
       const y2 = toY(Math.max(minP, b.low));
-      const bw = b.norm * Math.min(68, plotW * 0.14);
-      ctx.fillStyle = b.is_poc ? "rgba(255, 184, 48, 0.36)" : "rgba(56, 189, 248, 0.14)";
+      const bw = b.norm * Math.min(64, plotW * 0.14);
+      ctx.fillStyle = b.is_poc ? "rgba(227, 139, 24, 0.34)" : "rgba(166, 155, 141, 0.14)";
       ctx.fillRect(plotRight - bw, y1, bw, Math.max(2, y2 - y1 - 1));
     }
   }
 
-  // Fibonacci Retracement Levels + Golden Pocket Band
+  // Fibonacci Retracement & Golden Pocket
   if (enabled.fib !== false && analysis.fibonacci?.levels) {
     const fib = analysis.fibonacci;
     if (fib.golden_pocket?.length === 2) {
       const yTop = Math.max(padT, toY(Math.max(fib.golden_pocket[0], fib.golden_pocket[1])));
       const yBot = Math.min(mainBot, toY(Math.min(fib.golden_pocket[0], fib.golden_pocket[1])));
       if (yBot > yTop) {
-        ctx.fillStyle = "rgba(255, 184, 48, 0.08)";
+        ctx.fillStyle = "rgba(227, 139, 24, 0.08)";
         ctx.fillRect(padL, yTop, plotW, yBot - yTop);
       }
     }
-    const fCols = { "38.2%": "#38bdf8", "50.0%": "#fbbf24", "61.8%": "#f59e0b", "78.6%": "#a78bfa" };
+    const fCols = { "38.2%": col.neutral, "50.0%": col.gold, "61.8%": col.champagne, "78.6%": col.bronze };
     Object.entries(fib.levels).forEach(([k, p]) => {
       if (p < minP || p > maxP) return;
       const y = toY(p);
-      ctx.strokeStyle = fCols[k] || "rgba(148, 163, 184, 0.36)";
+      ctx.strokeStyle = fCols[k] || col.neutral;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(plotRight, y);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = fCols[k] || "#94a3b8";
+      ctx.fillStyle = fCols[k] || col.neutral;
       ctx.fillText(`FIB ${k} ₹${p}`, padL + 8, Math.max(padT + 11, y - 4));
     });
   }
 
-  // SMC Zones adjusted cleanly to visible slice [start, end)
+  // SMC Zones
   if (enabled.smc && analysis.smc_zones?.length) {
     for (const z of analysis.smc_zones) {
       const sIdx = Math.max(0, z.start_idx - start);
@@ -596,7 +394,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
       const yHi = Math.max(padT, toY(z.high));
       const yLo = Math.min(mainBot, toY(z.low));
       if (z.kind === "BOS" || z.kind === "CHOCH") {
-        ctx.strokeStyle = z.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
+        ctx.strokeStyle = z.direction === "BULLISH" ? col.up : col.down;
         ctx.setLineDash([6, 3]);
         ctx.beginPath();
         ctx.moveTo(x1, yHi);
@@ -606,9 +404,9 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
         ctx.fillStyle = ctx.strokeStyle;
         ctx.fillText(z.label, x1 + 4, Math.max(padT + 12, yHi - 4));
       } else if (z.kind !== "PREMIUM" && z.kind !== "DISCOUNT") {
-        ctx.fillStyle = z.direction === "BULLISH" ? "rgba(16, 245, 157, 0.14)" : "rgba(255, 59, 92, 0.14)";
+        ctx.fillStyle = z.direction === "BULLISH" ? "rgba(22, 163, 106, 0.14)" : "rgba(224, 82, 82, 0.14)";
         ctx.fillRect(x1, yHi, Math.max(10, x2 - x1), Math.max(5, yLo - yHi));
-        ctx.fillStyle = z.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
+        ctx.fillStyle = z.direction === "BULLISH" ? col.up : col.down;
         ctx.fillText(z.label, x1 + 4, Math.min(mainBot - 4, yHi + 13));
       }
     }
@@ -616,29 +414,29 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
 
   // Pivots / ORB / PDH / PDL
   if (enabled.pivots) {
-    const drawLvl = (p, col, lbl) => {
+    const drawLvl = (p, cHex, lbl) => {
       if (!p || p < minP || p > maxP) return;
       const y = toY(p);
-      ctx.strokeStyle = col;
+      ctx.strokeStyle = cHex;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(plotRight, y);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = col;
-      ctx.fillText(`${lbl} ₹${p}`, Math.max(padL, plotRight - 110), Math.max(padT + 12, y - 4));
+      ctx.fillStyle = cHex;
+      ctx.fillText(`${lbl} ₹${p}`, Math.max(padL, plotRight - 108), Math.max(padT + 12, y - 4));
     };
-    drawLvl(ind.pdh, "rgba(255, 59, 92, 0.78)", "PDH");
-    drawLvl(ind.pdl, "rgba(16, 245, 157, 0.78)", "PDL");
-    drawLvl(ind.orb_high, "rgba(34, 211, 238, 0.8)", "ORB-H");
-    drawLvl(ind.orb_low, "rgba(34, 211, 238, 0.8)", "ORB-L");
+    drawLvl(ind.pdh, col.down, "PDH");
+    drawLvl(ind.pdl, col.up, "PDL");
+    drawLvl(ind.orb_high, col.gold, "ORB-H");
+    drawLvl(ind.orb_low, col.champagne, "ORB-L");
   }
 
-  const drawSliceLine = (fullArr, col, width = 1.6) => {
+  const drawSliceLine = (fullArr, strokeCol, width = 1.6) => {
     if (!fullArr?.length) return;
     const sub = fullArr.slice(start, end);
-    ctx.strokeStyle = col;
+    ctx.strokeStyle = strokeCol;
     ctx.lineWidth = width;
     ctx.beginPath();
     let started = false;
@@ -646,54 +444,34 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
       if (v == null || Number.isNaN(Number(v)) || Number(v) <= 0) return;
       const x = toX(i);
       const y = Math.max(padT, Math.min(mainBot, toY(Number(v))));
-      if (!started) {
-        ctx.moveTo(x, y);
-        started = true;
-      } else {
-        ctx.lineTo(x, y);
-      }
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
     });
     if (started) ctx.stroke();
     ctx.lineWidth = 1;
   };
 
   if (enabled.vwap !== false) {
-    drawSliceLine(ser.vwap, "#ffb830", 2.0);
-    drawSliceLine(ser.ema9, "#22d3ee", 1.3);
-    drawSliceLine(ser.ema21, "#a78bfa", 1.3);
+    drawSliceLine(ser.vwap, col.gold, 2.0);
+    drawSliceLine(ser.ema9, col.champagne, 1.3);
+    drawSliceLine(ser.ema21, col.neutral, 1.2);
   }
   if (enabled.bbst) {
-    drawSliceLine(ser.bb_upper, "rgba(148, 163, 184, 0.5)", 1.0);
-    drawSliceLine(ser.bb_lower, "rgba(148, 163, 184, 0.5)", 1.0);
-    drawSliceLine(ser.supertrend, "#38bdf8", 1.5);
+    drawSliceLine(ser.bb_upper, col.neutral, 1.0);
+    drawSliceLine(ser.bb_lower, col.neutral, 1.0);
+    drawSliceLine(ser.supertrend, col.bronze, 1.5);
   }
   if (enabled.ma200 !== false) {
-    drawSliceLine(ser.ma20, "#facc15", 1.9);
-    drawSliceLine(ser.ma200, "#f8fafc", 2.2);
+    drawSliceLine(ser.ma20, col.gold, 1.9);
+    drawSliceLine(ser.ma200, col.platinum, 2.1);
   }
 
-  // Candlesticks (clipped cleanly to upper main pane)
+  // Candlesticks
   ctx.save();
   ctx.beginPath();
   ctx.rect(padL, padT, plotW, mainH);
   ctx.clip();
   const bodyW = Math.max(3, Math.min(22, stepX * 0.66));
-  candles.forEach((c, i) => {
-    const x = toX(i);
-    const up = c.close >= c.open;
-    const col = up ? "#10f59d" : "#ff3b5c";
-    ctx.strokeStyle = col;
-    ctx.fillStyle = col;
-    ctx.lineWidth = Math.max(1.2, Math.min(2.2, bodyW * 0.16));
-    ctx.beginPath();
-    ctx.moveTo(x, toY(c.high));
-    ctx.lineTo(x, toY(c.low));
-    ctx.stroke();
-    const yTop = toY(Math.max(c.open, c.close));
-    const yBot = toY(Math.min(c.open, c.close));
-    ctx.fillRect(x - bodyW / 2, yTop, bodyW, Math.max(2, yBot - yTop));
-  });
-  ctx.lineWidth = 1;
+  drawCommonCandles(ctx, candles, toX, toY, bodyW, col);
 
   // Pattern Dots
   if (enabled.patterns && analysis.patterns?.length) {
@@ -702,30 +480,50 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
       if (idx < 0 || idx >= count) continue;
       const px = toX(idx);
       const py = toY(p.trigger_price);
-      ctx.fillStyle = p.direction === "BULLISH" ? "#10f59d" : "#ff3b5c";
+      ctx.fillStyle = p.direction === "BULLISH" ? col.up : col.down;
       ctx.beginPath();
-      ctx.arc(px, py, 4.6, 0, Math.PI * 2);
+      ctx.arc(px, py, 4.4, 0, Math.PI * 2);
       ctx.fill();
-      ctx.font = "bold 10.5px monospace";
+      ctx.font = "bold 10.5px 'JetBrains Mono', monospace";
       ctx.fillText(p.name, Math.max(padL + 4, Math.min(plotRight - 95, px - 26)), Math.max(padT + 14, py - 9));
     }
   }
   ctx.restore();
 
-  // Live Last Price Pill on Right Price Axis
+  // Entry / SL / T1 Lines
+  const dec = analysis.decision;
+  if (dec?.entry) {
+    const drawTradeLvl = (price, cHex, lbl) => {
+      if (!price || price < minP || price > maxP) return;
+      const y = toY(price);
+      ctx.strokeStyle = cHex;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(plotRight, y);
+      ctx.stroke();
+      ctx.fillStyle = cHex;
+      ctx.fillText(`${lbl} ₹${price}`, padL + 8, y - 4);
+    };
+    drawTradeLvl(dec.entry, col.gold, "ENTRY");
+    drawTradeLvl(dec.sl, col.down, "SL");
+    drawTradeLvl(dec.t1, col.up, "T1");
+  }
+
+  // Live Last Price Pill on Right Price Axis (Metallic Gold CTA tag)
   const lastC = candles[count - 1];
   if (lastC) {
     const ly = Math.max(padT + 10, Math.min(mainBot - 10, toY(lastC.close)));
-    ctx.fillStyle = "#0ea5e9";
+    ctx.fillStyle = col.gold;
     ctx.fillRect(plotRight + 2, ly - 10, padR - 6, 20);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 11px monospace";
+    ctx.fillStyle = col.inkDark;
+    ctx.font = "bold 11px 'JetBrains Mono', monospace";
     ctx.fillText(`₹${lastC.close.toFixed(2)}`, plotRight + 7, ly + 4);
   }
 
-  // Lower Volume & RSI(14) Sub-Pane
+  // Lower Volume + RSI Sub-Pane
   if (showSub) {
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.22)";
+    ctx.strokeStyle = col.grid;
     ctx.beginPath();
     ctx.moveTo(padL, subTop);
     ctx.lineTo(plotRight, subTop);
@@ -735,7 +533,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
     candles.forEach((c, i) => {
       const x = toX(i);
       const vh = (Number(c.volume || 0) / maxVol) * (subH * 0.72);
-      ctx.fillStyle = c.close >= c.open ? "rgba(16, 245, 157, 0.28)" : "rgba(255, 59, 92, 0.28)";
+      ctx.fillStyle = c.close >= c.open ? "rgba(22, 163, 106, 0.30)" : "rgba(224, 82, 82, 0.30)";
       ctx.fillRect(x - bodyW / 2, subBot - vh, bodyW, Math.max(1, vh));
     });
 
@@ -743,7 +541,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
     const toRsiY = (rVal) => subTop + 4 + ((100 - Math.max(0, Math.min(100, rVal))) / 100) * (subH - 8);
     [70, 30].forEach((lvl) => {
       const ry = toRsiY(lvl);
-      ctx.strokeStyle = lvl === 70 ? "rgba(255, 59, 92, 0.35)" : "rgba(16, 245, 157, 0.35)";
+      ctx.strokeStyle = lvl === 70 ? "rgba(224, 82, 82, 0.36)" : "rgba(22, 163, 106, 0.36)";
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(padL, ry);
@@ -753,7 +551,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
     });
 
     if (rsiSlice.length) {
-      ctx.strokeStyle = "#38bdf8";
+      ctx.strokeStyle = col.gold;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       let started = false;
@@ -761,31 +559,26 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
         if (v == null || Number.isNaN(Number(v))) return;
         const x = toX(i);
         const y = toRsiY(Number(v));
-        if (!started) {
-          ctx.moveTo(x, y);
-          started = true;
-        } else {
-          ctx.lineTo(x, y);
-        }
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
       });
       if (started) ctx.stroke();
       ctx.lineWidth = 1;
       const lastRsi = rsiSlice[rsiSlice.length - 1];
-      ctx.fillStyle = "#38bdf8";
-      ctx.font = "bold 10.5px monospace";
+      ctx.fillStyle = col.gold;
+      ctx.font = "bold 10.5px 'JetBrains Mono', monospace";
       ctx.fillText(`RSI ${lastRsi ?? "—"}`, plotRight + 8, subTop + subH * 0.52);
     }
-    ctx.fillStyle = "#64748b";
-    ctx.font = "10px monospace";
+    ctx.fillStyle = col.neutral;
+    ctx.font = "10px 'JetBrains Mono', monospace";
     ctx.fillText("VOL + RSI(14)", padL + 6, subTop + 12);
   }
 
-  // Interactive Crosshair (Hover / Scrub)
+  // Interactive Crosshair
   if (hoverLocalIdx >= 0 && hoverLocalIdx < count) {
     const hx = toX(hoverLocalIdx);
     const hc = candles[hoverLocalIdx];
     const hy = toY(hc.close);
-    ctx.strokeStyle = "rgba(248, 250, 252, 0.42)";
+    ctx.strokeStyle = col.champagne;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
     ctx.moveTo(hx, padT);
@@ -794,10 +587,10 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
     ctx.lineTo(plotRight, hy);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = "#0ea5e9";
+    ctx.fillStyle = col.champagne;
     ctx.fillRect(plotRight + 2, Math.max(padT, Math.min(mainBot - 18, hy - 9)), padR - 6, 18);
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 10.5px monospace";
+    ctx.fillStyle = col.inkDark;
+    ctx.font = "bold 10.5px 'JetBrains Mono', monospace";
     ctx.fillText(`₹${hc.close.toFixed(2)}`, plotRight + 6, Math.max(padT + 12, Math.min(mainBot - 5, hy + 4)));
   }
 

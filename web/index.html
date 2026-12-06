@@ -1,927 +1,146 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="color-scheme" content="dark" />
-  <title>DHANVIX BY CMS // CASH EQUITY 3D NEURAL COCKPIT</title>
-  <link rel="stylesheet" href="/tokens.css?v=cyber16" />
-  <link rel="stylesheet" href="/styles.css?v=cyber16" />
+  <meta name="description" content="DHANVIX BY CMS — NSE cash-equity intraday decision-support platform with multi-agent technical analysis, Fibonacci, MA 20/200 posture & live Telegram/ntfy alerts." />
+  <title>DHANVIX BY CMS // NSE Cash-Equity Decision Intelligence</title>
+  <link rel="stylesheet" href="/tokens.css?v=dhanvix26" />
+  <link rel="stylesheet" href="/styles.css?v=dhanvix26" />
 </head>
 <body>
-  <!-- Full-viewport 2D overlay canvas for live Bezier threads linking LIVE SIGNALS -> 3D WATCHLIST TOPOLOGY -->
-  <canvas id="neural-links-canvas"></canvas>
+  <a href="#app-route-mount" class="dx-skip-link">Skip to main content</a>
 
-  <div class="cockpit">
-    <!-- ═══════════════ TOP HEADER BAR ═══════════════ -->
-    <header class="top-bar">
-      <div class="brand-cluster">
-        <div class="brand-badge">CMS</div>
-        <div class="brand-title-wrap">
-          <div class="brand-title">
-            <span class="brand-name">DHANVIX BY CMS</span>
-            <span class="brand-sep">//</span>
-            <span class="brand-sub">CASH INTRADAY 8-AGENT COCKPIT</span>
-          </div>
-          <div class="brand-tags">
-            NSE CASH EQ ONLY (NO F&amp;O) · REAL YFINANCE + RSS DATA · VWAP + SMC + PATTERNS
-          </div>
-        </div>
-      </div>
-
-      <nav class="view-tabs" id="view-tabs" aria-label="Primary Views">
-        <button type="button" class="view-btn active" data-view="cockpit">3D COCKPIT</button>
-        <button type="button" class="view-btn" data-view="signals">SIGNALS · TECH</button>
-        <button type="button" class="view-btn" data-view="chart">TECH · SMC CHART</button>
-        <button type="button" class="view-btn" data-view="prochart">PRO CHART</button>
-        <button type="button" class="view-btn" data-view="desk">PLANNER · DESK · NEWS</button>
-        <button type="button" class="view-btn" data-view="journal">BACKTEST · JOURNAL</button>
-        <button type="button" class="view-btn" data-view="agents">AGENTS</button>
-      </nav>
-
-      <div class="symbol-switcher-wrap">
-        <div class="index-switcher" id="cash-switcher" aria-label="Live Auto-Updated Trending Intraday Stocks">
-          <button type="button" class="idx-btn active" data-sym="RELIANCE">SYNCING TRENDING...</button>
-        </div>
-        <form id="hdr-symbol-form" class="lookup-box compact-lookup">
-          <input type="text" id="hdr-custom-sym" placeholder="NSE EQ..." maxlength="16" aria-label="Analyze Custom NSE Cash Symbol" />
-          <button type="submit" class="mini-btn cyan-btn">GO</button>
-        </form>
-      </div>
-
-      <div class="top-kpis">
-        <div class="kpi-item">
-          <span class="kpi-val" id="hdr-ltp">—</span>
-          <span class="kpi-lbl" id="hdr-ltp-chg">LTP · —</span>
-        </div>
-        <div class="kpi-item">
-          <span class="kpi-val cyan" id="hdr-relvol">—</span>
-          <span class="kpi-lbl">RELVOL</span>
-        </div>
-        <div class="kpi-item">
-          <span class="kpi-val green" id="hdr-conf">—</span>
-          <span class="kpi-lbl">CONFLUENCE</span>
-        </div>
-        <div class="kpi-item">
-          <span class="kpi-val amber" id="hdr-risk-cap">₹1,000</span>
-          <span class="kpi-lbl">1% RISK CAP</span>
-        </div>
-        <div class="kpi-item">
-          <span class="kpi-val" id="hdr-winrate">—</span>
-          <span class="kpi-lbl">WIN RATE</span>
-        </div>
-      </div>
-
-      <div class="top-controls">
-        <button type="button" id="btn-ai-bot" class="ctrl-btn ai-btn">AI BOT</button>
-        <button type="button" id="btn-mob-tools" class="ctrl-btn btn-mob-tools-only" aria-expanded="false">TOOLS</button>
-        <button type="button" id="btn-quick-order" class="ctrl-btn cyan-btn">RISK DESK</button>
-        <button type="button" id="btn-run-planner-top" class="ctrl-btn accent">PLAN TOP 5</button>
-        <button type="button" id="btn-sync-news-top" class="ctrl-btn">SYNC NEWS</button>
-        <div class="clock-box">
-          <span id="hdr-clock">--:--:-- IST</span>
-          <span class="live-pill" id="live-pill"><span class="pulse-dot"></span> REAL DATA</span>
-        </div>
-      </div>
-    </header>
-
-    <!-- ═══════════════ PERSISTENT RISK VETO BANNER ═══════════════ -->
-    <div class="risk-banner" id="risk-banner" role="status" aria-live="polite">
-      <div class="rb-left">
-        <span class="badge badge-cyan" id="rb-window-badge">SYNCING RISK</span>
-        <span class="rb-item">MAX RISK/TRADE: <strong class="cyan" id="rb-max-risk">1% (₹1,000)</strong></span>
-        <span class="rb-item">SIGNALS TODAY: <strong id="rb-trades">0/3</strong></span>
-        <span class="rb-item">DAILY JOURNAL R: <strong id="rb-pnl">₹0.00</strong> <span class="mono-id" id="rb-loss-cap">(CAP -₹2,500)</span></span>
-        <span class="rb-item">EXIT GUARD: <strong class="amber">15:10 IST</strong></span>
-      </div>
-      <div class="rb-right">
-        <span class="rb-veto-text" id="rb-veto-msg">Risk Veto Gate Active · Anti-chasing &gt;2.5 ATR · Charges &lt;=10% Profit · Decision-support only</span>
-      </div>
+  <!-- ═══════════════ SLIM STICKY HEADER ═══════════════ -->
+  <header class="dx-header" id="dx-header">
+    <div class="dx-hdr-left">
+      <button type="button" class="dx-hamburger" id="btn-hamburger" aria-label="Open navigation menu" aria-expanded="false" aria-controls="nav-drawer">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <a href="#/home" class="dx-brand" id="dx-brand-link" aria-label="DHANVIX BY CMS Home">
+        <span id="dx-logo-mount"></span>
+        <span class="dx-brand-text">
+          <strong class="dx-brand-name">DHANVIX BY CMS</strong>
+          <small class="dx-brand-tag">NSE CASH EQUITY · DECISION SUPPORT</small>
+        </span>
+      </a>
     </div>
 
-    <!-- ═══════════════ LIVE EVENT TICKER STRIP ═══════════════ -->
-    <div class="ticker-strip">
-      <div class="ticker-badge">LIVE FEED</div>
-      <div class="ticker-track">
-        <div class="ticker-content" id="ticker-content">
-          INITIALIZING NSE CASH 8-AGENT TELEMETRY · SYNCING YFINANCE + RSS + NSE/BSE CORPORATE FILINGS...
-        </div>
+    <div class="dx-hdr-right">
+      <button type="button" class="dx-mode-badge" id="hdr-mode-chip" title="Toggle Beginner / Pro mode">BEGINNER</button>
+      <span class="dx-badge neutral" id="hdr-market-chip">CHECKING</span>
+      <span class="dx-clock" id="hdr-clock">--:--:-- IST</span>
+    </div>
+  </header>
+
+  <!-- ═══════════════ SLIDE-IN NAVIGATION DRAWER & DIMMED BACKDROP ═══════════════ -->
+  <div id="nav-backdrop" class="dx-backdrop hidden" aria-hidden="true"></div>
+  <aside id="nav-drawer" class="dx-drawer" role="dialog" aria-modal="true" aria-label="Main navigation" aria-hidden="true">
+    <div class="dx-drawer-head">
+      <div class="dx-brand">
+        <span id="dx-drawer-logo"></span>
+        <span class="dx-brand-text">
+          <strong class="dx-brand-name">DHANVIX</strong>
+          <small class="dx-brand-tag" id="dx-drawer-agent-count">PIPELINE</small>
+        </span>
       </div>
-      <div class="ticker-health" id="adapters-health-badges">
-        <span class="badge badge-cyan" id="adp-yf">YF: SYNC</span>
-        <span class="badge badge-cyan" id="adp-rss">RSS: SYNC</span>
-        <span class="badge badge-cyan" id="adp-nse">NSE/BSE: SYNC</span>
-      </div>
+      <button type="button" class="dx-icon-btn" id="btn-drawer-close" aria-label="Close navigation menu">✕</button>
     </div>
 
-    <!-- ═══════════════ VIEW 1: SIMPLIFIED 3D COCKPIT (HERO SPHERE FIRST ON MOBILE) ═══════════════ -->
-    <main class="grid-cockpit" id="view-cockpit">
-      <!-- ═══════════════ HERO 3D SCENE: WATCHLIST TOPOLOGY (FIRST ON IPHONE/MOBILE) ═══════════════ -->
-      <section class="card card-neural-shell" id="card-neural-shell">
-        <div class="card-head overlay-head">
-          <span class="card-title">3D CASH WATCHLIST TOPOLOGY</span>
-          <span class="mono-id mob-hide-sub">RELVOL &times; % CHG &times; ATR · DRAG TO ORBIT · SCROLL TO ZOOM</span>
-          <span class="badge badge-cyan" id="ns-regime">CASH EQUITY</span>
-        </div>
+    <nav class="dx-drawer-nav" id="dx-drawer-nav" aria-label="Platform sections"></nav>
 
-        <!-- Three.js WebGL 3D Watchlist Mount -->
-        <div id="neural-shell-mount" class="neural-mount"></div>
-
-        <!-- Concentric Radar HUD Overlays around 3D Topology -->
-        <div class="hud-corner top-left">
-          <span class="hud-lbl">ACTIVE STOCK</span>
-          <span class="hud-val cyan" id="hud-active-stock">RELIANCE · —</span>
-        </div>
-        <div class="hud-corner top-right">
-          <span class="hud-lbl">8-AGENT VERDICT</span>
-          <span class="hud-val green" id="hud-verdict">WAITING TELEMETRY</span>
-        </div>
-        <div class="hud-bottom-panel" id="hud-bottom-panel">
-          <div class="hud-stat"><span class="hk">RELVOL &times; ATR</span><span class="hv cyan" id="hud-rel-atr">—</span></div>
-          <div class="hud-stat"><span class="hk">RISK VETO</span><span class="hv green" id="hud-risk-state">—</span></div>
-          <div class="hud-stat"><span class="hk">TOP PLANNER PICK</span><span class="hv amber" id="hud-top-plan">—</span></div>
-          <div class="hud-stat"><span class="hk">CANDIDATE R:R</span><span class="hv" id="hud-session-pnl">—</span></div>
-        </div>
-      </section>
-
-      <!-- ROW 1 LEFT: CAPITAL, 5X LEVERAGE & LOW-PRICE RALLY BUDGET -->
-      <section class="card card-wallet">
-        <div class="card-head">
-          <span class="card-title">CAPITAL &amp; 5X MARGIN BUDGET</span>
-          <span class="mono-id" id="wallet-mode-label">NSE EQ · 5X MIS</span>
-          <span class="badge badge-cyan" id="wallet-sim-badge">REAL DATA</span>
-        </div>
-        <form id="wallet-cap-form" class="wallet-cap-form">
-          <label class="ai-num-lbl">CAP ₹ <input type="number" id="w-cap-input" value="100000" min="1000" step="500" aria-label="Enter Your Capital in INR" /></label>
-          <select id="w-lev-select" aria-label="Intraday Leverage Multiplier">
-            <option value="5" selected>5X MIS</option>
-            <option value="1">1X CASH</option>
-          </select>
-          <button type="submit" id="btn-w-apply" class="mini-btn cyan-btn">APPLY</button>
-        </form>
-        <div class="wallet-pnl-row wallet-bp-row">
-          <div>
-            <div class="pnl-label">MAX 1% RISK/SETUP</div>
-            <div class="pnl-value cyan" id="wallet-pnl">₹1,000.00</div>
-          </div>
-          <div style="text-align:right">
-            <div class="pnl-label">5X BUYING POWER</div>
-            <div class="pnl-value green" id="w-buying-power">₹5,00,000</div>
-          </div>
-        </div>
-        <div class="wallet-top5x-bar" id="w-top-5x-row" title="Click to open top 5x low-price rally stock chart">
-          <span class="mono-id">TOP 5X PICK: <strong class="green" id="w-top-5x-sym">SCANNING...</strong></span>
-        </div>
-        <div class="wallet-subgrid">
-          <div><span class="sub-k">BASE CAPITAL</span><span class="sub-v" id="w-capital">₹1,00,000</span></div>
-          <div><span class="sub-k">DAILY LOSS CAP</span><span class="sub-v" id="w-used">-₹2,500</span></div>
-          <div><span class="sub-k">SIGNALS TODAY</span><span class="sub-v cyan" id="w-trades">0/3</span></div>
-          <div><span class="sub-k">SIGNAL WIN RATE</span><span class="sub-v" id="w-winrate">—</span></div>
-          <div><span class="sub-k">RESOLVED W/L</span><span class="sub-v" id="w-wl">0 / 0</span></div>
-          <div><span class="sub-k">SIGNALS LOGGED</span><span class="sub-v" id="w-mtm">0</span></div>
-        </div>
-      </section>
-
-      <!-- ROW 2 LEFT: NEXT-DAY PLANNER RADAR (MAX 5 + 09:15 GAP CHECK) -->
-      <section class="card card-ladder-walk">
-        <div class="card-head">
-          <span class="card-title">PLANNER TOP 5 (R:R &ge; 1:2)</span>
-          <span class="badge badge-amber" id="planner-mini-session">08:30 / 15:35 IST</span>
-        </div>
-        <div class="mini-planner-list" id="mini-planner-list">
-          <div class="skeleton-line"></div>
-          <div class="skeleton-line"></div>
-          <div class="skeleton-line"></div>
-        </div>
-      </section>
-
-      <!-- ROW 3 BOTTOM ANALYTICS -->
-      <section class="card card-fill-arrival">
-        <div class="card-head">
-          <span class="card-title">UNIVERSE RELATIVE STRENGTH HEATMAP</span>
-          <span class="badge badge-cyan" id="hm-count">0 STOCKS</span>
-        </div>
-        <canvas id="canvas-sector-heatmap"></canvas>
-      </section>
-
-      <section class="card card-quant-metrics">
-        <div class="card-head">
-          <span class="card-title">BACKTEST STRATEGY GUARD (6–12M 5M)</span>
-          <button type="button" class="mini-btn" id="btn-cockpit-bt">RUN BACKTEST</button>
-        </div>
-        <div class="qm-grid single-row">
-          <div class="qm-cell qm-wide">
-            <div class="qm-sub">STRATEGY WIN RATE &amp; AUTO-DISABLE STATUS</div>
-            <canvas id="canvas-bt-bars"></canvas>
-          </div>
-        </div>
-      </section>
-
-      <section class="card card-edge-sig">
-        <div class="card-head">
-          <span class="card-title">JOURNAL &amp; AGENT ACCURACY</span>
-          <span class="badge badge-green" id="acc-count-badge">0 SIGNALS</span>
-        </div>
-        <div class="acc-mini-grid" id="cockpit-acc-grid">
-          <div class="empty-msg">No closed confluence signals recorded yet.</div>
-        </div>
-      </section>
-    </main>
-
-    <!-- ═══════════════════════════════════════════════════════════════════════
-         VIEW 1B: SIGNALS · CONFLUENCE · TECHNICAL · SMC · AGENT LOG CONSOLE
-         ═══════════════════════════════════════════════════════════════════════ -->
-    <main class="grid-signals hidden" id="view-signals">
-      <section class="card card-oscillator">
-        <div class="card-head">
-          <span class="card-title" id="conf-card-title">CONFLUENCE MATRIX (6 FACTORS)</span>
-          <span class="badge badge-cyan" id="conf-status-badge">WAIT</span>
-        </div>
-        <div class="chart-split">
-          <canvas id="canvas-conf-bars"></canvas>
-          <div class="side-readouts">
-            <div class="sr-row cyan"><span class="sr-k">AGREE</span><span class="sr-v" id="c-agree">—/6</span></div>
-            <div class="sr-row green"><span class="sr-k">SCORE</span><span class="sr-v" id="c-score">—/100</span></div>
-            <div class="sr-row amber"><span class="sr-k">R:R</span><span class="sr-v" id="c-rr">—</span></div>
-            <div class="sr-row red"><span class="sr-k">COST%</span><span class="sr-v" id="c-cost">—</span></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="card card-liq">
-        <div class="card-head">
-          <span class="card-title">TECHNICAL (5m/15m)</span>
-          <span class="badge badge-cyan" id="tech-mini-bias">—</span>
-        </div>
-        <div class="chart-split compact">
-          <canvas id="canvas-tech-spark"></canvas>
-          <div class="side-readouts narrow">
-            <div class="sr-row cyan"><span class="sr-k">VWAP</span><span class="sr-v" id="tm-vwap">—</span></div>
-            <div class="sr-row green"><span class="sr-k">RSI14</span><span class="sr-v" id="tm-rsi">—</span></div>
-            <div class="sr-row amber"><span class="sr-k">ATR14</span><span class="sr-v" id="tm-atr">—</span></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="card card-late">
-        <div class="card-head">
-          <span class="card-title">SMC &amp; PATTERNS</span>
-          <span class="badge badge-violet" id="smc-mini-bias">—</span>
-        </div>
-        <div class="smc-pat-mini" id="smc-pat-mini">
-          <div class="sr-row"><span class="sr-k">PATTERNS</span><span class="sr-v cyan" id="sp-pat-cnt">—</span></div>
-          <div class="sr-row"><span class="sr-k">SMC ZONES</span><span class="sr-v violet" id="sp-smc-cnt">—</span></div>
-          <div class="sr-row"><span class="sr-k">15m ORB</span><span class="sr-v amber" id="sp-orb">—</span></div>
-          <div class="sr-row"><span class="sr-k">POC VA</span><span class="sr-v green" id="sp-poc">—</span></div>
-        </div>
-      </section>
-
-      <section class="card card-live-trades" id="card-live-trades">
-        <div class="card-head">
-          <span class="card-title">LIVE CONFLUENCE SIGNALS &amp; TICKET</span>
-          <span class="badge badge-cyan" id="lt-mode-badge">&ge;4/6 + RISK OK</span>
-        </div>
-        <div class="cockpit-ticket-strip" id="cockpit-ticket-strip">
-          <span>ENTRY <strong id="ct-entry">—</strong></span>
-          <span>SL <strong class="red" id="ct-sl">—</strong></span>
-          <span>T1 <strong class="green" id="ct-t1">—</strong></span>
-          <span>QTY <strong class="cyan" id="ct-qty">—</strong></span>
-          <button type="button" class="mini-btn accent" id="btn-cockpit-paper">VIEW CHART</button>
-        </div>
-        <div class="trades-list" id="live-trades-list">
-          <div class="skeleton-line"></div>
-          <div class="skeleton-line"></div>
-        </div>
-      </section>
-
-      <section class="card card-decision-trace">
-        <div class="card-head">
-          <span class="card-title">AGENT LOG CONSOLE</span>
-          <select id="cockpit-log-filter" class="mini-select" aria-label="Filter Agent Logs">
-            <option value="">ALL AGENTS</option>
-            <option value="news_agent">1. NEWS</option>
-            <option value="planner_agent">2. PLANNER</option>
-            <option value="technical_agent">3. TECH</option>
-            <option value="pattern_agent">4. PATTERN</option>
-            <option value="smc_agent">5. SMC</option>
-            <option value="risk_agent">6. RISK</option>
-            <option value="confluence_agent">7. CONFLUENCE</option>
-            <option value="backtest_agent">8. BACKTEST</option>
-          </select>
-        </div>
-        <div class="trace-list" id="decision-trace-list">
-          <div class="skeleton-line"></div>
-          <div class="skeleton-line"></div>
-        </div>
-      </section>
-
-      <section class="card card-reserved-empty" id="card-custom-slot">
-        <div class="card-head">
-          <span class="card-title">CUSTOM WORKSPACE SLOT</span>
-          <span class="badge badge-cyan">EMPTY · RESERVED</span>
-        </div>
-        <div class="reserved-empty-body">
-          <span class="cyan">RESERVED EMPTY MODULE SLOT</span>
-          <span class="mono-id">Kept intentionally empty so we can add your custom panels or modules here later.</span>
-        </div>
-      </section>
-    </main>
-
-    <!-- ═══════════════ VIEW 2: FULL TECHNICAL + SMC + PATTERNS CHART ═══════════════ -->
-    <main class="grid-chart hidden" id="view-chart">
-      <section class="card chart-main-card">
-        <div class="card-head wrap-head">
-          <div>
-            <span class="card-title" id="chart-heading">RELIANCE · 5m INTRADAY CASH CHART + VWAP + SMC + PATTERNS</span>
-            <div class="mono-id" id="chart-hover-readout">Hover chart to inspect OHLCV, VWAP, EMA 9/21/50, ATR &amp; Volume Profile</div>
-          </div>
-          <div class="chart-toolbar">
-            <div class="tf-group">
-              <button type="button" class="mini-btn cyan-btn tf-btn active" data-tf="5m">5M</button>
-              <button type="button" class="mini-btn tf-btn" data-tf="15m">15M</button>
-            </div>
-            <div class="overlay-toggles" role="group" aria-label="Chart Overlays">
-              <label><input type="checkbox" id="chk-vwap" checked /> VWAP/EMA</label>
-              <label><input type="checkbox" id="chk-ma200" checked /> MA 20/200</label>
-              <label><input type="checkbox" id="chk-fib" checked /> FIB 0.618</label>
-              <label><input type="checkbox" id="chk-bb-st" checked /> BB/ST</label>
-              <label><input type="checkbox" id="chk-pivots" checked /> ORB/PDH/CPR</label>
-              <label><input type="checkbox" id="chk-smc" checked /> SMC ZONES</label>
-              <label><input type="checkbox" id="chk-patterns" checked /> PATTERNS</label>
-              <label><input type="checkbox" id="chk-vp" checked /> VOL PROF</label>
-            </div>
-          </div>
-        </div>
-
-        <div class="chart-canvas-wrap">
-          <canvas id="stock-chart"></canvas>
-          <div class="chart-empty-overlay hidden" id="chart-error-box"></div>
-        </div>
-
-        <div class="indicator-strip" id="indicator-strip">
-          <span>VWAP: <strong>—</strong></span>
-          <span>EMA 9/21/50: <strong>—</strong></span>
-          <span>RSI(14): <strong>—</strong></span>
-          <span>MACD Hist: <strong>—</strong></span>
-          <span>ATR(14): <strong>—</strong></span>
-          <span>RelVol: <strong>—</strong></span>
-          <span>POC/VA: <strong>—</strong></span>
-          <span>ORB 15m: <strong>—</strong></span>
-          <span>PDH/PDL: <strong>—</strong></span>
-          <span>CPR: <strong>—</strong></span>
-        </div>
-      </section>
-
-      <aside class="card chart-side-card">
-        <div class="card-head">
-          <span class="card-title">8-AGENT CONFLUENCE &amp; RISK VETO</span>
-          <span class="badge" id="sig-status-badge">WAIT</span>
-        </div>
-
-        <div class="signal-metrics-grid">
-          <div><span class="sub-k">DIRECTION</span><span class="sub-v" id="sig-dir">—</span></div>
-          <div><span class="sub-k">CONFIDENCE</span><span class="sub-v cyan" id="sig-conf">—%</span></div>
-          <div><span class="sub-k">ENTRY POINT</span><span class="sub-v cyan" id="sig-entry">—</span></div>
-          <div><span class="sub-k">STOP LOSS</span><span class="sub-v red" id="sig-sl">—</span></div>
-          <div><span class="sub-k">TARGET 1</span><span class="sub-v green" id="sig-t1">—</span></div>
-          <div><span class="sub-k">TARGET 2</span><span class="sub-v green" id="sig-t2">—</span></div>
-          <div><span class="sub-k">R:R · QTY</span><span class="sub-v" id="sig-rr">—</span></div>
-          <div><span class="sub-k">FACTORS</span><span class="sub-v" id="sig-agree">—/6</span></div>
-          <div><span class="sub-k">BROK+TAX</span><span class="sub-v amber" id="sig-cost">—</span></div>
-          <div><span class="sub-k">5M AI/ML PROB</span><span class="sub-v violet" id="sig-aiml">—</span></div>
-        </div>
-
-        <div class="chart-ticket-btns">
-          <button type="button" id="btn-log-paper" class="ctrl-btn accent">VALIDATE SETUP</button>
-          <button type="button" id="btn-alert-signal" class="ctrl-btn cyan-btn">NOTIFY TG/NTFY</button>
-        </div>
-
-        <ul class="reasons-list" id="sig-reasons">
-          <li>Waiting for 8-agent analysis telemetry...</li>
-        </ul>
-
-        <div class="card-subbar">AGENT CONFIDENCE MATRIX (0–100)</div>
-        <div class="agent-matrix" id="agent-matrix"></div>
-      </aside>
-    </main>
-
-    <!-- ═══════════════ VIEW 2B: EXPANDABLE INTERACTIVE PRO CHART + MOVEABLE INDICATORS ═══════════════ -->
-    <main class="grid-prochart hidden" id="view-prochart">
-      <section class="card pro-chart-card" id="pro-chart-container">
-        <div class="card-head wrap-head pro-chart-head">
-          <div class="pro-title-cluster">
-            <span class="card-title" id="pro-chart-heading">RELIANCE · INTERACTIVE PRO CHART</span>
-            <span class="badge badge-cyan" id="pro-phase-badge">PHASE: SCANNING</span>
-            <span class="badge badge-amber" id="pro-ma-badge">MA 20/200: —</span>
-          </div>
-          <div class="pro-chart-controls">
-            <div class="tf-group" role="group" aria-label="Pro Chart Timeframes">
-              <button type="button" class="mini-btn cyan-btn pro-tf-btn active" data-tf="5m">5M</button>
-              <button type="button" class="mini-btn pro-tf-btn" data-tf="15m">15M</button>
-              <button type="button" class="mini-btn pro-tf-btn" data-tf="1d">1D</button>
-            </div>
-            <div class="pro-zoom-group" role="group" aria-label="Zoom and Pan Controls">
-              <button type="button" class="mini-btn" id="btn-pro-pan-left" title="Pan Older">&#9664;</button>
-              <button type="button" class="mini-btn" id="btn-pro-pan-right" title="Pan Latest">&#9654;</button>
-              <button type="button" class="mini-btn cyan-btn" id="btn-pro-zoom-in" title="Zoom In">ZOOM +</button>
-              <button type="button" class="mini-btn" id="btn-pro-zoom-out" title="Zoom Out">ZOOM -</button>
-              <button type="button" class="mini-btn" id="btn-pro-fit" title="Reset Zoom">FIT</button>
-            </div>
-            <button type="button" class="mini-btn accent" id="btn-pro-dock-toggle">INDICATORS</button>
-            <button type="button" class="mini-btn cyan-btn" id="btn-pro-expand">&#8865; EXPAND</button>
-          </div>
-        </div>
-
-        <div class="pro-chart-stage" id="pro-chart-stage">
-          <canvas id="pro-stock-chart"></canvas>
-          <div class="pro-ohlc-hud" id="pro-ohlc-hud">Scroll or pinch to zoom · Drag canvas to pan · Drag Indicators Dock anywhere</div>
-
-          <!-- Moveable & Accessible Floating Indicator Dock -->
-          <aside class="pro-ind-dock" id="pro-ind-dock" aria-label="Moveable Chart Indicators">
-            <div class="pro-dock-head" id="pro-ind-drag-handle" title="Drag to move anywhere over chart">
-              <span class="pro-drag-grip">&#8942;&#8942; INDICATORS (DRAG)</span>
-              <div class="pro-dock-actions">
-                <button type="button" class="dock-icon-btn" id="btn-pro-dock-snap" title="Reset Dock Position">&#8634;</button>
-                <button type="button" class="dock-icon-btn" id="btn-pro-dock-collapse" title="Minimize Dock">&#9662;</button>
-              </div>
-            </div>
-            <div class="pro-ind-list" id="pro-ind-list"></div>
-          </aside>
-
-          <div class="chart-empty-overlay hidden" id="pro-chart-error"></div>
-        </div>
-
-        <div class="pro-bottom-ribbon" id="pro-bottom-ribbon">
-          <span>MA 20/200: <strong id="pr-ma">—</strong></span>
-          <span>FIBONACCI: <strong id="pr-fib">—</strong></span>
-          <span>PHASE CHANGE &amp; IST TIME: <strong id="pr-phase">—</strong></span>
-          <span>RSI(14) &amp; VOL: <strong id="pr-rsi">—</strong></span>
-          <span>VWAP / ATR: <strong id="pr-vwap">—</strong></span>
-        </div>
-      </section>
-    </main>
-
-    <!-- ═══════════════ VIEW 3: PLANNER · INTRADAY DESK · LIVE NEWS ═══════════════ -->
-    <main class="grid-desk hidden" id="view-desk">
-      <!-- LEFT COLUMN: NEXT-DAY PLANNER + TRENDING CASH SCANNER -->
-      <div class="desk-col desk-left">
-        <section class="card desk-upcoming-card">
-          <div class="card-head">
-            <span class="card-title">NEXT-DAY PLANNER (MAX 5 · R:R &ge; 1:2 · 09:15 GAP CHECK)</span>
-            <div class="desk-head-actions">
-              <span class="mono-id" id="wl-meta">—</span>
-              <button type="button" class="mini-btn accent" id="btn-run-planner">PLAN</button>
-              <button type="button" class="mini-btn cyan-btn" id="btn-verify-gaps">CHECK 09:15 GAP</button>
-            </div>
-          </div>
-          <div class="mono-id global-cues-bar" id="wl-global-cues">Global Cues: Syncing GIFT Nifty / S&amp;P / Crude / USDINR...</div>
-          <div class="scanner-table-wrap">
-            <table class="scanner-table">
-              <thead>
-                <tr>
-                  <th>RANK / STOCK</th>
-                  <th>BIAS</th>
-                  <th>ENTRY ZONE</th>
-                  <th class="num">SL ₹</th>
-                  <th class="num">T1 / T2</th>
-                  <th class="num">R:R · QTY</th>
-                  <th class="num">CONF</th>
-                  <th>09:15 GAP</th>
-                </tr>
-              </thead>
-              <tbody id="watchlist-tbody">
-                <tr><td colspan="8" class="pos-empty">Loading Next-Day Planner setups...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="card desk-scanner-card">
-          <div class="card-head">
-            <span class="card-title">ALL-NSE CASH SCANNER (SMALL · MID · LARGE · NEW)</span>
-            <div class="desk-head-actions">
-              <span class="mono-id" id="scanner-ts">SYNCING...</span>
-              <button type="button" class="mini-btn" id="btn-refresh-scanner">REFRESH</button>
-            </div>
-          </div>
-
-          <div class="scanner-toolbar">
-            <div class="filter-pills" id="scanner-filters">
-              <button type="button" class="f-pill active" data-filter="ALL">PRIORITY</button>
-              <button type="button" class="f-pill" data-filter="UNDER250">UNDER ₹250</button>
-              <button type="button" class="f-pill" data-filter="UNDER500">UNDER ₹500</button>
-              <button type="button" class="f-pill" data-filter="UPCOMING">UPCOMING</button>
-              <button type="button" class="f-pill" data-filter="GAINERS">GAINERS</button>
-            </div>
-            <div class="lookup-box">
-              <input type="text" id="input-lookup-sym" placeholder="NSE Symbol (e.g. HAL)" maxlength="16" />
-              <button type="button" class="mini-btn cyan-btn" id="btn-lookup-sym">LOOKUP</button>
-            </div>
-          </div>
-
-          <div class="scanner-table-wrap">
-            <table class="scanner-table">
-              <thead>
-                <tr>
-                  <th>STOCK</th>
-                  <th class="num">LTP ₹</th>
-                  <th class="num">% CHG</th>
-                  <th class="num">RELVOL</th>
-                  <th class="num">EXP HIGH</th>
-                  <th class="num">SL ₹</th>
-                  <th>SETUP</th>
-                  <th class="act">LOAD</th>
-                </tr>
-              </thead>
-              <tbody id="scanner-tbody">
-                <tr><td colspan="8" class="pos-empty">Syncing yfinance NSE cash equities...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
+    <footer class="dx-drawer-foot">
+      <div class="dx-foot-controls">
+        <button type="button" class="dx-foot-toggle" id="drw-mode-toggle">Mode: Beginner</button>
+        <button type="button" class="dx-foot-toggle" id="drw-theme-toggle">Theme: Dark</button>
       </div>
-
-      <!-- CENTER COLUMN: SELECTED STOCK HUD + PAPER ORDER TERMINAL + OPEN POSITIONS -->
-      <div class="desk-col desk-center">
-        <section class="card desk-stock-hud">
-          <div class="card-head">
-            <span class="card-title" id="ord-hud-sym">SELECT A STOCK TO INSPECT</span>
-            <span class="badge badge-cyan" id="ord-hud-setup">—</span>
-          </div>
-          <div class="stock-hud-top">
-            <div class="sh-price-blk">
-              <span class="sh-ltp" id="ord-hud-ltp">—</span>
-              <span class="sh-chg" id="ord-hud-chg">—</span>
-            </div>
-            <div class="sh-range-blk">
-              <div class="sh-range-labels">
-                <span id="ord-hud-low">LOW —</span>
-                <span class="amber" id="ord-hud-exphi">EXP HI —</span>
-              </div>
-              <div class="range-bar-track">
-                <div class="range-bar-fill" id="ord-hud-rangebar" style="width: 0%"></div>
-              </div>
-            </div>
-          </div>
-          <div class="stock-hud-metrics">
-            <div><span class="sub-k">OPEN</span><span class="sub-v" id="ord-hud-open">—</span></div>
-            <div><span class="sub-k">R1</span><span class="sub-v cyan" id="ord-hud-r1">—</span></div>
-            <div><span class="sub-k">S1</span><span class="sub-v" id="ord-hud-s1">—</span></div>
-            <div><span class="sub-k">ATR14</span><span class="sub-v amber" id="ord-hud-atr">—</span></div>
-            <div><span class="sub-k">RSI14</span><span class="sub-v green" id="ord-hud-rsi">—</span></div>
-            <div><span class="sub-k">RELVOL</span><span class="sub-v cyan" id="ord-hud-vol">—</span></div>
-          </div>
-        </section>
-
-        <section class="card desk-order-ticket">
-          <div class="card-head">
-            <span class="card-title">RISK &amp; POSITION SIZING VALIDATOR</span>
-            <div class="desk-head-actions">
-              <span class="badge badge-cyan" id="ord-mode-badge">DECISION SUPPORT</span>
-              <span class="mono-id" id="ord-avail-margin">CAPITAL: ₹1,00,000</span>
-            </div>
-          </div>
-
-          <div class="live-disabled-note" id="ord-live-note">
-            Live Risk Agent sizing &amp; cost validation against real NSE prices. No auto-execution.
-          </div>
-
-          <div class="side-toggle">
-            <button type="button" class="side-btn buy active" id="btn-side-buy">LONG SETUP</button>
-            <button type="button" class="side-btn sell" id="btn-side-sell">SHORT SETUP</button>
-          </div>
-
-          <div class="order-form-grid">
-            <div class="form-field">
-              <label for="ord-symbol">SYMBOL (NSE CASH)</label>
-              <input type="text" id="ord-symbol" value="RELIANCE" />
-            </div>
-            <div class="form-field">
-              <label for="ord-exec-mode">SEGMENT</label>
-              <select id="ord-exec-mode">
-                <option value="DECISION_SUPPORT" selected>NSE CASH EQ (1X)</option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label for="ord-type">SETUP TYPE</label>
-              <select id="ord-type">
-                <option value="MARKET" selected>SPOT ENTRY</option>
-                <option value="LIMIT">PULLBACK LIMIT</option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label for="ord-qty">QUANTITY (SHARES)</label>
-              <input type="number" id="ord-qty" value="10" min="1" step="1" />
-            </div>
-            <div class="form-field">
-              <label for="ord-price">ENTRY PRICE ₹</label>
-              <input type="number" id="ord-price" value="0" step="0.05" />
-            </div>
-            <div class="form-field">
-              <label for="ord-sl">STOP LOSS ₹</label>
-              <input type="number" id="ord-sl" value="0" step="0.05" />
-            </div>
-            <div class="form-field">
-              <label for="ord-tgt">TARGET 1 ₹</label>
-              <input type="number" id="ord-tgt" value="0" step="0.05" />
-            </div>
-            <div class="form-field">
-              <label>SAFE 1% RISK SIZING</label>
-              <button type="button" class="q-chip" id="btn-auto-size">AUTO 1% QTY</button>
-            </div>
-          </div>
-
-          <div class="order-preview-bar">
-            <span>CASH REQ: <strong id="ord-req-margin" class="cyan">—</strong></span>
-            <span>BROK+TAX: <strong id="ord-est-fees">—</strong></span>
-            <span>RISK ₹: <strong id="ord-max-risk" class="red">—</strong></span>
-            <span>R:R <strong id="ord-rr" class="green">—</strong></span>
-          </div>
-
-          <button type="button" class="place-order-btn buy" id="btn-submit-order">VALIDATE LONG WITH RISK AGENT</button>
-          <div class="order-toast" id="order-toast"></div>
-        </section>
-
-        <section class="card desk-positions-card">
-          <div class="card-head">
-            <span class="card-title">KEY SMC LEVELS &amp; TRAILING SL RULES</span>
-            <div class="desk-head-actions">
-              <span class="mono-id" id="pos-total-mtm">ATR TRAIL: ACTIVE</span>
-            </div>
-          </div>
-          <div class="positions-list" id="positions-list">
-            <div class="pos-empty">Select a stock to inspect key levels &amp; trailing stop rules.</div>
-          </div>
-        </section>
+      <div class="dx-source-dots" id="drw-source-dots" aria-label="Data source status">
+        <span class="dx-src-dot"><i id="dot-yf"></i>YF</span>
+        <span class="dx-src-dot"><i id="dot-rss"></i>RSS</span>
+        <span class="dx-src-dot"><i id="dot-nse"></i>NSE/BSE</span>
       </div>
-
-      <!-- RIGHT COLUMN: CONTINUOUS NEWS AGENT (RSS + NSE/BSE ANNOUNCEMENTS) -->
-      <div class="desk-col desk-right">
-        <section class="card desk-news-card">
-          <div class="card-head">
-            <span class="card-title">NEWS AGENT (24X7 RSS + NSE/BSE)</span>
-            <button type="button" class="mini-btn" id="btn-refresh-news">SYNC</button>
-          </div>
-          <div class="news-filters" id="news-filters">
-            <button type="button" class="f-pill active" data-news="ALL">ALL</button>
-            <button type="button" class="f-pill" data-news="BULLISH">BULLISH</button>
-            <button type="button" class="f-pill" data-news="BEARISH">BEARISH</button>
-            <button type="button" class="f-pill" data-news="MACRO">MACRO</button>
-          </div>
-          <div class="lookup-box full-w">
-            <input type="search" id="news-filter-input" placeholder="Filter ticker, event (earnings, order_win, SEBI)..." />
-          </div>
-          <div class="news-list" id="live-news-list">
-            <div class="pos-empty">Loading ET Markets, Moneycontrol, LiveMint, BS &amp; NSE/BSE...</div>
-          </div>
-        </section>
-      </div>
-    </main>
-
-    <!-- ═══════════════ VIEW 4: BACKTEST SCOREBOARD · SIGNAL JOURNAL · ALERTS · AGENT LOGS ═══════════════ -->
-    <main class="grid-journal hidden" id="view-journal">
-      <div class="journal-col">
-        <section class="card journal-bt-card">
-          <div class="card-head">
-            <span class="card-title">STRATEGY SCOREBOARD (6–12M 5M/HYBRID · AUTO-DISABLE)</span>
-            <button type="button" class="mini-btn accent" id="btn-run-backtest">RUN 6–12M BACKTEST</button>
-          </div>
-          <div class="scanner-table-wrap">
-            <table class="scanner-table">
-              <thead>
-                <tr>
-                  <th>STRATEGY</th>
-                  <th class="num">TRADES</th>
-                  <th class="num">WIN %</th>
-                  <th class="num">AVG R</th>
-                  <th class="num">MAX DD</th>
-                  <th>DATA WINDOW</th>
-                  <th>STATUS</th>
-                </tr>
-              </thead>
-              <tbody id="scoreboard-tbody">
-                <tr><td colspan="7" class="pos-empty">Click Run Backtest to evaluate strategies.</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="card-subbar">PER-AGENT JOURNAL ACCURACY</div>
-          <div class="accuracy-grid" id="agent-accuracy-grid"></div>
-        </section>
-
-        <section class="card journal-sig-card">
-          <div class="card-head">
-            <span class="card-title">DECISION SIGNAL JOURNAL</span>
-            <span class="mono-id" id="jr-count">0 SIGNALS</span>
-          </div>
-          <div class="scanner-table-wrap">
-            <table class="scanner-table">
-              <thead>
-                <tr>
-                  <th>STOCK</th>
-                  <th>STRATEGY</th>
-                  <th>DIR</th>
-                  <th>ENTRY / SL / T1</th>
-                  <th class="num">R:R · CONF</th>
-                  <th>OUTCOME / R</th>
-                </tr>
-              </thead>
-              <tbody id="journal-tbody">
-                <tr><td colspan="6" class="pos-empty">No confluence signals recorded yet.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-
-      <div class="journal-col">
-        <section class="card journal-alerts-card">
-          <div class="card-head">
-            <span class="card-title">IPHONE NTFY APP · TELEGRAM ALERTS</span>
-            <span class="badge badge-cyan">SQLITE LOGGED</span>
-          </div>
-          <form id="alert-test-form" class="alert-form">
-            <select id="alert-channel" aria-label="Alert Channel">
-              <option value="ALL" selected>iPhone ntfy App + Telegram</option>
-              <option value="NTFY">iPhone ntfy App Only</option>
-              <option value="TELEGRAM">Telegram Only</option>
-            </select>
-            <input type="text" id="alert-msg" value="NSE Cash Assistant: Alert test from multi-agent cockpit." />
-            <button type="submit" class="mini-btn cyan-btn">SEND ALERT</button>
-            <button type="button" id="btn-tg-pulse-now" class="mini-btn accent">PUSH 5M ALERTS</button>
-            <button type="button" id="btn-tg-auto-toggle" class="mini-btn">AUTO 5M TG+NTFY: ON</button>
-          </form>
-          <div class="mono-id hint-line" id="alert-channel-hint">Set NTFY_TOPIC (iPhone ntfy app) &amp; TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in .env.</div>
-          <div class="alert-log-list" id="alerts-list">
-            <div class="pos-empty">No iPhone ntfy / Telegram alerts sent yet.</div>
-          </div>
-        </section>
-
-        <section class="card journal-logs-card">
-          <div class="card-head">
-            <span class="card-title">8-AGENT AUDIT LOG CONSOLE</span>
-            <select id="log-agent-filter" class="mini-select" aria-label="Filter Full Logs">
-              <option value="">All 8 Agents</option>
-              <option value="news_agent">1. News Agent</option>
-              <option value="planner_agent">2. Planner Agent</option>
-              <option value="technical_agent">3. Technical Agent</option>
-              <option value="pattern_agent">4. Pattern Agent</option>
-              <option value="smc_agent">5. SMC Agent</option>
-              <option value="risk_agent">6. Risk Agent</option>
-              <option value="confluence_agent">7. Confluence Agent</option>
-              <option value="backtest_agent">8. Backtest Agent</option>
-            </select>
-          </div>
-          <div class="scanner-table-wrap">
-            <table class="scanner-table">
-              <thead>
-                <tr>
-                  <th>TIME (IST)</th>
-                  <th>AGENT</th>
-                  <th>SYMBOL</th>
-                  <th>BIAS</th>
-                  <th class="num">CONF</th>
-                  <th>SUMMARY</th>
-                </tr>
-              </thead>
-              <tbody id="logs-tbody">
-                <tr><td colspan="6" class="pos-empty">Loading agent execution logs...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-    </main>
-
-    <!-- ═══════════════════════════════════════════════════════════════════════
-         VIEW 5: AGENTS DIRECTORY & LIVE INSPECTOR (WHAT EACH AGENT IS DOING)
-         ═══════════════════════════════════════════════════════════════════════ -->
-    <main id="view-agents" class="grid-agents hidden">
-      <section class="card agents-list-card">
-        <div class="card-head">
-          <span class="card-title">AGENTS · LIVE PIPELINE DIRECTORY</span>
-          <span class="badge badge-cyan" id="agents-dir-count">9 AGENTS</span>
-        </div>
-        <div class="agents-dir-list" id="agents-dir-list">
-          <div class="skeleton-line"></div>
-          <div class="skeleton-line"></div>
-        </div>
-      </section>
-
-      <section class="card agents-inspector-card">
-        <div class="card-head wrap-head">
-          <span class="card-title" id="ag-insp-title">SELECT AN AGENT</span>
-          <span class="badge badge-cyan" id="ag-insp-state">—</span>
-        </div>
-        <div class="ag-insp-body">
-          <div class="ag-insp-meta" id="ag-insp-meta">Click any agent card on the left to see its live inputs, outputs, and current activity.</div>
-
-          <div class="ag-doing-box">
-            <div class="sub-k">CURRENTLY DOING RIGHT NOW</div>
-            <div class="ag-doing-txt" id="ag-insp-doing">—</div>
-          </div>
-
-          <div class="ag-io-grid">
-            <div class="ag-io-panel">
-              <div class="sub-k">LIVE INPUTS</div>
-              <div class="ag-kv-list" id="ag-insp-inputs"></div>
-            </div>
-            <div class="ag-io-panel">
-              <div class="sub-k">LIVE OUTPUTS</div>
-              <div class="ag-kv-list" id="ag-insp-outputs"></div>
-            </div>
-          </div>
-
-          <div class="ag-action-bar">
-            <button type="button" id="btn-ag-run-action" class="mini-btn cyan-btn">RUN AGENT ACTION</button>
-            <span class="mono-id" id="ag-insp-action-note"></span>
-          </div>
-
-          <div class="card-subbar"><span>AGENT EXECUTION TRACE LOGS</span><span class="mono-id" id="ag-insp-log-count">0 EVENTS</span></div>
-          <div class="table-wrap ag-logs-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>TIME IST</th>
-                  <th>SYMBOL</th>
-                  <th>VERDICT</th>
-                  <th class="num">CONF</th>
-                  <th>SUMMARY</th>
-                </tr>
-              </thead>
-              <tbody id="ag-insp-logs-tbody">
-                <tr><td colspan="5" class="pos-empty">Select an agent to view its logs.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <!-- ═══════════════ AGENT STATUS STRIP (ALL 8 AGENTS) ═══════════════ -->
-    <div class="agent-status-strip" id="agent-status-strip" aria-label="8-Agent Live Runtime Status"></div>
-
-    <!-- ═══════════════ FOOTER (MANDATORY DISCLAIMER) ═══════════════ -->
-    <footer class="bottom-bar">
-      <span>NSE CASH-SEGMENT INTRADAY ASSISTANT (NO F&amp;O) · YFINANCE + PUBLIC SCRAPE + RSS</span>
-      <span id="ftr-pnl">REAL NSE CASH FEED · YFINANCE + RSS + NSE/BSE</span>
-      <span>Decision-support only. Not financial advice.</span>
+      <div class="dx-muted-sm" id="drw-version"></div>
     </footer>
+  </aside>
+
+  <!-- ═══════════════ SHELL BODY (OPTIONAL >=1200PX RAIL + ACTIVE ROUTE) ═══════════════ -->
+  <div class="dx-shell">
+    <aside class="dx-rail" id="dx-desktop-rail" aria-label="Quick desktop navigation">
+      <button type="button" class="dx-rail-expand" id="btn-rail-expand" aria-label="Toggle compact labels" title="Toggle labels">⇥</button>
+      <div class="dx-rail-links" id="dx-rail-links"></div>
+    </aside>
+
+    <div class="dx-main-col">
+      <!-- Dynamic Status / Cold-Start / Market-Closed / Error Banners -->
+      <div id="dx-banners" class="dx-banners" aria-live="polite"></div>
+
+      <!-- Single Active Route Mount (only current view mounted) -->
+      <main id="app-route-mount" class="dx-route-mount" tabindex="-1"></main>
+
+      <!-- Slim Mandatory Disclaimer Footer -->
+      <footer class="dx-footer">
+        <span>Educational decision-support tool. Not investment advice. Trading in securities involves risk of loss.</span>
+        <a href="#/about" class="dx-link">Risk Disclosure &amp; Glossary</a>
+      </footer>
+    </div>
   </div>
 
-  <!-- ═══════════════ AI INTRADAY ASSISTANT DRAWER (IPHONE + DESKTOP) ═══════════════ -->
-  <div id="ai-drawer-overlay" class="ai-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="ai-drawer-title">
-    <section class="ai-drawer">
-      <header class="ai-header">
-        <div class="ai-title-wrap">
-          <span class="ai-title" id="ai-drawer-title">NSE AI TRADING ASSISTANT</span>
-          <span class="badge badge-cyan" id="ai-engine-badge">READY</span>
-        </div>
-        <div class="ai-header-inputs">
-          <label class="ai-num-lbl">CAP ₹ <input type="number" id="ai-capital-input" value="10000" min="1000" step="500" aria-label="Trading Capital in INR" /></label>
-          <label class="ai-num-lbl">MAX ₹ <input type="number" id="ai-max-price" value="500" min="20" step="50" aria-label="Maximum Stock Price in INR" /></label>
-          <button type="button" id="btn-ai-close" class="mini-btn" aria-label="Close AI Assistant">CLOSE</button>
-        </div>
-      </header>
+  <!-- ═══════════════ MOBILE BOTTOM NAV BAR (5 CORE ITEMS) ═══════════════ -->
+  <nav class="dx-mob-bar" aria-label="Mobile quick navigation">
+    <a href="#/home" class="dx-mob-item" data-route-id="home"><span class="dx-mob-ico">◆</span><span>Home</span></a>
+    <a href="#/signals" class="dx-mob-item" data-route-id="signals"><span class="dx-mob-ico">⚡</span><span>Signals</span></a>
+    <a href="#/pro-chart" class="dx-mob-item" data-route-id="pro-chart"><span class="dx-mob-ico">📈</span><span>Chart</span></a>
+    <a href="#/planner" class="dx-mob-item" data-route-id="planner"><span class="dx-mob-ico">⚑</span><span>Planner</span></a>
+    <button type="button" class="dx-mob-item" id="mob-btn-more" aria-label="Open all sections"><span class="dx-mob-ico">☰</span><span>More</span></button>
+  </nav>
 
-      <div class="ai-toolbar">
-        <div class="ai-quick-btns">
-          <button type="button" id="btn-ai-0910" class="mini-btn cyan-btn">09:10 PICKS</button>
-          <button type="button" id="btn-ai-0924" class="mini-btn">9:24AM 10K BUY?</button>
-          <button type="button" id="btn-ai-more" class="mini-btn">MORE INFO</button>
-          <button type="button" id="btn-ai-push-iphone" class="mini-btn accent">PUSH IPHONE</button>
+  <!-- ═══════════════ FLOATING AI ASSISTANT FAB + BOTTOM SHEET ═══════════════ -->
+  <button type="button" class="dx-ai-fab" id="btn-ai-fab" aria-label="Open AI Trading Assistant">
+    <span>✦ Ask AI</span>
+  </button>
+
+  <div id="dx-ai-sheet-overlay" class="dx-sheet-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="dx-ai-title">
+    <section class="dx-sheet dx-ai-sheet">
+      <div class="dx-sheet-head">
+        <div>
+          <span class="dx-badge gold">AI ASSISTANT</span>
+          <h2 id="dx-ai-title">DHANVIX Intraday Assistant</h2>
         </div>
-        <span class="mono-id" id="ai-window-status">Sorted ascending &le; ₹500 · Minimal mode</span>
+        <button type="button" class="dx-icon-btn" id="btn-ai-sheet-close" aria-label="Close AI Assistant">✕</button>
       </div>
 
-      <div class="ai-picks-strip" id="ai-picks-strip">
-        <div class="skeleton-line"></div>
+      <div class="dx-chip-row" aria-label="Quick questions">
+        <button type="button" class="dx-pill" data-fab-q="Top picks for ₹10k">Top picks for ₹10k</button>
+        <button type="button" class="dx-pill" data-fab-q="Explain this setup">Explain this setup</button>
+        <button type="button" class="dx-pill" id="btn-fab-why-rejected">Why rejected by Risk?</button>
+        <button type="button" class="dx-pill" data-fab-q="more info">More info</button>
       </div>
 
-      <div class="ai-chat-feed" id="ai-chat-feed" aria-live="polite">
-        <div class="ai-msg bot">
-          <div class="ai-msg-meta">ASSISTANT · READY</div>
-          <div class="ai-msg-body">Ask e.g. "now it is 9:24 am and 10k capital which stock to buy for intraday entry and target sl". Default replies stay minimal; ask "more info" for full Technical + SMC + News breakdown.</div>
-        </div>
+      <div class="dx-chat-box" id="fab-ai-feed">
+        <div class="dx-chat-msg bot"><strong>DHANVIX AI:</strong> Ask for today's top setups under ₹500, entry/SL/targets, or risk veto explanations. Replies stay concise unless you tap More info.</div>
       </div>
 
-      <form id="ai-chat-form" class="ai-footer">
-        <input type="text" id="ai-question-input" placeholder="Ask anything: 'buy IRCTC 20k?', 'latest news', 'compare SUZLON IDEA', '9:24am 10k', 'more info'..." autocomplete="off" />
-        <button type="submit" id="btn-ai-send" class="mini-btn cyan-btn">ASK AI</button>
+      <form class="dx-chat-form" id="fab-ai-form">
+        <input type="text" id="fab-ai-in" placeholder="Ask DHANVIX AI..." autocomplete="off"/>
+        <button type="submit" class="dx-btn-gold" id="fab-ai-send">Ask AI</button>
       </form>
     </section>
   </div>
 
-  <!-- ═══════════════ MOBILE BOTTOM NAVIGATION BAR ═══════════════ -->
-  <nav class="mobile-bottom-nav" id="mobile-nav" aria-label="Mobile View Switcher">
-    <button type="button" class="mob-btn active" data-view="cockpit">3D</button>
-    <button type="button" class="mob-btn" data-view="signals">SIGNALS</button>
-    <button type="button" class="mob-btn" data-view="chart">SMC</button>
-    <button type="button" class="mob-btn" data-view="prochart">PRO</button>
-    <button type="button" class="mob-btn" data-view="desk">DESK</button>
-    <button type="button" class="mob-btn" data-view="journal">JOURNAL</button>
-    <button type="button" class="mob-btn" data-view="agents">AGENTS</button>
-  </nav>
+  <!-- ═══════════════ SHARED MODALS, DETAIL SHEET, TOOLTIP POPOVER, TOASTS ═══════════════ -->
+  <div id="dx-detail-overlay" class="dx-sheet-overlay hidden" role="dialog" aria-modal="true" aria-label="Setup detail breakdown">
+    <section class="dx-sheet" id="dx-detail-body"></section>
+  </div>
 
-  <script type="module" src="/app.js?v=cyber16"></script>
+  <div id="dx-onboard-overlay" class="dx-sheet-overlay hidden" role="dialog" aria-modal="true" aria-label="Welcome onboarding">
+    <section class="dx-modal" id="dx-onboard-body"></section>
+  </div>
+
+  <div id="dx-tooltip-pop" class="dx-tooltip-pop hidden" role="tooltip"></div>
+  <div id="dx-toast-stack" class="dx-toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="/app.js?v=dhanvix25"></script>
 </body>
 </html>

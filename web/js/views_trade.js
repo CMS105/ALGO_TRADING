@@ -1,0 +1,814 @@
+/**
+ * web/js/views_trade.js
+ * Lazy view renderers for TRADE section:
+ *   #/home (default), #/signals, #/pro-chart, #/smc-chart, #/technical, #/cockpit-3d
+ */
+
+import {
+  esc, fmtINR, fmtCompactINR, fmtPct, infoTip, buildPlainEnglishWhy,
+} from "/js/branding.js";
+import { openSetupDetailSheet, showToast, safeRenderWidget } from "/js/ui.js";
+
+function skelCards(n = 3) {
+  return Array.from({ length: n }, () => `
+    <div class="dx-card dx-skel-card" aria-busy="true">
+      <div class="dx-skel dx-skel-sm"></div>
+      <div class="dx-skel dx-skel-lg"></div>
+      <div class="dx-skel dx-skel-md"></div>
+      <div class="dx-skel dx-skel-md"></div>
+    </div>`).join("");
+}
+
+function formatExitCountdown(hhmmStr) {
+  const now = new Date();
+  const istMs = now.getTime() + (330 + now.getTimezoneOffset()) * 60000;
+  const ist = new Date(istMs);
+  const minsNow = ist.getHours() * 60 + ist.getMinutes();
+  const exitMins = 15 * 60 + 10;
+  if (minsNow < 9 * 60 + 15 || minsNow > 15 * 60 + 30 || ist.getDay() === 0 || ist.getDay() === 6) {
+    return "15:10 IST (Next Session)";
+  }
+  const rem = exitMins - minsNow;
+  if (rem <= 0) return "EXIT NOW (15:10 Passed)";
+  const h = Math.floor(rem / 60);
+  const m = rem % 60;
+  return h > 0 ? `${h}h ${m}m to 15:10 IST` : `${m}m to 15:10 IST`;
+}
+
+function stockQuickBar(state) {
+  const picks = (state?.trending_picks || []).slice(0, 6);
+  const active = state?.active_symbol || "RELIANCE";
+  const syms = picks.length ? picks.map((p) => p.symbol) : ["RELIANCE", "TCS", "HDFCBANK", "SUZLON", "IDEA"];
+  if (!syms.includes(active)) syms.unshift(active);
+  return `
+    <div class="dx-stock-strip" role="group" aria-label="Switch analyzed stock">
+      ${syms.map((s) => `<button type="button" class="dx-pill ${s === active ? "active" : ""}" data-switch-sym="${esc(s)}">${esc(s)}</button>`).join("")}
+      <form class="dx-inline-search" id="dx-quick-sym-form">
+        <input type="text" id="dx-quick-sym-in" placeholder="Any NSE symbol (e.g. HAL)" maxlength="18" aria-label="Search NSE stock symbol"/>
+        <button type="submit" class="dx-btn-outline dx-btn-sm">Load</button>
+      </form>
+    </div>`;
+}
+
+function bindStockQuickBar(root, store, onDone) {
+  root.querySelectorAll("[data-switch-sym]").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const sym = b.dataset.switchSym;
+      showToast(`Loading ${sym}...`, "gold");
+      await store.analyzeSymbol(sym);
+      if (onDone) onDone();
+    });
+  });
+  const form = root.querySelector("#dx-quick-sym-form");
+  form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const sym = (root.querySelector("#dx-quick-sym-in")?.value || "").trim().toUpperCase();
+    if (!sym) return;
+    showToast(`Fetching live NSE data for ${sym}...`, "gold");
+    const res = await store.lookupStock(sym);
+    if (!res.ok) showToast(res.error || `Symbol ${sym} unavailable`, "neg");
+    else if (onDone) onDone();
+  });
+}
+
+/* ═══════════════ ROUTE 1: HOME / TOP PICKS ═══════════════ */
+export function mountHome(mountEl, store, router) {
+  const render = () => safeRenderWidget(mountEl, () => {
+    const st = store.state;
+    const loading = store.loading && !st;
+    const rb = st?.risk_banner || {};
+    const dr = st?.daily_risk || {};
+    const cap = Number(dr.capital_inr || 100000);
+    const lev = store.getActiveLeverage();
+    const isPro = store.prefs.mode === "pro";
+    const statusMap = {
+      ACTIVE_INTRADAY: { label: "NSE OPEN", cls: "pos" },
+      OPENING_5M_BLOCK: { label: "PRE-OPEN WAIT", cls: "gold" },
+      POST_1445_BLOCK: { label: "LATE BLOCK", cls: "gold" },
+      FORCE_EXIT_1510: { label: "EXIT WINDOW", cls: "neg" },
+      DAILY_LOSS_LOCKED: { label: "DAILY LOCKED", cls: "neg" },
+      MARKET_CLOSED: { label: "MARKET CLOSED", cls: "neutral" },
+    };
+    const mInfo = statusMap[rb.window_status] || { label: "MARKET CLOSED", cls: "neutral" };
+
+    // Choose Top 3 candidate setups sorted cleanly by AI + Confidence score
+    let picks = (st?.trending_picks || []).slice(0, 3);
+    if (!picks.length && st?.watchlist?.items?.length) {
+      picks = st.watchlist.items.slice(0, 3).map((w) => ({
+        symbol: w.symbol,
+        sector: w.sector,
+        ltp: w.entry_zone_high,
+        direction: w.bias,
+        entry: w.entry_zone_high,
+        sl: w.stop_loss,
+        t1: w.target_1,
+        t2: w.target_2,
+        rr: w.risk_reward,
+        confidence: w.confidence,
+        setup: w.gap_status || "PLANNER",
+      }));
+    }
+
+    const cues = st?.watchlist?.global_cues || {};
+    const nifty = cues.NIFTY_50 || {};
+    const vix = cues.INDIA_VIX || {};
+    const newsTop = (st?.news || []).slice(0, 3);
+
+    mountEl.innerHTML = `
+      <div class="dx-page-head">
+        <div>
+          <h1 class="dx-h1">Today's Top Setups</h1>
+          <p class="dx-sub">Curated NSE cash-equity intraday ideas screened across all listed stocks.</p>
+        </div>
+        <div class="dx-head-meta">
+          <span class="dx-muted-sm">Updated ${esc(st?.updated_ist || store.cachedAtIst || "—")}</span>
+          <button type="button" class="dx-btn-outline dx-btn-sm" id="home-refresh-btn">↻ Refresh</button>
+        </div>
+      </div>
+
+      <!-- Compact Hero Status Strip (Strict 4 Metrics Only) -->
+      <section class="dx-status-strip" aria-label="Session status summary">
+        <div class="dx-ss-item">
+          <span class="dx-k">Market Status</span>
+          <span class="dx-badge ${mInfo.cls}">${mInfo.label}</span>
+        </div>
+        <div class="dx-ss-item">
+          <span class="dx-k">Signals Today</span>
+          <strong class="dx-v">${rb.trades_today ?? 0} / ${rb.max_trades_per_day ?? 3}</strong>
+        </div>
+        <div class="dx-ss-item">
+          <span class="dx-k">Daily P&amp;L vs Cap</span>
+          <strong class="dx-v ${(rb.daily_realized_pnl_inr ?? 0) >= 0 ? "pos" : "neg"}">${fmtCompactINR(rb.daily_realized_pnl_inr ?? 0)} <span class="dx-muted-sm">/ ${fmtCompactINR(rb.daily_loss_cap_inr ?? -2500)}</span></strong>
+        </div>
+        <div class="dx-ss-item">
+          <span class="dx-k">Exit Guard</span>
+          <strong class="dx-v gold">${formatExitCountdown(st?.updated_ist)}</strong>
+        </div>
+      </section>
+
+      <!-- Top 3 Setup Cards -->
+      <section class="dx-top3-grid" aria-label="Top 3 Setups">
+        ${loading ? skelCards(3) : picks.length ? picks.map((p, i) => {
+          const dir = String(p.direction || "LONG").toUpperCase();
+          const dirCls = dir === "SHORT" || dir === "SELL" ? "neg" : "pos";
+          const entry = Number(p.entry || p.ltp || 0);
+          const sl = Number(p.sl || 0);
+          const t1 = Number(p.t1 || 0);
+          const riskPerSh = Math.max(0.05, Math.abs(entry - sl));
+          const safeQty = Math.max(1, Math.min(Math.floor((cap * lev) / Math.max(1, entry)), Math.floor((cap * 0.01) / riskPerSh)));
+          const why = buildPlainEnglishWhy(p);
+          return `
+            <article class="dx-card dx-setup-card" data-pick-idx="${i}" tabindex="0" role="button" aria-label="Inspect ${esc(p.symbol)} setup details">
+              <div class="dx-sc-head">
+                <div>
+                  <span class="dx-rank-chip">#${i + 1}</span>
+                  <strong class="dx-sc-sym">${esc(p.symbol)}</strong>
+                  <span class="dx-sc-ltp">${fmtINR(p.ltp || entry)}</span>
+                </div>
+                <span class="dx-badge ${dirCls}">${esc(dir)}</span>
+              </div>
+              <div class="dx-sc-nums">
+                <div><span class="dx-k">Entry</span><strong>${fmtINR(entry)}</strong></div>
+                <div><span class="dx-k">Stop Loss</span><strong class="neg">${fmtINR(sl)}</strong></div>
+                <div><span class="dx-k">Target 1</span><strong class="pos">${fmtINR(t1)}</strong></div>
+              </div>
+              <div class="dx-sc-meta">
+                <span>R:R <strong>1:${p.rr || 2}</strong> ${infoTip("R:R")}</span>
+                <span>Qty (${lev}X): <strong class="gold">${safeQty} sh</strong></span>
+                <span>Conf: <strong>${p.confidence || 65}%</strong></span>
+              </div>
+              ${isPro && p.ml_prob ? `<div class="dx-muted-sm">5m AI/ML: ${esc(p.ml_direction || "")} ${p.ml_prob}% (${esc(p.ml_regime || "")})</div>` : ""}
+              <p class="dx-sc-why">${esc(why)}</p>
+              <div class="dx-sc-actions">
+                <button type="button" class="dx-btn-gold dx-btn-sm" data-val-idx="${i}">Validate setup</button>
+                <button type="button" class="dx-btn-outline dx-btn-sm" data-alert-idx="${i}">Send alert</button>
+              </div>
+            </article>`;
+        }).join("") : `
+          <div class="dx-card dx-empty-wide">
+            <h3>No setups meet R:R &ge; 1:2 right now</h3>
+            <p class="dx-muted-sm">Market conditions are being scanned across all NSE cash stocks. Try the All-NSE Scanner or Next-Day Planner.</p>
+            <div class="dx-row-gap">
+              <button type="button" class="dx-btn-gold" id="empty-go-scanner">Open All-NSE Scanner</button>
+              <button type="button" class="dx-btn-outline" id="empty-run-plan">Run Planner</button>
+            </div>
+          </div>`}
+      </section>
+
+      <!-- Market Pulse + Latest 3 News Headlines -->
+      <div class="dx-home-bottom">
+        <section class="dx-card">
+          <div class="dx-card-head">
+            <h2>Market Pulse</h2>
+            <a href="#/heatmap" class="dx-link">Heatmap →</a>
+          </div>
+          <p class="dx-pulse-line">
+            ${nifty.value ? `NIFTY 50: <strong>${Number(nifty.value).toLocaleString("en-IN")}</strong> (<span class="${nifty.pct >= 0 ? "pos" : "neg"}">${fmtPct(nifty.pct)}</span>) · INDIA VIX: <strong>${vix.value ?? "—"}</strong> · Universe active: <strong>${(st?.scanner?.stocks || []).length} NSE stocks</strong>` : "Loading Nifty 50 & global macro cues..."}
+          </p>
+          <div class="dx-row-gap">
+            <a href="#/pro-chart" class="dx-btn-outline dx-btn-sm">Open Interactive Pro Chart</a>
+            <a href="#/risk-desk" class="dx-btn-ghost dx-btn-sm">Risk Desk (${lev}X · ${fmtCompactINR(cap)})</a>
+          </div>
+        </section>
+
+        <section class="dx-card">
+          <div class="dx-card-head">
+            <h2>Latest News Catalysts</h2>
+            <a href="#/news" class="dx-link">View all →</a>
+          </div>
+          ${newsTop.length ? `
+            <ul class="dx-news-preview">
+              ${newsTop.map((n) => `
+                <li>
+                  <span class="dx-badge ${n.sentiment === "BULLISH" ? "pos" : n.sentiment === "BEARISH" ? "neg" : "neutral"}">${esc(n.sentiment || "NEUTRAL")}</span>
+                  <span class="dx-np-title">${esc(n.title)}</span>
+                </li>`).join("")}
+            </ul>` : `<p class="dx-muted-sm">No recent headlines fetched yet. Visit News Agent to sync RSS &amp; NSE filings.</p>`}
+        </section>
+      </div>
+    `;
+
+    mountEl.querySelector("#home-refresh-btn")?.addEventListener("click", () => {
+      showToast("Refreshing live market state...", "gold");
+      store.fetchState();
+    });
+    mountEl.querySelector("#empty-go-scanner")?.addEventListener("click", () => router.navigate("scanner"));
+    mountEl.querySelector("#empty-run-plan")?.addEventListener("click", async () => {
+      await store.runPlanner();
+      showToast("Planner updated", "gold");
+    });
+
+    mountEl.querySelectorAll("[data-pick-idx]").forEach((card) => {
+      const i = Number(card.dataset.pickIdx);
+      const pick = picks[i];
+      card.addEventListener("click", (e) => {
+        if (e.target.closest("button")) return;
+        openSetupDetailSheet(pick, store, router);
+      });
+      card.addEventListener("keydown", (e) => {
+        if ((e.key === "Enter" || e.key === " ") && !e.target.closest("button")) {
+          e.preventDefault();
+          openSetupDetailSheet(pick, store, router);
+        }
+      });
+    });
+
+    mountEl.querySelectorAll("[data-val-idx]").forEach((b) => {
+      b.addEventListener("click", () => openSetupDetailSheet(picks[Number(b.dataset.valIdx)], store, router));
+    });
+    mountEl.querySelectorAll("[data-alert-idx]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const p = picks[Number(b.dataset.alertIdx)];
+        if (!p) return;
+        const msg = `${p.direction || "LONG"} ${p.symbol} @ ₹${p.entry} | SL ₹${p.sl} | T1 ₹${p.t1}`;
+        await store.sendAlert("ALL", p.symbol, msg, "high");
+        showToast(`Alert sent for ${p.symbol} via ntfy + Telegram`, "gold");
+      });
+    });
+  });
+
+  render();
+  const unsub = store.subscribe(render);
+  return { unmount: () => unsub() };
+}
+
+/* ═══════════════ ROUTE 2: SIGNALS (CONFLUENCE + TICKET) ═══════════════ */
+export function mountSignals(mountEl, store, router) {
+  let chartsMod = null;
+  const render = async () => safeRenderWidget(mountEl, async () => {
+    if (!chartsMod) chartsMod = await import("/charts.js");
+    const st = store.state;
+    const a = st?.analysis || {};
+    const d = a.decision || {};
+    const ind = a.indicators || {};
+    const sym = a.symbol || st?.active_symbol || "RELIANCE";
+    const isPro = store.prefs.mode === "pro";
+    const dir = d.signal_active ? d.direction : (d.candidate_direction || "WAIT");
+
+    mountEl.innerHTML = `
+      <div class="dx-page-head">
+        <div>
+          <h1 class="dx-h1">Live Signals &amp; Agreement ${infoTip("Confluence")}</h1>
+          <p class="dx-sub">Multi-agent intraday decision-support ticket for ${esc(sym)} (${esc(a.timeframe || "5m")}).</p>
+        </div>
+        <button type="button" class="dx-btn-outline dx-btn-sm" id="sig-to-chart">Open Pro Chart →</button>
+      </div>
+      ${stockQuickBar(st)}
+
+      <div class="dx-2col">
+        <section class="dx-card">
+          <div class="dx-card-head">
+            <h2>Signal Verdict · ${esc(sym)}</h2>
+            <span class="dx-badge ${d.signal_active ? (d.direction === "LONG" ? "pos" : "neg") : "gold"}">${d.signal_active ? `${d.direction} ACTIVE` : `WAIT (${d.agreeing_factors ?? 0}/6)`}</span>
+          </div>
+          <div class="dx-stat-grid">
+            <div class="dx-stat"><span class="dx-k">Entry Point</span><strong class="dx-v">${d.entry ? fmtINR(d.entry) : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Stop Loss</span><strong class="dx-v neg">${d.sl ? fmtINR(d.sl) : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Target 1 / 2</span><strong class="dx-v pos">${d.t1 ? `${fmtINR(d.t1)} / ${fmtINR(d.t2 || d.t1)}` : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Safe Qty (1% Risk)</span><strong class="dx-v gold">${d.qty_shares ? `${d.qty_shares} sh` : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">R:R Ratio ${infoTip("R:R")}</span><strong class="dx-v">${d.rr ? `1:${d.rr}` : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Confidence</span><strong class="dx-v">${a.confidence ?? 0}%</strong></div>
+          </div>
+          <div class="dx-why-box">
+            <div class="dx-label-sm">WHY AGENTS AGREED / DISAGREED</div>
+            <ul class="dx-bullets">${(a.reasons || ["Select or search an active NSE stock to evaluate confluence."]).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+          </div>
+          <div class="dx-row-gap">
+            <button type="button" class="dx-btn-gold" id="sig-btn-validate" ${d.entry ? "" : "disabled"}>Validate setup</button>
+            <button type="button" class="dx-btn-outline" id="sig-btn-alert" ${d.entry ? "" : "disabled"}>Send alert</button>
+          </div>
+        </section>
+
+        ${isPro ? `
+        <section class="dx-card">
+          <div class="dx-card-head">
+            <h2>6-Factor Agreement Matrix</h2>
+            <span class="dx-muted-sm">Costs: ${d.brokerage_taxes_inr != null ? `${fmtINR(d.brokerage_taxes_inr)} (${d.cost_pct_of_profit}%)` : "—"}</span>
+          </div>
+          <div class="dx-canvas-box sm"><canvas id="dx-sig-conf-canvas"></canvas></div>
+          <div class="dx-kv-strip">
+            <span>LTP <strong>${ind.ltp ? fmtINR(ind.ltp) : "—"}</strong></span>
+            <span>VWAP <strong>${ind.vwap ? fmtINR(ind.vwap) : "—"}</strong></span>
+            <span>RSI(14) <strong>${ind.rsi ?? "—"}</strong></span>
+            <span>MA20/200 Cross <strong>${esc(a.ma20_200?.cross_status || "NONE")}</strong></span>
+            <span>Phase <strong>${esc(a.market_phase?.expected_change || "—")}</strong></span>
+          </div>
+        </section>` : `
+        <section class="dx-card">
+          <div class="dx-card-head"><h2>Beginner Clarity Summary</h2></div>
+          <p class="dx-ob-copy">Beginner mode displays essential Entry, Stop-Loss, Targets, and safe 1% share quantity without noisy technical tables. Switch to <strong>Pro Mode</strong> in the drawer footer anytime to inspect the full 6-factor matrix.</p>
+          <div class="dx-stat-grid">
+            <div class="dx-stat"><span class="dx-k">Market Phase</span><strong class="dx-v">${esc(a.market_phase?.current_phase || "Monitoring")}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Phase Timing (IST)</span><strong class="dx-v gold">${esc(a.market_phase?.expected_time_ist || "Live")}</strong></div>
+          </div>
+        </section>`}
+      </div>
+    `;
+
+    bindStockQuickBar(mountEl, store);
+    mountEl.querySelector("#sig-to-chart")?.addEventListener("click", () => router.navigate("pro-chart"));
+    mountEl.querySelector("#sig-btn-validate")?.addEventListener("click", () => openSetupDetailSheet({ ...d, symbol: sym, ltp: ind.ltp }, store, router));
+    mountEl.querySelector("#sig-btn-alert")?.addEventListener("click", async () => {
+      await store.sendAlert("ALL", sym, `${dir} ${sym} @ ₹${d.entry} SL ₹${d.sl} T1 ₹${d.t1}`, "high");
+      showToast(`Signal alert dispatched for ${sym}`, "gold");
+    });
+
+    if (isPro) {
+      chartsMod.drawConfluenceBars(mountEl.querySelector("#dx-sig-conf-canvas"), d.factor_votes || {});
+    }
+  });
+
+  render();
+  const unsub = store.subscribe(render);
+  return { unmount: () => unsub() };
+}
+
+/* ═══════════════ ROUTE 3: PRO CHART (ZOOM/PAN/EXPAND + BOTTOM SHEET ON MOBILE) ═══════════════ */
+export function mountProChart(mountEl, store) {
+  let chartsMod = null;
+  let viewport = { count: 72, offsetRight: 0 };
+  let hoverIdx = -1;
+  let layout = { start: 0, count: 0, plotL: 14, plotW: 100 };
+  let dockOpen = window.innerWidth >= 900;
+  let expanded = false;
+  let ro = null;
+
+  const indicators = [
+    { key: "ma200", label: "MA 20 / 200", color: "#E38B18", on: true },
+    { key: "fib", label: "Fibonacci 0.618", color: "#FCE38E", on: true },
+    { key: "vwap", label: "VWAP & EMA 9/21", color: "#A55B11", on: true },
+    { key: "rsiVol", label: "RSI(14) + Volume", color: "#E38B18", on: true },
+    { key: "smc", label: "SMC Zones (OB/FVG)", color: "#16A36A", on: true },
+    { key: "patterns", label: "Candlestick Patterns", color: "#16A36A", on: true },
+    { key: "pivots", label: "ORB / PDH / PDL", color: "#E05252", on: true },
+    { key: "bbst", label: "BB + Supertrend", color: "#A69B8D", on: false },
+    { key: "vp", label: "Volume Profile", color: "#E38B18", on: true },
+  ];
+
+  const drawCanvas = () => {
+    if (!chartsMod || !store.state?.analysis) return;
+    const enabled = {};
+    indicators.forEach((it) => { enabled[it.key] = it.on; });
+    layout = chartsMod.drawProInteractiveChart(
+      mountEl.querySelector("#dx-pro-canvas"),
+      store.state.analysis,
+      enabled,
+      viewport,
+      hoverIdx
+    );
+  };
+
+  const renderDockList = () => {
+    const list = mountEl.querySelector("#dx-ind-list");
+    if (!list) return;
+    const a = store.state?.analysis || {};
+    const ind = a.indicators || {};
+    const ma = a.ma20_200 || ind.ma20_200 || {};
+    const fib = a.fibonacci || ind.fibonacci || {};
+    const vals = {
+      ma200: ma.available ? `${ma.ma20}/${ma.ma200} (${ma.posture_valid ? "Valid" : "Steep"})` : `MA20 ₹${ind.ma20 || "—"}`,
+      fib: fib.levels ? `GP ₹${fib.golden_pocket?.[0]}–${fib.golden_pocket?.[1]}` : "Auto Swing",
+      vwap: ind.vwap ? `₹${ind.vwap}` : "—",
+      rsiVol: ind.rsi ? `RSI ${ind.rsi}` : "—",
+      smc: `${(a.smc_zones || []).length} Zones`,
+      patterns: `${(a.patterns || []).length} Found`,
+      pivots: ind.orb_high ? `${ind.orb_low}–${ind.orb_high}` : "—",
+      bbst: ind.supertrend ? `₹${ind.supertrend}` : "—",
+      vp: ind.volume_profile?.poc ? `POC ₹${ind.volume_profile.poc}` : "—",
+    };
+
+    list.innerHTML = indicators.map((it, idx) => `
+      <div class="dx-ind-row ${it.on ? "" : "off"}">
+        <button type="button" class="dx-ind-btn" data-ind-key="${esc(it.key)}">
+          <span class="dx-dot" style="background:${it.color}"></span>
+          <span class="dx-ind-name">${esc(it.label)} <small>${it.on ? "ON" : "OFF"} · ${esc(vals[it.key] || "")}</small></span>
+        </button>
+        <div class="dx-ind-arrows">
+          <button type="button" class="dx-mini-sq" data-mv="-1" data-idx="${idx}" aria-label="Move up">▲</button>
+          <button type="button" class="dx-mini-sq" data-mv="1" data-idx="${idx}" aria-label="Move down">▼</button>
+        </div>
+      </div>`).join("");
+
+    list.querySelectorAll("[data-ind-key]").forEach((b) => {
+      b.onclick = () => {
+        const item = indicators.find((x) => x.key === b.dataset.indKey);
+        if (item) { item.on = !item.on; renderDockList(); drawCanvas(); }
+      };
+    });
+    list.querySelectorAll("[data-mv]").forEach((b) => {
+      b.onclick = () => {
+        const i = Number(b.dataset.idx);
+        const j = i + Number(b.dataset.mv);
+        if (j < 0 || j >= indicators.length) return;
+        [indicators[i], indicators[j]] = [indicators[j], indicators[i]];
+        renderDockList();
+      };
+    });
+  };
+
+  const renderShell = async () => {
+    if (!chartsMod) chartsMod = await import("/charts.js");
+    const st = store.state;
+    const a = st?.analysis || {};
+    const ind = a.indicators || {};
+    const tf = String(a.timeframe || "5m").toLowerCase();
+    const sym = a.symbol || st?.active_symbol || "RELIANCE";
+
+    mountEl.innerHTML = `
+      <div class="dx-page-head">
+        <div>
+          <h1 class="dx-h1">${esc(sym)} · Interactive Pro Chart</h1>
+          <p class="dx-sub">${ind.ltp ? fmtINR(ind.ltp) : "—"} · Scroll or pinch to zoom · Drag to pan</p>
+        </div>
+      </div>
+      ${stockQuickBar(st)}
+
+      <section class="dx-card dx-pro-wrap ${expanded ? "is-expanded" : ""}" id="dx-pro-card">
+        <div class="dx-pro-toolbar">
+          <div class="dx-seg-pills">
+            <button type="button" class="dx-pill ${tf === "5m" ? "active" : ""}" data-ptf="5m">5M</button>
+            <button type="button" class="dx-pill ${tf === "15m" ? "active" : ""}" data-ptf="15m">15M</button>
+            <button type="button" class="dx-pill ${tf === "1d" ? "active" : ""}" data-ptf="1d">1D</button>
+          </div>
+          <div class="dx-seg-pills">
+            <button type="button" class="dx-btn-outline dx-btn-sm" id="pro-pan-l" aria-label="Pan left">◀</button>
+            <button type="button" class="dx-btn-outline dx-btn-sm" id="pro-pan-r" aria-label="Pan right">▶</button>
+            <button type="button" class="dx-btn-outline dx-btn-sm" id="pro-zin">Zoom +</button>
+            <button type="button" class="dx-btn-outline dx-btn-sm" id="pro-zout">Zoom -</button>
+            <button type="button" class="dx-btn-outline dx-btn-sm" id="pro-fit">Fit</button>
+          </div>
+          <div class="dx-seg-pills">
+            <button type="button" class="dx-btn-outline dx-btn-sm" id="pro-dock-btn">Indicators ${infoTip("Fib 0.618")}</button>
+            <button type="button" class="dx-btn-gold dx-btn-sm" id="pro-exp-btn">${expanded ? "✕ Exit Full" : "⊡ Expand"}</button>
+          </div>
+        </div>
+
+        <div class="dx-pro-stage" id="dx-pro-stage">
+          <canvas id="dx-pro-canvas"></canvas>
+          <div class="dx-ohlc-bar" id="dx-ohlc-bar">LTP ${ind.ltp ? fmtINR(ind.ltp) : "—"} · VWAP ${ind.vwap ? fmtINR(ind.vwap) : "—"} · RSI ${ind.rsi ?? "—"}</div>
+
+          <!-- Moveable dock on desktop / Bottom sheet on mobile -->
+          <aside class="dx-ind-dock ${dockOpen ? "" : "hidden"}" id="dx-ind-dock" aria-label="Chart indicators">
+            <div class="dx-dock-head" id="dx-dock-grip">
+              <span>⋮⋮ Indicators &amp; Overlays</span>
+              <button type="button" class="dx-mini-sq" id="dx-dock-close" aria-label="Close indicator panel">✕</button>
+            </div>
+            <div class="dx-ind-list" id="dx-ind-list"></div>
+          </aside>
+        </div>
+
+        <div class="dx-kv-strip">
+          <span>MA 20/200 ${infoTip("MA 20/200")}: <strong>${esc(a.ma20_200?.available ? `${a.ma20_200.ma20}/${a.ma20_200.ma200} (${a.ma20_200.cross_status})` : "Needs >=200 bars (try 1D)")}</strong></span>
+          <span>Fibonacci: <strong>${esc(a.fibonacci?.levels ? `${a.fibonacci.nearest_level} ${fmtINR(a.fibonacci.nearest_price)}` : "—")}</strong></span>
+          <span>Phase Shift: <strong>${esc(a.market_phase?.expected_change ? `${a.market_phase.expected_change} · ${a.market_phase.expected_time_ist}` : "—")}</strong></span>
+        </div>
+      </section>
+    `;
+
+    bindStockQuickBar(mountEl, store);
+
+    mountEl.querySelectorAll("[data-ptf]").forEach((b) => {
+      b.onclick = async () => {
+        viewport.offsetRight = 0;
+        await store.analyzeSymbol(sym, b.dataset.ptf);
+      };
+    });
+    const zoom = (d) => {
+      const tot = (store.state?.analysis?.candles || []).length || 120;
+      viewport.count = Math.max(16, Math.min(tot, viewport.count + d));
+      viewport.offsetRight = Math.max(0, Math.min(Math.max(0, tot - viewport.count), viewport.offsetRight));
+      drawCanvas();
+    };
+    const pan = (bars) => {
+      const tot = (store.state?.analysis?.candles || []).length || 120;
+      viewport.offsetRight = Math.max(0, Math.min(Math.max(0, tot - viewport.count), viewport.offsetRight + bars));
+      drawCanvas();
+    };
+    mountEl.querySelector("#pro-zin").onclick = () => zoom(-14);
+    mountEl.querySelector("#pro-zout").onclick = () => zoom(14);
+    mountEl.querySelector("#pro-pan-l").onclick = () => pan(12);
+    mountEl.querySelector("#pro-pan-r").onclick = () => pan(-12);
+    mountEl.querySelector("#pro-fit").onclick = () => { viewport = { count: 72, offsetRight: 0 }; drawCanvas(); };
+    mountEl.querySelector("#pro-exp-btn").onclick = () => { expanded = !expanded; renderShell(); };
+    mountEl.querySelector("#pro-dock-btn").onclick = () => {
+      dockOpen = !dockOpen;
+      mountEl.querySelector("#dx-ind-dock")?.classList.toggle("hidden", !dockOpen);
+    };
+    mountEl.querySelector("#dx-dock-close").onclick = () => {
+      dockOpen = false;
+      mountEl.querySelector("#dx-ind-dock")?.classList.add("hidden");
+    };
+
+    const canvas = mountEl.querySelector("#dx-pro-canvas");
+    let panDrag = false, startX = 0, startOff = 0, pinchDist = 0;
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); zoom(e.deltaY > 0 ? 10 : -10); }, { passive: false });
+    canvas.addEventListener("pointerdown", (e) => {
+      panDrag = true; startX = e.clientX; startOff = viewport.offsetRight;
+      canvas.setPointerCapture?.(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      const all = store.state?.analysis?.candles || [];
+      if (!all.length) return;
+      const r = canvas.getBoundingClientRect();
+      if (panDrag) {
+        const pxPerBar = (layout.plotW || r.width) / Math.max(1, layout.count || 72);
+        const shift = Math.round((e.clientX - startX) / Math.max(2, pxPerBar));
+        viewport.offsetRight = Math.max(0, Math.min(Math.max(0, all.length - viewport.count), startOff + shift));
+        drawCanvas();
+        return;
+      }
+      hoverIdx = Math.max(0, Math.min((layout.count || 1) - 1, Math.floor(((e.clientX - r.left - layout.plotL) / Math.max(40, layout.plotW)) * (layout.count || 1))));
+      const c = all[(layout.start || 0) + hoverIdx];
+      if (c) mountEl.querySelector("#dx-ohlc-bar").textContent = `${c.time} · O ${c.open} · H ${c.high} · L ${c.low} · C ${c.close} · Vol ${c.volume}`;
+      drawCanvas();
+    });
+    const endDrag = () => { panDrag = false; };
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+
+    canvas.addEventListener("touchstart", (e) => {
+      if (e.touches.length === 2) {
+        pinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      }
+    }, { passive: true });
+    canvas.addEventListener("touchmove", (e) => {
+      if (e.touches.length === 2 && pinchDist > 0) {
+        const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        if (Math.abs(d - pinchDist) > 12) { zoom(d > pinchDist ? -8 : 8); pinchDist = d; }
+      }
+    }, { passive: true });
+
+    // Draggable dock on desktop only (>=900px); mobile automatically docks as clean bottom sheet
+    const dock = mountEl.querySelector("#dx-ind-dock");
+    const grip = mountEl.querySelector("#dx-dock-grip");
+    const stage = mountEl.querySelector("#dx-pro-stage");
+    let dDrag = false, ox = 0, oy = 0;
+    grip?.addEventListener("pointerdown", (e) => {
+      if (window.innerWidth < 900 || e.target.closest("button")) return;
+      dDrag = true;
+      const dr = dock.getBoundingClientRect();
+      ox = e.clientX - dr.left; oy = e.clientY - dr.top;
+      grip.setPointerCapture?.(e.pointerId);
+    });
+    grip?.addEventListener("pointermove", (e) => {
+      if (!dDrag) return;
+      const sr = stage.getBoundingClientRect();
+      dock.style.left = `${Math.max(8, Math.min(sr.width - 260, e.clientX - sr.left - ox))}px`;
+      dock.style.top = `${Math.max(8, Math.min(sr.height - 140, e.clientY - sr.top - oy))}px`;
+    });
+    grip?.addEventListener("pointerup", () => { dDrag = false; });
+
+    renderDockList();
+    drawCanvas();
+
+    let rafResize = 0;
+    if (ro) ro.disconnect();
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => {
+        cancelAnimationFrame(rafResize);
+        rafResize = requestAnimationFrame(() => drawCanvas());
+      });
+      ro.observe(stage);
+    }
+  };
+
+  renderShell();
+  const unsub = store.subscribe(() => { renderDockList(); drawCanvas(); });
+  return {
+    unmount: () => {
+      unsub();
+      if (ro) ro.disconnect();
+    },
+  };
+}
+
+/* ═══════════════ ROUTE 4: SMC CHART (PATTERNS & SMART MONEY ZONES) ═══════════════ */
+export function mountSmcChart(mountEl, store) {
+  let chartsMod = null;
+  const render = async () => safeRenderWidget(mountEl, async () => {
+    if (!chartsMod) chartsMod = await import("/charts.js");
+    const st = store.state;
+    const a = st?.analysis || {};
+    const sym = a.symbol || st?.active_symbol || "RELIANCE";
+    const zones = a.smc_zones || [];
+    const pats = a.patterns || [];
+
+    mountEl.innerHTML = `
+      <div class="dx-page-head">
+        <div>
+          <h1 class="dx-h1">SMC Chart &amp; Price Action ${infoTip("SMC")}</h1>
+          <p class="dx-sub">Order Blocks, Fair Value Gaps, Break of Structure, and Candlestick Patterns on ${esc(sym)}.</p>
+        </div>
+      </div>
+      ${stockQuickBar(st)}
+      <section class="dx-card">
+        <div class="dx-canvas-box lg"><canvas id="dx-smc-canvas"></canvas></div>
+      </section>
+      <div class="dx-2col">
+        <section class="dx-card">
+          <div class="dx-card-head"><h2>Active SMC Zones (${zones.length})</h2></div>
+          ${zones.length ? `<ul class="dx-clean-list">${zones.slice(0, 8).map((z) => `<li><span class="dx-badge ${z.direction === "BULLISH" ? "pos" : "neg"}">${esc(z.kind)}</span> <strong>${esc(z.label)}</strong> (${fmtINR(z.low)}–${fmtINR(z.high)})</li>`).join("")}</ul>` : `<p class="dx-muted-sm">No active SMC Order Blocks or Fair Value Gaps detected on current bars.</p>`}
+        </section>
+        <section class="dx-card">
+          <div class="dx-card-head"><h2>Candlestick Patterns (${pats.length})</h2></div>
+          ${pats.length ? `<ul class="dx-clean-list">${pats.slice(0, 8).map((p) => `<li><span class="dx-badge ${p.direction === "BULLISH" ? "pos" : "neg"}">${esc(p.direction)}</span> <strong>${esc(p.name)}</strong> @ ${fmtINR(p.trigger_price)}</li>`).join("")}</ul>` : `<p class="dx-muted-sm">No textbook breakout or reversal patterns detected right now.</p>`}
+        </section>
+      </div>
+    `;
+    bindStockQuickBar(mountEl, store);
+    chartsMod.drawIntradayStockChart(mountEl.querySelector("#dx-smc-canvas"), a, { smc: true, patterns: true, vwap: false, fib: false, ma200: false, pivots: true, vp: false });
+  });
+  render();
+  const unsub = store.subscribe(render);
+  return { unmount: () => unsub() };
+}
+
+/* ═══════════════ ROUTE 5: TECHNICAL INDICATORS ═══════════════ */
+export function mountTechnical(mountEl, store) {
+  let chartsMod = null;
+  const render = async () => safeRenderWidget(mountEl, async () => {
+    if (!chartsMod) chartsMod = await import("/charts.js");
+    const st = store.state;
+    const a = st?.analysis || {};
+    const ind = a.indicators || {};
+    const ma = a.ma20_200 || ind.ma20_200 || {};
+    const fib = a.fibonacci || ind.fibonacci || {};
+    const ph = a.market_phase || ind.market_phase || {};
+    const vp = ind.volume_profile || {};
+    const sym = a.symbol || st?.active_symbol || "RELIANCE";
+
+    mountEl.innerHTML = `
+      <div class="dx-page-head">
+        <div>
+          <h1 class="dx-h1">Technical Analysis · ${esc(sym)}</h1>
+          <p class="dx-sub">Trend, momentum, Fibonacci retracements, MA 20/200 posture, and key intraday levels.</p>
+        </div>
+      </div>
+      ${stockQuickBar(st)}
+
+      <div class="dx-2col">
+        <section class="dx-card">
+          <div class="dx-card-head"><h2>Price &amp; VWAP Sparkline</h2></div>
+          <div class="dx-canvas-box sm"><canvas id="dx-tech-spark"></canvas></div>
+          <div class="dx-stat-grid">
+            <div class="dx-stat"><span class="dx-k">VWAP ${infoTip("VWAP")}</span><strong>${ind.vwap ? fmtINR(ind.vwap) : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">RSI(14)</span><strong>${ind.rsi ?? "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">ATR(14) ${infoTip("ATR")}</span><strong>${ind.atr ? fmtINR(ind.atr) : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">RelVol ${infoTip("RelVol")}</span><strong>${ind.rel_volume ?? "—"}x</strong></div>
+            <div class="dx-stat"><span class="dx-k">15m ORB ${infoTip("ORB")}</span><strong>${ind.orb_high ? `${fmtINR(ind.orb_low)}–${fmtINR(ind.orb_high)}` : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">POC / VA ${infoTip("POC/VA")}</span><strong>${vp.poc ? fmtINR(vp.poc) : "—"}</strong></div>
+          </div>
+        </section>
+
+        <section class="dx-card">
+          <div class="dx-card-head"><h2>MA 20/200, Fibonacci &amp; Market Phase</h2></div>
+          <div class="dx-stat-grid">
+            <div class="dx-stat"><span class="dx-k">MA 20/200 ${infoTip("MA 20/200")}</span><strong>${ma.available ? `${ma.ma20} (${ma.ma20_posture}) / ${ma.ma200} (${ma.ma200_posture})` : "Switch to 1D Chart for 200-bar history"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Crossing Status</span><strong class="${ma.cross_alert_valid ? "gold" : ""}">${esc(ma.cross_status || "NONE")} ${ma.posture_valid ? "(Slant/Horiz Valid)" : ""}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Fib Golden Pocket ${infoTip("Fib 0.618")}</span><strong>${fib.golden_pocket?.length === 2 ? `${fmtINR(fib.golden_pocket[0])}–${fmtINR(fib.golden_pocket[1])}` : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Phase Change</span><strong>${esc(ph.expected_change || ph.current_phase || "Monitoring")}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Expected IST Window</span><strong class="gold">${esc(ph.expected_time_ist || "—")}</strong></div>
+            <div class="dx-stat"><span class="dx-k">CPR Band ${infoTip("CPR")}</span><strong>${ind.cpr ? `${fmtINR(ind.cpr.bc)}–${fmtINR(ind.cpr.tc)}` : "—"}</strong></div>
+          </div>
+        </section>
+      </div>
+    `;
+    bindStockQuickBar(mountEl, store);
+    chartsMod.drawTechSpark(mountEl.querySelector("#dx-tech-spark"), a.candles || [], a.series?.vwap || []);
+  });
+  render();
+  const unsub = store.subscribe(render);
+  return { unmount: () => unsub() };
+}
+
+/* ═══════════════ ROUTE 6: 3D COCKPIT (LAZY WEBGL + RESET VIEW + 2D FALLBACK) ═══════════════ */
+export function mountCockpit3D(mountEl, store) {
+  let shell = null;
+  let unsub = null;
+
+  const render2DTable = (items) => `
+    <div class="dx-table-scroll">
+      <table class="dx-table">
+        <thead><tr><th class="sticky-col">Symbol</th><th class="num">LTP</th><th class="num">% Chg</th><th class="num">RelVol</th><th class="num">ATR %</th><th>Setup</th></tr></thead>
+        <tbody>
+          ${items.length ? items.map((s) => `
+            <tr>
+              <td class="sticky-col"><strong>${esc(s.symbol)}</strong></td>
+              <td class="num">${fmtINR(s.ltp)}</td>
+              <td class="num ${s.pct_change >= 0 ? "pos" : "neg"}">${fmtPct(s.pct_change)}</td>
+              <td class="num">${s.vol_surge ?? s.rel_volume ?? 1}x</td>
+              <td class="num">${s.atr_pct ?? "—"}%</td>
+              <td>${esc(s.setup || "NSE")}</td>
+            </tr>`).join("") : `<tr><td colspan="6" class="dx-muted-sm">No watchlist telemetry loaded yet.</td></tr>`}
+        </tbody>
+      </table>
+    </div>`;
+
+  const init = async () => {
+    const items = store.state?.topology_3d || store.state?.scanner?.stocks?.slice(0, 18) || [];
+    const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    let mod3d = null;
+    if (!store.prefs.c2dFallback && !reduced) {
+      try {
+        mod3d = await import("/neural_shell.js");
+      } catch (_) { mod3d = null; }
+    }
+    const webglOk = mod3d?.detectWebGLSupport?.() && !store.prefs.c2dFallback && !reduced;
+
+    mountEl.innerHTML = `
+      <div class="dx-page-head">
+        <div>
+          <h1 class="dx-h1">3D Watchlist Topology</h1>
+          <p class="dx-sub">Spatial view of Relative Volume &times; Price Change &times; Volatility (optional companion view).</p>
+        </div>
+        <div class="dx-row-gap">
+          <button type="button" class="dx-btn-outline dx-btn-sm" id="c3d-reset" ${webglOk ? "" : "disabled"}>Reset view</button>
+          <button type="button" class="dx-btn-gold dx-btn-sm" id="c3d-toggle">${store.prefs.c2dFallback ? "Enable 3D View" : "2D Table View"}</button>
+        </div>
+      </div>
+
+      <section class="dx-card">
+        ${webglOk ? `<div class="dx-3d-stage" id="dx-3d-mount"></div>` : `
+          <div class="dx-muted-sm" style="margin-bottom:8px;">Showing accessible 2D table view ${reduced ? "(Reduced motion preference active)" : !mod3d?.detectWebGLSupport?.() ? "(WebGL unavailable on this device)" : ""}.</div>
+          <div id="dx-2d-fallback">${render2DTable(items)}</div>`}
+      </section>
+    `;
+
+    mountEl.querySelector("#c3d-toggle").onclick = () => {
+      if (shell) { shell.dispose(); shell = null; }
+      store.setPref({ c2dFallback: !store.prefs.c2dFallback });
+      init();
+    };
+
+    if (webglOk && mod3d) {
+      try {
+        shell = new mod3d.NeuralShell3D(mountEl.querySelector("#dx-3d-mount"));
+        shell.updateTopology(items);
+        mountEl.querySelector("#c3d-reset").onclick = () => shell?.resetView();
+      } catch (err) {
+        console.warn("WebGL initialization failed, falling back to 2D table:", err);
+        store.setPref({ c2dFallback: true });
+        init();
+        return;
+      }
+    }
+
+    if (unsub) unsub();
+    unsub = store.subscribe(() => {
+      const next = store.state?.topology_3d || [];
+      if (shell) shell.updateTopology(next);
+      else {
+        const box = mountEl.querySelector("#dx-2d-fallback");
+        if (box) box.innerHTML = render2DTable(next);
+      }
+    });
+  };
+
+  init();
+  return {
+    unmount: () => {
+      if (unsub) unsub();
+      if (shell) { shell.dispose(); shell = null; }
+    },
+  };
+}

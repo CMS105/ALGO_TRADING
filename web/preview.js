@@ -215,7 +215,7 @@ function createHoloBullRig(gltf, targetSize = 1.8, centerY = 0) {
   });
 
   const wireMat = new THREE.MeshBasicMaterial({
-    color: 0x10f59d,
+    color: 0x16a36a,
     wireframe: true,
     transparent: true,
     opacity: 0.85,
@@ -330,7 +330,7 @@ function createHoloBullRig(gltf, targetSize = 1.8, centerY = 0) {
     mixer,
     setMarketMode(mode) {
       if (mode === "BULL") {
-        this.wireMat.color.setHex(0x10f59d);
+        this.wireMat.color.setHex(0x16a36a);
         this.ptsMat.color.setHex(0x6ee7b7);
         this.coreMat.color.setHex(0x041d17);
         this.hornWireMat.color.setHex(0xffd152);
@@ -340,7 +340,7 @@ function createHoloBullRig(gltf, targetSize = 1.8, centerY = 0) {
           currentAction = gallopAction;
         }
       } else {
-        this.wireMat.color.setHex(0xff3b5c);
+        this.wireMat.color.setHex(0xe05252);
         this.ptsMat.color.setHex(0xfda4af);
         this.coreMat.color.setHex(0x28050e);
         this.hornWireMat.color.setHex(0xff9f1c);
@@ -383,7 +383,7 @@ function createHoloBearRig(gltf, targetSize = 1.48, centerY = 0) {
   });
 
   const wireMat = new THREE.MeshBasicMaterial({
-    color: 0xff3b5c,
+    color: 0xe05252,
     wireframe: true,
     transparent: true,
     opacity: 0.84,
@@ -501,7 +501,7 @@ function createHoloWallStreetBull(obj, targetSize = 1.95, centerY = 0) {
   });
 
   const wireMat = new THREE.MeshBasicMaterial({
-    color: 0x10f59d,
+    color: 0x16a36a,
     wireframe: true,
     transparent: true,
     opacity: 0.82,
@@ -546,7 +546,7 @@ function createHoloWallStreetBull(obj, targetSize = 1.95, centerY = 0) {
         wireMat.color.setHex(0xffd152);
         coreMat.color.setHex(0x06291e);
       } else {
-        wireMat.color.setHex(0xff3b5c);
+        wireMat.color.setHex(0xe05252);
         coreMat.color.setHex(0x280612);
       }
     },
@@ -567,7 +567,7 @@ function buildNeuralSphere(radius = 1.9, spikeCount = 190) {
     new THREE.Color(0x38bdf8), // cyan blue
     new THREE.Color(0x60a5fa), // sky cobalt
     new THREE.Color(0x9d7ff7), // lavender violet
-    new THREE.Color(0x10f59d), // emerald accent
+    new THREE.Color(0x16a36a), // emerald accent
     new THREE.Color(0xffd152), // warm gold accent
   ];
 
@@ -747,7 +747,7 @@ function buildRadarReticle(radius = 2.48) {
     }
     const geom = new THREE.BufferGeometry().setFromPoints(pts);
     const mat = new THREE.LineBasicMaterial({
-      color: idx === 1 ? 0x22d3ee : 0x1e3a5f,
+      color: idx === 1 ? 0xe38b18 : 0x302014,
       transparent: true,
       opacity: idx === 1 ? 0.34 : 0.18,
     });
@@ -866,7 +866,7 @@ class BaseStudioScene {
     const h = Math.max(200, this.mount.clientHeight || 420);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x02050b);
+    this.scene.background = new THREE.Color(0x050406);
 
     this.camera = new THREE.PerspectiveCamera(this.baseFov, w / h, 0.1, 100);
     this.camera.position.copy(this.baseCamPos);
@@ -903,7 +903,7 @@ class BaseStudioScene {
     this.fillLight.position.set(-4, 3.5, 3);
     this.scene.add(this.fillLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x10f59d, 2.8);
+    this.rimLight = new THREE.DirectionalLight(0x16a36a, 2.8);
     this.rimLight.position.set(0, 3, -4.5);
     this.scene.add(this.rimLight);
 
@@ -920,7 +920,7 @@ class BaseStudioScene {
     // Override per scene with live bone/sculpt Object3D targets!
     this.activeTargetA = null; // Horn / Head target
     this.activeTargetB = null; // Chest / Shoulder crest target
-    this.bullAccentColor = "#10f59d";
+    this.bullAccentColor = "#16A36A";
     this.mode = "BULL";
 
     this.ro = new ResizeObserver(() => this.resize());
@@ -944,10 +944,10 @@ class BaseStudioScene {
   setMarketMode(mode) {
     this.mode = mode;
     if (mode === "BULL") {
-      this.rimLight.color.setHex(0x10f59d);
+      this.rimLight.color.setHex(0x16a36a);
       this.fillLight.color.setHex(0x38bdf8);
     } else {
-      this.rimLight.color.setHex(0xff3b5c);
+      this.rimLight.color.setHex(0xe05252);
       this.fillLight.color.setHex(0xa855f7);
     }
   }
@@ -1000,8 +1000,8 @@ class BaseStudioScene {
 
     // Harmonized fan-out curves depending on active hologram color!
     const isBull = this.mode === "BULL";
-    const c1 = isBull ? "#22d3ee" : "#c084fc"; // Cyan / Violet
-    const c2 = isBull ? this.bullAccentColor : "#ff3b5c"; // Matches Bull Emerald or Gold / Bear Crimson
+    const c1 = isBull ? "#E38B18" : "#A55B11"; // Cyan / Violet
+    const c2 = isBull ? this.bullAccentColor : "#E05252"; // Matches Bull Emerald or Gold / Bear Crimson
     const c3 = isBull ? "#ffd152" : "#ff9f1c"; // 24K Gold horns / Amber warning
 
     const branches = [
@@ -1163,7 +1163,7 @@ class BaseStudioScene {
 class Concept1Scene extends BaseStudioScene {
   constructor(bullGltf, bearGltf) {
     super("mount-1", "overlay-1", "foot-1", 42, new THREE.Vector3(0, 0.55, 5.1));
-    this.bullAccentColor = "#10f59d";
+    this.bullAccentColor = "#16A36A";
 
     this.neuralSphere = buildNeuralSphere(1.9, 190);
     this.rootGroup.add(this.neuralSphere);
@@ -1310,7 +1310,7 @@ class Concept2Scene extends BaseStudioScene {
 class Concept3Scene extends BaseStudioScene {
   constructor(bullGltf, bearGltf, goldBarsGltf, coinPileGltf) {
     super("mount-3", "overlay-3", "foot-3", 42, new THREE.Vector3(0, 0.65, 5.2));
-    this.bullAccentColor = "#10f59d";
+    this.bullAccentColor = "#16A36A";
 
     this.neuralSphere = buildNeuralSphere(1.9, 175);
     this.rootGroup.add(this.neuralSphere);
