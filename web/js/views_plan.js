@@ -4,7 +4,7 @@
  *   #/planner, #/scanner, #/heatmap, #/risk-desk
  */
 
-import { esc, fmtINR, fmtCompactINR, fmtPct, infoTip } from "/js/branding.js";
+import { esc, fmtINR, fmtCompactINR, fmtPct, infoTip, humanizeTag } from "/js/branding.js";
 import { openSetupDetailSheet, showToast, safeRenderWidget } from "/js/ui.js";
 
 /* ═══════════════ ROUTE 7: NEXT-DAY PLANNER ═══════════════ */
@@ -29,7 +29,7 @@ export function mountPlanner(mountEl, store, router) {
 
       <section class="dx-card">
         <div class="dx-kv-strip">
-          <span>Session: <strong>${esc(wl.plan_session || "PENDING")}</strong></span>
+          <span>Session: <strong>${esc(humanizeTag(wl.plan_session || "PENDING"))}</strong></span>
           <span>Prepared: <strong>${esc(wl.created_ist || store.cachedAtIst || "—")}</strong></span>
           <span>NIFTY: <strong>${cues.NIFTY_50?.value ?? "—"}</strong></span>
           <span>S&amp;P 500: <strong>${cues.SP_500?.value ?? "—"}</strong></span>
@@ -63,7 +63,7 @@ export function mountPlanner(mountEl, store, router) {
                     <td class="num pos">${fmtINR(w.target_1)} / ${fmtINR(w.target_2)}</td>
                     <td class="num">1:${w.risk_reward} · ${w.position_size_shares}sh</td>
                     <td class="num"><strong>${w.confidence}%</strong></td>
-                    <td><span class="dx-badge ${w.gap_status === "INVALIDATED_GAP" ? "neg" : w.gap_status === "VALID_0915" ? "pos" : "gold"}">${esc(w.gap_status || "PENDING")}</span></td>
+                    <td><span class="dx-badge ${w.gap_status === "INVALIDATED_GAP" ? "neg" : w.gap_status === "VALID_0915" ? "pos" : "gold"}">${esc(humanizeTag(w.gap_status || "PENDING"))}</span></td>
                   </tr>`).join("")}
               </tbody>
             </table>
@@ -83,7 +83,7 @@ export function mountPlanner(mountEl, store, router) {
                 </div>
                 <div class="dx-mc-foot">
                   <span class="dx-muted-sm">${w.position_size_shares} shares</span>
-                  <span class="dx-badge ${w.gap_status === "INVALIDATED_GAP" ? "neg" : w.gap_status === "VALID_0915" ? "pos" : "gold"}">${esc(w.gap_status || "PENDING")}</span>
+                  <span class="dx-badge ${w.gap_status === "INVALIDATED_GAP" ? "neg" : w.gap_status === "VALID_0915" ? "pos" : "gold"}">${esc(humanizeTag(w.gap_status || "PENDING"))}</span>
                 </div>
               </article>`).join("")}
           </div>` : `

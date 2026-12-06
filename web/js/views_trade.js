@@ -5,7 +5,7 @@
  */
 
 import {
-  esc, fmtINR, fmtCompactINR, fmtPct, infoTip, buildPlainEnglishWhy,
+  esc, fmtINR, fmtCompactINR, fmtPct, infoTip, buildPlainEnglishWhy, humanizeTag, cleanEngineSummary,
 } from "/js/branding.js";
 import { openSetupDetailSheet, showToast, safeRenderWidget } from "/js/ui.js";
 
@@ -19,17 +19,19 @@ function skelCards(n = 3) {
     </div>`).join("");
 }
 
-function formatExitCountdown(hhmmStr) {
+function formatExitCountdown(windowStatus) {
   const now = new Date();
   const istMs = now.getTime() + (330 + now.getTimezoneOffset()) * 60000;
   const ist = new Date(istMs);
   const minsNow = ist.getHours() * 60 + ist.getMinutes();
   const exitMins = 15 * 60 + 10;
-  if (minsNow < 9 * 60 + 15 || minsNow > 15 * 60 + 30 || ist.getDay() === 0 || ist.getDay() === 6) {
-    return "15:10 IST (Next Session)";
+  const serverOpen = windowStatus === "ACTIVE_INTRADAY";
+  if (!serverOpen && (minsNow < 9 * 60 + 15 || minsNow > 15 * 60 + 30 || ist.getDay() === 0 || ist.getDay() === 6)) {
+    return "15:10 IST · Next Session";
   }
   const rem = exitMins - minsNow;
-  if (rem <= 0) return "EXIT NOW (15:10 Passed)";
+  if (rem <= 0 && !serverOpen) return "Exit Window Active (15:10 Passed)";
+  if (rem <= 0) return "15:10 IST Hard Exit";
   const h = Math.floor(rem / 60);
   const m = rem % 60;
   return h > 0 ? `${h}h ${m}m to 15:10 IST` : `${m}m to 15:10 IST`;
@@ -117,8 +119,8 @@ export function mountHome(mountEl, store, router) {
     mountEl.innerHTML = `
       <div class="dx-page-head">
         <div>
-          <h1 class="dx-h1">Today's Top Setups</h1>
-          <p class="dx-sub">Curated non-penny NSE cash-equity intraday ideas (&ge; ₹90) screened across all listed stocks.</p>
+          <h1 class="dx-h1">Today's Top Picks</h1>
+          <p class="dx-sub">Curated non-penny NSE setups (&ge; ₹90) — vetted across volume, chart structure &amp; live news.</p>
         </div>
         <div class="dx-head-meta">
           <span class="dx-muted-sm">Updated ${esc(st?.updated_ist || store.cachedAtIst || "—")}</span>
@@ -142,11 +144,11 @@ export function mountHome(mountEl, store, router) {
         </div>
         <div class="dx-ss-item">
           <span class="dx-k">Exit Guard</span>
-          <strong class="dx-v gold">${formatExitCountdown(st?.updated_ist)}</strong>
+          <strong class="dx-v gold">${formatExitCountdown(rb.window_status)}</strong>
         </div>
       </section>
 
-      <!-- Top 3 Setup Cards -->
+      <!-- Top 3 Setup Cards (Gen-Z Bento) -->
       <section class="dx-top3-grid" aria-label="Top 3 Setups">
         ${loading ? skelCards(3) : picks.length ? picks.map((p, i) => {
           const dir = String(p.direction || "LONG").toUpperCase();
@@ -154,6 +156,7 @@ export function mountHome(mountEl, store, router) {
           const entry = Number(p.entry || p.ltp || 0);
           const sl = Number(p.sl || 0);
           const t1 = Number(p.t1 || 0);
+          const conf = Math.max(0, Math.min(100, Math.round(Number(p.confidence || 65))));
           const riskPerSh = Math.max(0.05, Math.abs(entry - sl));
           const safeQty = Math.max(1, Math.min(Math.floor((cap * lev) / Math.max(1, entry)), Math.floor((cap * 0.01) / riskPerSh)));
           const why = buildPlainEnglishWhy(p);
@@ -167,23 +170,27 @@ export function mountHome(mountEl, store, router) {
                   </div>
                   <div class="dx-sc-ltp">${fmtINR(p.ltp || entry)}</div>
                 </div>
-                <span class="dx-badge ${dirCls}">${esc(dir)}</span>
+                <span class="dx-badge ${dirCls}">${esc(humanizeTag(dir))}</span>
               </div>
               <div class="dx-sc-nums">
                 <div><span class="dx-k">Entry</span><strong>${fmtINR(entry)}</strong></div>
                 <div><span class="dx-k">Stop Loss</span><strong class="neg">${fmtINR(sl)}</strong></div>
                 <div><span class="dx-k">Target 1</span><strong class="pos">${fmtINR(t1)}</strong></div>
               </div>
-              <div class="dx-sc-meta">
-                <span>R:R <strong>1:${p.rr || 2}</strong> ${infoTip("R:R")}</span>
-                <span>Qty (${lev}X): <strong class="gold">${safeQty} sh</strong></span>
-                <span>Conf: <strong>${p.confidence || 65}%</strong></span>
+              <div class="dx-conviction">
+                <div class="dx-conv-top">
+                  <span><strong>${conf}% Conviction</strong> ${infoTip("R:R")}</span>
+                  <span>R:R <strong>1:${p.rr || 2}</strong> · ${lev}X <strong class="gold">${safeQty} sh</strong></span>
+                </div>
+                <div class="dx-conv-track" role="progressbar" aria-valuenow="${conf}" aria-valuemin="0" aria-valuemax="100" aria-label="AI conviction ${conf} percent">
+                  <span class="dx-conv-fill" style="width:${conf}%"></span>
+                </div>
               </div>
-              ${isPro && p.ml_prob ? `<div class="dx-muted-sm">5m AI/ML: ${esc(p.ml_direction || "")} ${p.ml_prob}% (${esc(p.ml_regime || "")})</div>` : ""}
+              ${isPro && p.ml_prob ? `<div class="dx-muted-sm">AI Model: ${esc(humanizeTag(p.ml_direction || "NEUTRAL"))} ${p.ml_prob}%${p.ml_regime ? ` · ${esc(humanizeTag(p.ml_regime))}` : ""}</div>` : ""}
               <p class="dx-sc-why">${esc(why)}</p>
               <div class="dx-sc-actions">
-                <button type="button" class="dx-btn-gold dx-btn-sm" data-val-idx="${i}">Validate setup</button>
-                <button type="button" class="dx-btn-outline dx-btn-sm" data-chart-idx="${i}">Pro Chart</button>
+                <button type="button" class="dx-btn-gold dx-btn-sm" data-val-idx="${i}">Check Setup</button>
+                <button type="button" class="dx-btn-outline dx-btn-sm" data-chart-idx="${i}">Open Chart</button>
               </div>
             </article>`;
         }).join("") : `
@@ -197,33 +204,48 @@ export function mountHome(mountEl, store, router) {
           </div>`}
       </section>
 
-      <!-- Market Pulse + Latest 3 News Headlines -->
+      <!-- Market Pulse (3-Tile Sub-Bento) + Latest Catalysts (1fr : 1.618fr) -->
       <div class="dx-home-bottom">
         <section class="dx-card">
           <div class="dx-card-head">
             <h2>Market Pulse</h2>
             <a href="#/heatmap" class="dx-link">Heatmap →</a>
           </div>
-          <p class="dx-pulse-line">
-            ${nifty.value ? `NIFTY 50: <strong>${Number(nifty.value).toLocaleString("en-IN")}</strong> (<span class="${nifty.pct >= 0 ? "pos" : "neg"}">${fmtPct(nifty.pct)}</span>) · INDIA VIX: <strong>${vix.value ?? "—"}</strong> · Universe active: <strong>${(st?.scanner?.stocks || []).length} NSE stocks</strong>` : "Loading Nifty 50 & global macro cues..."}
-          </p>
+          ${nifty.value ? `
+            <div class="dx-pulse-grid">
+              <div class="dx-pulse-tile">
+                <span class="dx-k">Nifty 50</span>
+                <strong>${Number(nifty.value).toLocaleString("en-IN")}</strong>
+                <span class="${nifty.pct >= 0 ? "pos" : "neg"}" style="font-size:12px;">${fmtPct(nifty.pct)}</span>
+              </div>
+              <div class="dx-pulse-tile">
+                <span class="dx-k">India VIX</span>
+                <strong>${vix.value ?? "—"}</strong>
+                <span class="dx-muted-sm">Volatility</span>
+              </div>
+              <div class="dx-pulse-tile">
+                <span class="dx-k">Universe</span>
+                <strong>${(st?.scanner?.stocks || []).length}</strong>
+                <span class="dx-muted-sm">NSE stocks</span>
+              </div>
+            </div>` : `<p class="dx-pulse-line">Loading Nifty 50 &amp; global macro cues...</p>`}
           <div class="dx-row-gap">
-            <a href="#/pro-chart" class="dx-btn-outline dx-btn-sm">Open Interactive Pro Chart</a>
+            <a href="#/pro-chart" class="dx-btn-outline dx-btn-sm">Pro Chart →</a>
             <a href="#/risk-desk" class="dx-btn-ghost dx-btn-sm">Risk Desk (${lev}X · ${fmtCompactINR(cap)})</a>
           </div>
         </section>
 
         <section class="dx-card">
           <div class="dx-card-head">
-            <h2>Latest News Catalysts</h2>
-            <a href="#/news" class="dx-link">View all →</a>
+            <h2>Latest Catalysts</h2>
+            <a href="#/news" class="dx-link">All news →</a>
           </div>
           ${newsTop.length ? `
             <ul class="dx-news-preview">
               ${newsTop.map((n) => `
                 <li>
-                  <span class="dx-badge ${n.sentiment === "BULLISH" ? "pos" : n.sentiment === "BEARISH" ? "neg" : "neutral"}">${esc(n.sentiment || "NEUTRAL")}</span>
                   <span class="dx-np-title">${esc(n.title)}</span>
+                  <span class="dx-badge ${n.sentiment === "BULLISH" ? "pos" : n.sentiment === "BEARISH" ? "neg" : "neutral"}">${esc(humanizeTag(n.sentiment || "NEUTRAL"))}</span>
                 </li>`).join("")}
             </ul>` : `<p class="dx-muted-sm">No recent headlines fetched yet. Visit News Agent to sync RSS &amp; NSE filings.</p>`}
         </section>
@@ -311,8 +333,8 @@ export function mountSignals(mountEl, store, router) {
             <div class="dx-stat"><span class="dx-k">Confidence</span><strong class="dx-v">${a.confidence ?? 0}%</strong></div>
           </div>
           <div class="dx-why-box">
-            <div class="dx-label-sm">WHY AGENTS AGREED / DISAGREED</div>
-            <ul class="dx-bullets">${(a.reasons || ["Select or search an active NSE stock to evaluate confluence."]).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+            <div class="dx-label-sm">Why agents agreed or passed</div>
+            <ul class="dx-bullets">${(a.reasons || ["Select or search an active NSE stock to evaluate confluence."]).map((r) => `<li>${esc(cleanEngineSummary(r))}</li>`).join("")}</ul>
           </div>
           <div class="dx-row-gap">
             <button type="button" class="dx-btn-gold" id="sig-btn-validate" ${d.entry ? "" : "disabled"}>Validate setup</button>
@@ -331,7 +353,7 @@ export function mountSignals(mountEl, store, router) {
             <span>LTP <strong>${ind.ltp ? fmtINR(ind.ltp) : "—"}</strong></span>
             <span>VWAP <strong>${ind.vwap ? fmtINR(ind.vwap) : "—"}</strong></span>
             <span>RSI(14) <strong>${ind.rsi ?? "—"}</strong></span>
-            <span>MA20/200 Cross <strong>${esc(a.ma20_200?.cross_status || "NONE")}</strong></span>
+            <span>MA20/200 Cross <strong>${esc(humanizeTag(a.ma20_200?.cross_status || "NONE"))}</strong></span>
             <span>Phase <strong>${esc(a.market_phase?.expected_change || "—")}</strong></span>
           </div>
         </section>` : `
@@ -496,7 +518,7 @@ export function mountProChart(mountEl, store) {
         </div>
 
         <div class="dx-kv-strip">
-          <span>MA 20/200 ${infoTip("MA 20/200")}: <strong>${esc(a.ma20_200?.available ? `${a.ma20_200.ma20}/${a.ma20_200.ma200} (${a.ma20_200.cross_status})` : "Needs >=200 bars (try 1D)")}</strong></span>
+          <span>MA 20/200 ${infoTip("MA 20/200")}: <strong>${esc(a.ma20_200?.available ? `${a.ma20_200.ma20}/${a.ma20_200.ma200} (${humanizeTag(a.ma20_200.cross_status)})` : "Needs >=200 bars (try 1D)")}</strong></span>
           <span>Fibonacci: <strong>${esc(a.fibonacci?.levels ? `${a.fibonacci.nearest_level} ${fmtINR(a.fibonacci.nearest_price)}` : "—")}</strong></span>
           <span>Phase Shift: <strong>${esc(a.market_phase?.expected_change ? `${a.market_phase.expected_change} · ${a.market_phase.expected_time_ist}` : "—")}</strong></span>
         </div>
@@ -702,7 +724,7 @@ export function mountTechnical(mountEl, store) {
           <div class="dx-card-head"><h2>MA 20/200, Fibonacci &amp; Market Phase</h2></div>
           <div class="dx-stat-grid">
             <div class="dx-stat"><span class="dx-k">MA 20/200 ${infoTip("MA 20/200")}</span><strong>${ma.available ? `${ma.ma20} (${ma.ma20_posture}) / ${ma.ma200} (${ma.ma200_posture})` : "Switch to 1D Chart for 200-bar history"}</strong></div>
-            <div class="dx-stat"><span class="dx-k">Crossing Status</span><strong class="${ma.cross_alert_valid ? "gold" : ""}">${esc(ma.cross_status || "NONE")} ${ma.posture_valid ? "(Slant/Horiz Valid)" : ""}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Crossing Status</span><strong class="${ma.cross_alert_valid ? "gold" : ""}">${esc(humanizeTag(ma.cross_status || "NONE"))} ${ma.posture_valid ? "(Slant/Horiz Valid)" : ""}</strong></div>
             <div class="dx-stat"><span class="dx-k">Fib Golden Pocket ${infoTip("Fib 0.618")}</span><strong>${fib.golden_pocket?.length === 2 ? `${fmtINR(fib.golden_pocket[0])}–${fmtINR(fib.golden_pocket[1])}` : "—"}</strong></div>
             <div class="dx-stat"><span class="dx-k">Phase Change</span><strong>${esc(ph.expected_change || ph.current_phase || "Monitoring")}</strong></div>
             <div class="dx-stat"><span class="dx-k">Expected IST Window</span><strong class="gold">${esc(ph.expected_time_ist || "—")}</strong></div>

@@ -1,54 +1,55 @@
-# Design System: NSE-QUANT 3D Neural Cockpit
+# Design System: DHANVIX Gen-Z Cockpit
 
-Dark cyber-quant NSE cash-equity intraday multi-agent trading terminal preserving the original `NSE-QUANT // 3D NEURAL COCKPIT` aesthetic (`#03060c` void, `#0a1528` radial core, `#22d3ee` cyan telemetry accents, `#38bdf8` structural hairlines, and `JetBrains Mono` tabular precision).
+Modern Gen-Z Indian NSE cash-equity intraday decision-support platform (`DHANVIX by CMS`) built on a warm obsidian-and-gold dark fintech foundation with rounded bento hierarchy (`12px–16px` cards, `8px` buttons and tabs), approachable micro-copy, scannable visual confidence bars, and tabular mono telemetry (`09:15–15:30 IST`).
 
 ## 1. Visual Theme & Atmosphere
 
-High-density dark cybernetic mission-control cockpit (`#03060c`–`#07101f` deep space surfaces) with subtle electric-cyan atmospheric glow (`rgba(34, 211, 238, 0.35)` hero border and `rgba(56, 189, 248, 0.14)` panel hairlines). Monospaced tabular typography throughout for aligned prices, timestamps, indicators, and 8-agent statuses during active NSE cash market hours (`09:15–15:30 IST`).
+Confident, high-clarity modern neo-fintech terminal designed for young Indian cash-equity traders who value zero-clutter decisions over noisy legacy broker screens. Deep Obsidian (`#050406`) backdrop pairs with Deep Charcoal (`#110906`) bento modules, Elevated Espresso (`#1A100A`) interactive inner wells, subtle Warm Bronze hairlines (`#302014`), selective Metallic Gold (`#E38B18`) action focal points, and readable Daylight Ivory (`#FAF7F2`) light mode parity.
 
 ## 2. Color Palette & Roles
 
 ### Primary Foundation
-- **Deep Void (`#03060c` / `--bg-void`)**: Root viewport backdrop and `--bg-body-radial` (`#0a1528` -> `#03060c`) ambient halo.
-- **Cockpit Chrome (`#050911` to `#07101f`)**: Top header bar gradient, ticker strip, table headers, and bottom disclaimer bar.
-- **Panel Glass (`rgba(8, 14, 26, 0.96)` -> `rgba(4, 8, 15, 0.98)`)**: Card containers (`#060b14` solid, `#08101d` inner wells, `#091322` controls).
-- **Hairline Frame (`rgba(56, 189, 248, 0.14)` / `--border-dim`)**: Crisp semi-translucent cyan-slate dividers and card edges (`rgba(34, 211, 238, 0.35)` on hero 3D panel).
+- **Obsidian Black (`#050406`)**: Primary canvas backdrop and chart plot background (`#FAF7F2` in Light mode).
+- **Sidebar Espresso (`#0B0908`)**: Slim sticky header, navigation drawer, and bottom mobile bar (`#F3EDE2` in Light mode).
+- **Deep Charcoal (`#110906`)**: Bento card surface (`#FFFFFF` in Light mode).
+- **Elevated Surface (`#1A100A`)**: Inner numeric wells, inputs, segmented controls, and hover fill (`#EFE7DA` in Light mode).
+- **Bronze Hairline (`#302014`)**: Restrained 1px structural card and button borders (`#DDD0BE` in Light mode).
 
 ### Accent & Interactive
-- **Electric Cyan (`#22d3ee` / `--cyan`)**: Active tabs, active symbol pills, confluence highlights, ORB bounds, EMA-9 line, and radar inner reticle (`0x22d3ee`).
-- **Sky Telemetry (`#38bdf8` / `--blue`)**: Geodesic 3D wireframe dome (`0x38bdf8`), topological ridge web, Supertrend line, and scrollbars.
-- **Brand Badge Gradient (`linear-gradient(135deg, #0ea5e9, #2563eb)`)**: `NSE` brand badge fill with subtle glow.
+- **Metallic Gold (`#E38B18`)**: Primary action CTAs, active nav highlights, rank accents, and analytical series (`#C2710C` in Light mode).
+- **Rich Bronze (`#A55B11`)**: Subtle border accents and pressed CTA borders.
+- **Champagne Gold (`#FCE38E`)**: High-emphasis highlights, active indicators, and dark-mode gold labels (`#8F4A09` in Light mode).
 
 ### Typography & Text Hierarchy
-- **Ice White (`#d8e6f8` / `#f8fafc` / `--text-main`)**: Primary figures, LTP prices, table values, and headings (`#f0f7ff`).
-- **Sky Label (`#7dd3fc` / `#93c5fd`)**: Card titles and scrolling LIVE FEED ticker copy.
-- **Slate Muted (`#5d7392` / `#3d506b`)**: Field labels, axes, timestamps, and collapsed tab text.
+- **Platinum White (`#EFEDE6`)**: Primary headings, wordmark, ticker symbols, and key numeric values (`#1A120B` in Light mode).
+- **Warm Sand (`#A69B8D`)**: Secondary body explanations, subtitles, and neutral data (`#4E4237` in Light mode).
+- **Muted Umber (`#8E8275`)**: Timestamps, captions, and table column headers (`#65594D` in Light mode).
 
-### Functional States
-- **Signal Emerald (`#10f59d` / `--green`)**: Bullish setups, LONG candles, T1 target, approved status, and Long Setup selector.
-- **Alert Crimson (`#ff3b5c` / `--red`)**: Bearish setups, SHORT candles, stop-loss line, Risk Agent veto lock, Short Setup selector, and live feed badge.
-- **Warning Amber (`#ffb830` / `--amber`)**: VWAP overlay, caution windows, POC highlights, and active 3D target ring.
-- **Amethyst (`#a78bfa` / `--violet`)**: Secondary EMA-21 average and bearish FVG zone fill.
+### Functional Market States
+- **Signal Emerald (`#16A36A`)**: Long setups, positive returns, target levels, and open market indicators.
+- **Alert Crimson (`#E05252`)**: Short setups, negative changes, stop-loss levels, and risk veto alerts.
 
 ## 3. Typography Rules
 
-- **JetBrains Mono (`'JetBrains Mono', 'Cascadia Mono', 'Fira Code', 'Consolas', monospace`, `tabular-nums`)**: Unified terminal font family across headers (`12.5px`, `800` weight), hero risk/telemetry figure (`20px`, `800` weight), KPIs (`11.5px`), card headers (`9.5px`, `0.09em` tracking), scanner tables (`9.5px`), and micro labels (`7.5px–8.5px`).
+- **Bricolage Grotesque**: Expressive, modern display headers (`DHANVIX` wordmark at `20px` `600`, `h1` titles at `28px–36px` `600` weight, `-0.02em` tracking; setup ticker symbols at `20px` `600`).
+- **DM Sans**: Crisp modern interface sans-serif (`14px` base body copy, `1.55` line-height, `500–600` button/nav weight, sentence case across headers and tabs).
+- **JetBrains Mono**: Tabular monospace numerals (`tabular-nums`) for prices (`₹1,341.60`), percentage changes, R:R ratios, countdown timers, and chart axes (`12px–14px` `500–600` weight).
 
 ## 4. Component Stylings
 
-- **Top Command Bar & View Switcher**: Full-width `#07101f`–`#050a14` bar with `NSE` cyan-blue gradient badge, bordered 4-tab switcher (`4px` radius, `#22d3ee`–`#10f59d` active gradient wash), quick NSE symbol bar (`RELIANCE`, `TCS`, `HDFCBANK`, `BEL`, `HAL`, `TATASTEEL`), inline ticker lookup, KPI strip, and `REAL DATA` pulse indicator.
-- **Persistent Risk Veto Banner**: `#08101d` banner with `3px` cyan left accent bar (`#ff3b5c` when locked, `#ffb830` when cautioned) enforcing Risk Agent limits (`1%` risk cap, max `3/day`, `<=2.5 ATR` anti-chasing, `<=10%` cost cap, `15:10 IST` square-off guard).
-- **3D Watchlist Topology Hero**: Two-column WebGL scene (`#09172e` -> `#040811` -> `#02050a` radial backdrop) bordered in `rgba(34, 211, 238, 0.35)` plotting Relative Volume × % Change × ATR pillars, cyan geodesic dome, radar reticle, and Bezier filaments linking Live Confluence Signals to 3D nodes.
-- **Intraday Chart & Scanner Cards**: Crisp `3px–4px` sharp corners, sticky `#07101f` table headers, `#040912` inputs, and high-contrast Emerald/Crimson Long/Short Risk Validator controls.
+- **Bento Cards & Inner Wells**: `12px–16px` (`--r-md` / `--r-lg`) rounded bento cards on `#110906` with `1px solid #302014` border and `20px–28px` internal breathing room; inner price/SL/target wells use `8px` (`--r-sm`) radius on `#1A100A`.
+- **Buttons, Tabs & Chips**: `8px` rounded-rectangle geometry (`ROUND_EIGHT` nested inside `ROUND_TWELVE` bento cards); primary CTAs use solid Metallic Gold `#E38B18` with `#050406` ink and calm `#EE9B2B` hover shift (no glowing halos or neon sweeps).
+- **Visual Micro-Widgets**: Inline AI confidence meters / progress bars inside top setup cards, clean Lucide 1.5px stroke icons in navigation, and slide-in drawer (`280px–300px`).
+- **Inputs & Dropdowns**: `40px–44px` height, `8px` radius, `#1A100A` inset surface with `#E38B18` focus border.
 
 ## 5. Layout Principles
 
-- **Desktop Bento Cockpit (`100vh`)**: Three-column grid (`1.08fr 1.12fr 1.12fr`) across three rows (`118px minmax(0, 1fr) 136px`) housing Capital & Risk Budget, Confluence, Planner Top 5, Technical/SMC micro-cards, Live Confluence Signals, 3D Watchlist Topology, Backtest Guard, Universe Heatmap, Agent Log Console, Journal Accuracy, 8-Agent Status Strip, and `"Decision-support only. Not financial advice."` footer.
-- **Multi-View Tabs & Responsive Mobile (`<= 900px`)**: Switched views (`3D COCKPIT`, `TECH · SMC CHART`, `PLANNER · DESK · NEWS`, `BACKTEST · JOURNAL`) stacking to single column on mobile with fixed 4-tab `.mobile-bottom-nav`.
+- **Desktop Viewport (`1280px–1440px`)**: `58px` optional icon rail + centered fluid bento workspace (`max-width: 1260px`) anchored by golden-ratio `1fr : 1.618fr` desktop splits and a 4-stat KPI bento strip (`min-height` matched).
+- **Mobile First (`360px+`)**: Sticky compact header (`hamburger + bull emblem + DHANVIX wordmark | theme switch + live status + clock`), single-column stacked bento cards, and persistent 5-tab mobile bottom dock (`Home`, `Signals`, `Chart`, `Planner`, `More`).
 
 ## 6. Design System Notes for Stitch Generation
 
-- **Atmosphere keywords**: Deep-space cyber cockpit, `#03060c` void, `#0a1528` radial core, electric cyan `#22d3ee` and sky `#38bdf8` wireframes, Emerald `#10f59d` / Crimson `#ff3b5c` signals, monospace `JetBrains Mono` telemetry.
+- **Atmosphere keywords**: Modern Gen-Z Indian neo-fintech bento UI, confident and approachable, Obsidian `#050406` canvas, Deep Charcoal `#110906` 12px bento cards, Metallic Gold `#E38B18` 8px primary buttons, Champagne `#FCE38E`, Emerald `#16A36A` / Crimson `#E05252` market semantics.
 - **Component prompts**:
-  1. Multi-agent NSE cash-equity 3D trading cockpit on `#03060c` dark radial backdrop with `#07101f` top header, glowing `rgba(34, 211, 238, 0.35)` central Three.js topology orb connected via Bezier curves to Live Confluence Signals rows.
-  2. Intraday Smart Money Concepts (SMC) chart panel displaying candlesticks (`#10f59d`/`#ff3b5c`), amber VWAP (`#ffb830`), cyan ORB levels (`#22d3ee`), Volume Profile histogram, and confluence factor bars.
+  1. Gen-Z Indian NSE cash-equity intraday decision dashboard with slim header, 4 bento session KPI tiles, Top 3 Setup bento cards featuring inline confidence progress meters, Long/Short semantic chips, Entry/SL/Target grid, and conversational "Why this trade?" summaries.
+  2. Interactive candlestick & SMC pro-chart workspace with 61.8% chart stage, draggable glass-free overlay dock, AI conviction bars, and mobile sticky trade validation sheet.

@@ -828,7 +828,7 @@ function createGoldVaultCore(goldBarsGltf, coinPileGltf) {
   ctx.fillRect(0, 0, 256, 256);
 
   ctx.fillStyle = "#1e1302";
-  ctx.font = "600 160px 'IBM Plex Mono', Consolas, sans-serif";
+  ctx.font = "600 160px 'JetBrains Mono', Consolas, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("₹", 128, 136);
@@ -1029,7 +1029,7 @@ class BaseStudioScene {
     });
 
     ctx.fillStyle = "rgba(148, 163, 184, 0.65)";
-    ctx.font = "500 8px 'IBM Plex Mono', Consolas, monospace";
+    ctx.font = "500 8px 'JetBrains Mono', Consolas, monospace";
     ctx.fillText("3D ORDERBOOK TOPOLOGY · 360° ROTATION · NEURAL CONDUIT SYNC", w * 0.08, chartY + 33);
 
     // 2) Color-Matched S-Curve Energy Conduits into REAL Animated Bone Targets

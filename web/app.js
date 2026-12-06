@@ -111,10 +111,16 @@ function updateChromeFromStore() {
           <div class="dx-progress-bar"><span></span></div>
         </div>`);
     }
-    if ((store.isMarketClosed() || store.fromCacheOnly) && st) {
+    if (store.isMarketClosed() && st) {
       parts.push(`
         <div class="dx-banner tone-neutral">
-          <span>Market closed. Showing last session's data · <strong>as of ${esc(store.cachedAtIst || st.updated_ist || "last session")}</strong></span>
+          <span>Market closed. Showing last verified session · <strong>as of ${esc(store.cachedAtIst || st.updated_ist || "last session")}</strong></span>
+          <button type="button" class="dx-btn-ghost dx-btn-xs" id="bn-refresh">Refresh</button>
+        </div>`);
+    } else if (store.fromCacheOnly && st) {
+      parts.push(`
+        <div class="dx-banner tone-neutral">
+          <span>Showing saved snapshot (${esc(store.cachedAtIst || st.updated_ist || "cached")}) · syncing live quotes...</span>
           <button type="button" class="dx-btn-ghost dx-btn-xs" id="bn-refresh">Refresh</button>
         </div>`);
     }

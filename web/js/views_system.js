@@ -4,7 +4,7 @@
  *   #/news, #/assistant, #/backtest, #/journal, #/agents, #/logs, #/alerts, #/settings, #/about
  */
 
-import { esc, fmtINR, fmtCompactINR, infoTip, getDynamicAgentCount, JARGON_GLOSSARY, APP_VERSION } from "/js/branding.js";
+import { esc, fmtINR, fmtCompactINR, infoTip, getDynamicAgentCount, JARGON_GLOSSARY, APP_VERSION, humanizeTag, cleanEngineSummary } from "/js/branding.js";
 import { showToast, safeRenderWidget } from "/js/ui.js";
 
 const MIN_WINRATE_SAMPLE = 30;
@@ -319,8 +319,8 @@ export function mountAgents(mountEl, store) {
           <div class="dx-ag-list">
             ${dir.map((a) => `
               <button type="button" class="dx-ag-card ${a.agent_name === selAgent ? "active" : ""}" data-ag-sel="${esc(a.agent_name)}">
-                <div class="dx-sc-head"><strong>${esc(a.label)}</strong><span class="dx-badge ${a.state === "ERROR" ? "neg" : a.state === "RUNNING" ? "gold" : "pos"}">${esc(a.state || "READY")}</span></div>
-                <div class="dx-muted-sm">${esc(a.currently_doing || a.summary || "")}</div>
+                <div class="dx-sc-head"><strong>${esc(a.label)}</strong><span class="dx-badge ${a.state === "ERROR" ? "neg" : a.state === "RUNNING" ? "gold" : "pos"}">${esc(humanizeTag(a.state || "READY"))}</span></div>
+                <div class="dx-muted-sm">${esc(cleanEngineSummary(a.currently_doing || a.summary || ""))}</div>
               </button>`).join("") || `<p class="dx-muted-sm">Loading pipeline registry...</p>`}
           </div>
         </section>
@@ -338,7 +338,7 @@ export function mountAgents(mountEl, store) {
             </div>
             <div class="dx-label-sm" style="margin-top:12px;">RECENT EXECUTION LOGS</div>
             <ul class="dx-clean-list">
-              ${logs.filter((l) => l.agent_name === activeAg.agent_name).slice(0, 5).map((l) => `<li><span class="dx-muted-sm">${esc(l.created_ist)}</span> · <strong>${esc(l.symbol)}</strong> — ${esc(l.summary)}</li>`).join("") || `<li class="dx-muted-sm">No events logged yet.</li>`}
+              ${logs.filter((l) => l.agent_name === activeAg.agent_name).slice(0, 5).map((l) => `<li><span class="dx-muted-sm">${esc(l.created_ist)}</span> · <strong>${esc(l.symbol)}</strong> — ${esc(cleanEngineSummary(l.summary))}</li>`).join("") || `<li class="dx-muted-sm">No events logged yet.</li>`}
             </ul>` : `<p class="dx-muted-sm">Select an agent on the left to inspect inputs &amp; outputs.</p>`}
         </section>
       </div>
@@ -373,7 +373,11 @@ export function mountLogs(mountEl, store) {
             <table class="dx-table">
               <thead><tr><th>Time (IST)</th><th>Agent</th><th>Symbol</th><th>Bias</th><th class="num">Conf</th><th>Summary</th></tr></thead>
               <tbody>
-                ${logs.map((l) => `<tr><td class="dx-muted-sm">${esc(l.created_ist)}</td><td>${esc(l.agent_name)}</td><td><strong>${esc(l.symbol)}</strong></td><td>${esc(l.bias)}</td><td class="num">${l.confidence ?? 0}%</td><td>${esc(l.summary)}</td></tr>`).join("")}
+                ${logs.map((l) => {
+                  const agObj = dir.find((x) => x.agent_name === l.agent_name);
+                  const agLabel = agObj?.label || humanizeTag(l.agent_name);
+                  return `<tr><td class="dx-muted-sm">${esc(l.created_ist)}</td><td>${esc(agLabel)}</td><td><strong>${esc(l.symbol)}</strong></td><td>${esc(humanizeTag(l.bias))}</td><td class="num">${l.confidence ?? 0}%</td><td>${esc(cleanEngineSummary(l.summary))}</td></tr>`;
+                }).join("")}
               </tbody>
             </table>
           </div>` : `<div class="dx-empty-wide"><h3>No execution events match</h3></div>`}
@@ -413,7 +417,7 @@ export function mountAlerts(mountEl, store) {
       <section class="dx-card">
         <div class="dx-card-head">
           <h2>Automatic Delivery Channels &amp; Schedule</h2>
-          <span class="dx-badge ${anyChanReady ? "pos" : "gold"}">${anyChanReady ? "CONNECTED" : "CHANNELS PENDING SERVER KEYS"}</span>
+          <span class="dx-badge ${anyChanReady ? "pos" : "gold"}">${anyChanReady ? "CONNECTED" : "AWAITING CHANNEL SETUP"}</span>
         </div>
 
         <div class="dx-kv-strip" style="margin-bottom:12px;">
@@ -446,11 +450,11 @@ export function mountAlerts(mountEl, store) {
         </div>
 
         <p class="dx-muted-sm" style="margin-top:12px;">
-          Note: Alerts are triggered automatically by the server scheduler — you do not need to click Send or Push. If deployed on a free cloud tier that sleeps after 15 minutes idle, keep an external uptime monitor pinging <code>/ping</code> every 5 minutes during market hours.
+          Alerts run automatically on the DHANVIX schedule — no manual push is needed. Keep your iPhone ntfy topic or Telegram bot linked to receive instant notifications even when this website is closed.
         </p>
 
         <details class="dx-accordion" style="margin-top:14px;">
-          <summary>Optional manual test &amp; developer configuration</summary>
+          <summary>Diagnostic test &amp; channel setup details</summary>
           <div style="margin-top:12px; display:flex; flex-direction:column; gap:12px;">
             <div class="dx-row-gap">
               <button type="button" class="dx-btn-outline dx-btn-sm" id="al-pulse-now">Run One-Off Diagnostic Pulse Now</button>
@@ -466,12 +470,12 @@ export function mountAlerts(mountEl, store) {
               </label>
               <label class="dx-field">
                 <span>Test Message</span>
-                <input type="text" id="al-msg" value="DHANVIX BY CMS test notification"/>
+                <input type="text" id="al-msg" value="DHANVIX live alert check"/>
               </label>
               <button type="submit" class="dx-btn-outline">Send Diagnostic Test</button>
             </form>
             <p class="dx-muted-sm" style="margin:0;">
-              Alerts are logged locally in SQLite and dispatched over HTTP. Configure server environment keys <code>NTFY_TOPIC</code>, <code>TELEGRAM_BOT_TOKEN</code>, and <code>TELEGRAM_CHAT_ID</code> (plus optional <code>TELEGRAM_CHAT_ID2</code>) in your hosting dashboard; Telegram recipients must send <code>/start</code> to your bot once.
+              Alerts are logged in SQLite and dispatched over HTTPS. On free cloud hosting that sleeps after idle periods, configure an uptime monitor on <code>/ping</code> every 5 minutes during market hours, set <code>NTFY_TOPIC</code>, <code>TELEGRAM_BOT_TOKEN</code>, and <code>TELEGRAM_CHAT_ID</code>, and send <code>/start</code> to your Telegram bot once.
             </p>
           </div>
         </details>
@@ -479,12 +483,12 @@ export function mountAlerts(mountEl, store) {
 
       <section class="dx-card">
         <div class="dx-card-head"><h2>Telegram-Monitored Active Holdings (${held.length})</h2></div>
-        ${held.length ? `<ul class="dx-clean-list">${held.map((p) => `<li><span class="dx-badge ${p.status === "SELL_WARNED" ? "neg" : "pos"}">${esc(p.status)}</span> <strong>${esc(p.side)} ${esc(p.symbol)}</strong> @ ${fmtINR(p.buy_price)} · Target ${fmtINR(p.target_1)} · SL ${fmtINR(p.stop_loss)}${p.warning_reason ? `<div class="neg" style="font-size:12px;">Threat: ${esc(p.warning_reason)}</div>` : `<div class="dx-muted-sm">All agents monitoring continuously every 25s (even when website is closed)</div>`}</li>`).join("")}</ul>` : `<p class="dx-muted-sm">No active holdings registered yet. Message your Telegram bot <strong>&ldquo;I bought TATASTEEL&rdquo;</strong> anytime — all agents will monitor it and send an urgent <strong>SELL ASAP</strong> alert if anything turns wrong.</p>`}
+        ${held.length ? `<ul class="dx-clean-list">${held.map((p) => `<li><span class="dx-badge ${p.status === "SELL_WARNED" ? "neg" : "pos"}">${esc(humanizeTag(p.status))}</span> <strong>${esc(p.side)} ${esc(p.symbol)}</strong> @ ${fmtINR(p.buy_price)} · Target ${fmtINR(p.target_1)} · SL ${fmtINR(p.stop_loss)}${p.warning_reason ? `<div class="neg" style="font-size:12px;">Threat: ${esc(p.warning_reason)}</div>` : `<div class="dx-muted-sm">All agents monitoring continuously every 25s (even when website is closed)</div>`}</li>`).join("")}</ul>` : `<p class="dx-muted-sm">No active holdings registered yet. Message your Telegram bot <strong>&ldquo;I bought TATASTEEL&rdquo;</strong> anytime — all agents will monitor it and send an urgent <strong>SELL ASAP</strong> alert if anything turns wrong.</p>`}
       </section>
 
       <section class="dx-card">
         <div class="dx-card-head"><h2>Recent Auto-Dispatch Log (${alerts.length})</h2></div>
-        ${alerts.length ? `<ul class="dx-clean-list">${alerts.map((x) => `<li><span class="dx-badge ${x.delivered ? "pos" : "gold"}">${esc(x.channel)}</span> <strong>${esc(x.symbol)}</strong> · ${esc(x.created_ist)} — ${esc(cleanAlertStatusNote(x.status_note))}<div class="dx-muted-sm">${esc(x.message)}</div></li>`).join("")}</ul>` : `<p class="dx-muted-sm">No dispatches logged yet.</p>`}
+        ${alerts.length ? `<ul class="dx-clean-list">${alerts.map((x) => `<li><span class="dx-badge ${x.delivered ? "pos" : "gold"}">${esc(x.channel)}</span> <strong>${esc(x.symbol)}</strong> · ${esc(x.created_ist)} — ${esc(cleanAlertStatusNote(x.status_note))}<div class="dx-muted-sm">${esc(cleanEngineSummary(x.message))}</div></li>`).join("")}</ul>` : `<p class="dx-muted-sm">No dispatches logged yet.</p>`}
       </section>
     `;
 
@@ -525,12 +529,12 @@ export function mountSettings(mountEl, store) {
       <div class="dx-2col">
         <section class="dx-card">
           <div class="dx-card-head"><h2>Experience &amp; Theme</h2></div>
-          <div class="dx-label-sm">VIEW COMPLEXITY</div>
+          <div class="dx-label-sm">View complexity</div>
           <div class="dx-seg-row" style="margin-bottom:14px;">
             <button type="button" class="dx-seg-btn ${store.prefs.mode === "beginner" ? "active" : ""}" id="set-m-beg"><strong>Beginner</strong><span>Clear verdicts &amp; plain English.</span></button>
             <button type="button" class="dx-seg-btn ${store.prefs.mode === "pro" ? "active" : ""}" id="set-m-pro"><strong>Pro</strong><span>Full matrices &amp; audit telemetry.</span></button>
           </div>
-          <div class="dx-label-sm">VISUAL THEME</div>
+          <div class="dx-label-sm">Visual theme</div>
           <div class="dx-seg-row">
             <button type="button" class="dx-seg-btn ${store.prefs.theme === "dark" ? "active" : ""}" id="set-t-dark"><strong>Obsidian &amp; Gold</strong><span>Default DHANVIX dark terminal.</span></button>
             <button type="button" class="dx-seg-btn ${store.prefs.theme === "light" ? "active" : ""}" id="set-t-light"><strong>Ivory &amp; Bronze</strong><span>High-contrast daylight mode.</span></button>
@@ -549,7 +553,7 @@ export function mountSettings(mountEl, store) {
           </form>
 
           <details class="dx-accordion" style="margin-top:14px;">
-            <summary>Developer diagnostics &amp; data feeds</summary>
+            <summary>System health &amp; market data feeds</summary>
             <div class="dx-kv-list" style="margin-top:8px;">
               <div><span class="dx-k">YFinance Market Feed</span><strong>${esc(h.yfinance?.status || "IDLE")}</strong></div>
               <div><span class="dx-k">RSS Financial Feeds</span><strong>${esc(h.rss?.status || "IDLE")}</strong></div>

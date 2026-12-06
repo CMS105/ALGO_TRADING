@@ -70,10 +70,67 @@ export function getDynamicAgentCount(state) {
   return st.length || 0;
 }
 
+const HUMAN_TAGS = {
+  TREND_CONTINUATION: "Trend Continuation",
+  VOL_EXPANSION_BREAKOUT: "Volatility Breakout",
+  RANGE_MEAN_REVERT: "Mean Reversion",
+  VALID_0915: "Confirmed",
+  INVALIDATED_GAP: "Gap Rejected",
+  MANUAL_PRE_POST: "Manual Plan",
+  PRE_OPEN: "Pre-Open",
+  POST_CLOSE: "Post-Close",
+  PENDING: "Pending Open",
+  IMMINENT_BULL_CROSS: "Bullish Cross Near",
+  IMMINENT_BEAR_CROSS: "Bearish Cross Near",
+  BULLISH_CROSS: "Golden Cross",
+  GOLDEN_CROSS: "Golden Cross",
+  BEARISH_CROSS: "Bearish Cross",
+  DEATH_CROSS: "Bearish Cross",
+  ORB_BREAKOUT: "ORB Breakout",
+  SELL_WARNED: "Exit Alert",
+  ACTIVE: "Monitoring",
+  NEUTRAL: "Neutral",
+  BULLISH: "Bullish",
+  BEARISH: "Bearish",
+  LONG: "Long",
+  SHORT: "Short",
+  NONE: "None",
+};
+
+/** Translate internal engine enum/snake_case strings into clean customer labels */
+export function humanizeTag(raw, fallback = "—") {
+  const s = String(raw || "").trim();
+  if (!s) return fallback;
+  const upper = s.toUpperCase();
+  if (HUMAN_TAGS[upper]) return HUMAN_TAGS[upper];
+  return s
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/\b([a-z])/g, (_, ch) => ch.toUpperCase());
+}
+
+/** Sanitize raw backend engine strings (e.g. Regime=TREND_CONTINUATION) into plain English */
+export function cleanEngineSummary(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  Object.keys(HUMAN_TAGS).forEach((k) => {
+    if (k.includes("_") || k === "HORIZONTAL") {
+      s = s.replaceAll(k, HUMAN_TAGS[k]);
+    }
+  });
+  s = s.replaceAll("HORIZONTAL/HORIZONTAL", "Flat Posture")
+       .replaceAll("SLANT/", "Slant / ")
+       .replaceAll("HORIZONTAL", "Flat")
+       .replaceAll("Regime=", "Regime: ")
+       .replaceAll("WF Acc=", "Validation Acc: ");
+  return s;
+}
+
 /** Build human-readable plain-English explanation for any setup / trade pick */
 export function buildPlainEnglishWhy(pick, analysis = null) {
   const agree = pick?.agreeing_factors ?? analysis?.decision?.agreeing_factors ?? 0;
-  const setup = String(pick?.setup || analysis?.decision?.strategy || "intraday setup").replace(/[▲▼]/g, "").trim();
+  const setupRaw = String(pick?.setup || analysis?.decision?.strategy || "intraday setup").replace(/[▲▼]/g, "").trim();
+  const setup = humanizeTag(setupRaw, "Intraday Setup");
   const dir = String(pick?.direction || analysis?.decision?.candidate_direction || "LONG").toUpperCase();
   const rv = pick?.vol_surge ?? analysis?.indicators?.rel_volume;
   const ltp = pick?.ltp ?? analysis?.indicators?.ltp;
@@ -82,7 +139,7 @@ export function buildPlainEnglishWhy(pick, analysis = null) {
   const parts = [];
 
   if (agree > 0) parts.push(`${agree} of 6 factors agree (${dir})`);
-  else parts.push(`${dir} bias via ${setup}`);
+  else parts.push(`${dir} bias · ${setup}`);
 
   if (vwap && ltp) {
     parts.push(Number(ltp) >= Number(vwap) ? "trading above VWAP" : "trading below VWAP");
