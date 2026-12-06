@@ -1,4 +1,8 @@
 services:
+  # NOTE ON FREE-TIER CLOUD LIMITS (Target: ₹0/month):
+  # 1. Render Free Web Services spin down after 15 min idle (30-60s cold start) and have NO free Background Workers.
+  # 2. Render Free PostgreSQL expires 30 days after creation. For permanent ₹0 Postgres, use Neon Free PostgreSQL (1 GB / 100 CU-h/mo) via DATABASE_URL.
+  # 3. For true 24/7 independent background worker.py + scheduler.py at ₹0/mo, deploy docker-compose.yml / systemd onto Oracle Cloud Always Free (Ampere/Micro VM).
   - type: web
     name: nse-quant-3d-cockpit
     runtime: python
@@ -7,6 +11,12 @@ services:
     startCommand: python -u web_server.py
     healthCheckPath: /healthz
     envVars:
+      - key: APP_ENV
+        value: production
+      - key: SERVICE_ROLE
+        value: api
+      - key: ENABLE_EMBEDDED_WORKERS
+        value: "false"
       - key: PYTHON_VERSION
         value: "3.11.9"
       - key: PYTHONUNBUFFERED
@@ -21,11 +31,37 @@ services:
         value: "10000"
       - key: MAX_AFFORDABLE_PICK_PRICE
         value: "500"
+      - key: DATABASE_URL
+        sync: false
+      - key: NTFY_ENABLED
+        value: "true"
       - key: NTFY_TOPIC
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: TELEGRAM_ENABLED
+        value: "true"
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: WHATSAPP_ENABLED
+        value: "false"
+      - key: WHATSAPP_PAID_MESSAGES_ALLOWED
+        value: "false"
+      - key: WHATSAPP_MONTHLY_BUDGET_INR
+        value: "0"
+      - key: WHATSAPP_API_VERSION
+        value: "v21.0"
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_BUSINESS_ACCOUNT_ID
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_RECIPIENTS
         sync: false

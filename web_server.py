@@ -15,13 +15,15 @@ import queue
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import uvicorn
 
+from adapters.alert_adapter import process_whatsapp_webhook, verify_whatsapp_signature, verify_whatsapp_webhook
 from config import BASE_DIR, settings
+from core.jobs import build_system_health
 from engine.orchestrator import MultiAgentOrchestrator
 
 ORCH = MultiAgentOrchestrator()
@@ -39,9 +41,21 @@ mimetypes.add_type("image/webp", ".webp")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    ORCH.start_background_loops()
+    try:
+        ORCH.storage.upsert_heartbeat(
+            "api",
+            instance_id=f"api-{os.getpid()}",
+            status="OPERATIONAL",
+            pid=os.getpid(),
+            meta={"role": settings.worker.SERVICE_ROLE, "embedded_workers": settings.worker.ENABLE_EMBEDDED_WORKERS},
+        )
+    except Exception:
+        pass
+    if settings.worker.ENABLE_EMBEDDED_WORKERS:
+        ORCH.start_background_loops(force_embedded=True)
     yield
     ORCH.running = False
+    ORCH.alerts.stop_telegram_bot()
 
 
 app = FastAPI(
@@ -99,15 +113,89 @@ class AssistantChatRequest(BaseModel):
     detailed: Optional[bool] = None
 
 
+class PaperResetRequest(BaseModel):
+    capital_inr: float = 100_000.0
+    initial_capital_inr: Optional[float] = None
+    leverage_x: float = 1.0
+
+
 @app.get("/healthz")
 def healthz():
+    ms = ORCH.market_calendar.get_market_status(latest_data_ist=ORCH.scanner_updated_ist)
+    sys_h = build_system_health(ORCH.storage, orchestrator=ORCH, alerts=ORCH.alerts)
     return {
-        "ok": True,
+        "ok": bool(sys_h["database"]["ok"]),
+        "overall_status": sys_h["overall_status"],
         "service": "nse-quant-cash-cockpit",
         "segment": "NSE_CASH_EQ",
         "mode": settings.trading.TRADING_MODE,
         "live_orders_enabled": settings.trading.ALLOW_LIVE_ORDERS,
+        "api": sys_h["api"],
+        "database": sys_h["database"],
+        "worker": sys_h["worker"],
+        "scheduler": sys_h["scheduler"],
+        "channels": sys_h["channels"],
+        "market_status": {
+            "exchange": ms["exchange"],
+            "status": ms["status"],
+            "status_label": ms["status_label"],
+            "date": ms["date"],
+            "timezone": ms["timezone"],
+            "calendar_verified": ms["calendar_verified"],
+        },
     }
+
+
+@app.get("/api/system-health")
+def get_system_health():
+    return build_system_health(ORCH.storage, orchestrator=ORCH, alerts=ORCH.alerts)
+
+
+@app.get("/webhooks/whatsapp")
+def whatsapp_webhook_verify(request: Request):
+    params = request.query_params
+    challenge = verify_whatsapp_webhook(
+        mode=params.get("hub.mode", ""),
+        verify_token=params.get("hub.verify_token", ""),
+        challenge=params.get("hub.challenge", ""),
+        expected_token=settings.alerts.WHATSAPP_WEBHOOK_VERIFY_TOKEN,
+    )
+    if challenge is None:
+        raise HTTPException(status_code=403, detail="WhatsApp webhook verification failed")
+    return Response(content=challenge, media_type="text/plain")
+
+
+@app.post("/webhooks/whatsapp")
+async def whatsapp_webhook_events(request: Request):
+    raw_body = await request.body()
+    sig = request.headers.get("X-Hub-Signature-256", "")
+    if not verify_whatsapp_signature(raw_body, sig, settings.alerts.WHATSAPP_APP_SECRET):
+        raise HTTPException(status_code=403, detail="Invalid or missing Meta webhook signature")
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON webhook payload")
+    return process_whatsapp_webhook(payload, ORCH.storage)
+
+
+@app.get("/api/market-status")
+def get_market_status_endpoint(exchange: str = Query("ALL")):
+    """Central Asia/Kolkata NSE & BSE market calendar status endpoint."""
+    ex = str(exchange or "ALL").upper().strip()
+    daily = ORCH._compute_real_daily_risk()
+    locked = bool(daily.get("daily_locked", False))
+    ms = ORCH.market_calendar.get_market_status(
+        daily_locked=locked,
+        latest_data_ist=ORCH.scanner_updated_ist,
+    )
+    if ex in ("NSE", "BSE"):
+        chosen = dict(ms["exchanges"][ex])
+        chosen["exchanges"] = ms["exchanges"]
+        chosen["data_freshness"] = ms["data_freshness"]
+        chosen["ok"] = chosen["calendar_verified"]
+        return chosen
+    ms["ok"] = bool(ms["calendar_verified"])
+    return ms
 
 
 def _safe_web_file(rel: str) -> str:
@@ -367,6 +455,35 @@ def assistant_chat(req: AssistantChatRequest):
         max_price=req.max_price,
         detailed=req.detailed,
     )
+
+
+@app.get("/api/validation/state")
+def get_validation_state_endpoint():
+    return {"ok": True, "validation": ORCH.get_validation_state()}
+
+
+@app.post("/api/validation/run-cycle")
+def run_validation_cycle_endpoint(
+    symbol: Optional[str] = None,
+    timeframe: str = Query("5m", pattern="^(5m|15m)$"),
+    enforce_time_rules: bool = True,
+):
+    syms = [symbol] if symbol else None
+    res = ORCH.run_live_validation_cycle(symbols=syms, timeframe=timeframe, enforce_time_rules=enforce_time_rules)
+    ORCH.broadcast_state()
+    return {"ok": True, "result": res, "validation": ORCH.get_validation_state(), "state": ORCH.get_dashboard_state()}
+
+
+@app.post("/api/paper/reset")
+def reset_paper_account_endpoint(req: PaperResetRequest):
+    cap = req.initial_capital_inr if req.initial_capital_inr is not None else req.capital_inr
+    acct = ORCH.storage.reset_paper_account(
+        account_id="default_paper",
+        initial_capital_inr=cap,
+        leverage_x=min(1.0, max(1.0, req.leverage_x)),
+    )
+    ORCH.broadcast_state()
+    return {"ok": True, "account": acct, "validation": ORCH.get_validation_state(), "state": ORCH.get_dashboard_state()}
 
 
 @app.get("/api/stream")

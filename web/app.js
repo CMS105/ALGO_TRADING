@@ -5,7 +5,7 @@
  * Hamburger Slide Drawer with Focus Trap, Onboarding, Floating AI Sheet, and Global Error Boundary.
  */
 
-import { DHANVIX_BULL_SVG, APP_VERSION, esc, getDynamicAgentCount } from "/js/branding.js";
+import { DHANVIX_BULL_SVG, APP_VERSION, esc, getDynamicAgentCount, getExchangeBadge, getMarketFreshnessSummary } from "/js/branding.js";
 import { store } from "/js/store.js";
 import { DhanvixRouter, NAV_GROUPS } from "/js/router.js";
 import { initTooltips, maybeShowOnboarding, showToast } from "/js/ui.js";
@@ -82,11 +82,18 @@ function updateChromeFromStore() {
 
   const mChip = document.getElementById("hdr-market-chip");
   if (mChip) {
-    const win = st?.risk_banner?.window_status;
-    if (win === "ACTIVE_INTRADAY") { mChip.textContent = "NSE OPEN"; mChip.className = "dx-badge pos"; }
-    else if (win === "FORCE_EXIT_1510") { mChip.textContent = "EXIT"; mChip.className = "dx-badge neg"; }
-    else if (win) { mChip.textContent = window.innerWidth < 460 ? "CLOSED" : "MARKET CLOSED"; mChip.className = "dx-badge neutral"; }
-    else { mChip.textContent = "SYNCING"; mChip.className = "dx-badge gold"; }
+    const nseBadge = getExchangeBadge(st, "NSE");
+    const bseBadge = getExchangeBadge(st, "BSE");
+    const ms = st?.market_status;
+    mChip.textContent = nseBadge.label;
+    mChip.className = `dx-badge ${nseBadge.cls}`;
+    if (ms?.date) {
+      const bseTxt = bseBadge.label;
+      const reason = ms.holiday_name || ms.special_session_name || ms.session?.name || ms.day || "";
+      mChip.title = `${nseBadge.label} · ${bseTxt} | ${ms.day || ""} ${ms.date} (${ms.timezone || "Asia/Kolkata"})${reason ? ` · ${reason}` : ""}`;
+    } else {
+      mChip.title = nseBadge.error || "Syncing NSE/BSE market calendar (Asia/Kolkata)";
+    }
   }
 
   // Drawer footer source status dots
@@ -111,18 +118,34 @@ function updateChromeFromStore() {
           <div class="dx-progress-bar"><span></span></div>
         </div>`);
     }
-    if (store.isMarketClosed() && st) {
-      parts.push(`
-        <div class="dx-banner tone-neutral">
-          <span>Market closed. Showing last verified session · <strong>as of ${esc(store.cachedAtIst || st.updated_ist || "last session")}</strong></span>
-          <button type="button" class="dx-btn-ghost dx-btn-xs" id="bn-refresh">Refresh</button>
-        </div>`);
-    } else if (store.fromCacheOnly && st) {
-      parts.push(`
-        <div class="dx-banner tone-neutral">
-          <span>Showing saved snapshot (${esc(store.cachedAtIst || st.updated_ist || "cached")}) · syncing live quotes...</span>
-          <button type="button" class="dx-btn-ghost dx-btn-xs" id="bn-refresh">Refresh</button>
-        </div>`);
+    if (st) {
+      const ms = st.market_status || {};
+      const nseBadge = getExchangeBadge(st, "NSE");
+      const bseBadge = getExchangeBadge(st, "BSE");
+      const fresh = getMarketFreshnessSummary(st, store.cachedAtIst);
+      const nextLbl = ms.next_open?.label ? ` · Next open: <strong>${esc(ms.next_open.label)}</strong>` : "";
+      if (!nseBadge.verified || nseBadge.status === "UNKNOWN") {
+        const errMsg = String(ms.error || "Market holiday calendar could not be verified.").replace(/[.\s]+$/, "");
+        parts.push(`
+          <div class="dx-banner tone-neg">
+            <span><strong>${esc(nseBadge.label)}</strong> (${esc(bseBadge.label)}) — ${esc(errMsg)}. Latest data: <strong>${esc(fresh.dataTs)}</strong> (not live).</span>
+            <button type="button" class="dx-btn-ghost dx-btn-xs" id="bn-refresh">Refresh</button>
+          </div>`);
+      } else if (!nseBadge.isOpen) {
+        const tone = nseBadge.status === "HOLIDAY" || nseBadge.status === "PRE_OPEN" ? "tone-gold" : "tone-neutral";
+        const detail = ms.holiday_name || ms.special_session_name || ms.session?.name || ms.day || "";
+        parts.push(`
+          <div class="dx-banner ${tone}">
+            <span><strong>${esc(nseBadge.label)}</strong> · ${esc(bseBadge.label)} (${esc(ms.day || "")}, ${esc(ms.date || "")} IST${detail ? ` · ${esc(detail)}` : ""}). Last data as of <strong>${esc(fresh.dataTs)}</strong> (not live)${nextLbl}</span>
+            <button type="button" class="dx-btn-ghost dx-btn-xs" id="bn-refresh">Refresh</button>
+          </div>`);
+      } else if (store.fromCacheOnly) {
+        parts.push(`
+          <div class="dx-banner tone-neutral">
+            <span>Showing saved snapshot (as of ${esc(fresh.dataTs)} · not live) · syncing current session...</span>
+            <button type="button" class="dx-btn-ghost dx-btn-xs" id="bn-refresh">Refresh</button>
+          </div>`);
+      }
     }
     const failed = store.getFailedSources();
     if (store.lastError || failed.length) {

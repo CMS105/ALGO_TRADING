@@ -1,0 +1,49 @@
+# Separated ₹0/month Cloud Architecture (Oracle Cloud Always Free VM + Neon Free PostgreSQL or local volume)
+# Run all 3 independent processes cleanly without duplicate workers:
+#   docker compose up -d
+services:
+  api:
+    build: .
+    container_name: dhanvix-api
+    command: python -u web_server.py
+    ports:
+      - "8765:8765"
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      SERVICE_ROLE: api
+      ENABLE_EMBEDDED_WORKERS: "false"
+    volumes:
+      - dhanvix_data:/app/data_store
+    restart: unless-stopped
+
+  worker:
+    build: .
+    container_name: dhanvix-worker
+    command: python -u worker.py
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      SERVICE_ROLE: worker
+      WORKER_ID: cloud-worker-1
+    volumes:
+      - dhanvix_data:/app/data_store
+    restart: unless-stopped
+
+  scheduler:
+    build: .
+    container_name: dhanvix-scheduler
+    command: python -u scheduler.py
+    env_file:
+      - .env
+    environment:
+      APP_ENV: production
+      SERVICE_ROLE: scheduler
+    volumes:
+      - dhanvix_data:/app/data_store
+    restart: unless-stopped
+
+volumes:
+  dhanvix_data:

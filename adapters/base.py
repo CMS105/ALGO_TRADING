@@ -16,7 +16,7 @@ class MarketDataAdapter(ABC):
 
     @abstractmethod
     def get_quote(self, symbol: str) -> Dict[str, Any]:
-        """Return latest cash-segment quote snapshot for NSE equity ticker."""
+        """Return latest cash-segment quote snapshot for NSE or BSE equity ticker."""
 
     @abstractmethod
     def get_global_cues(self) -> Dict[str, Any]:

@@ -4,7 +4,7 @@
  *   #/planner, #/scanner, #/heatmap, #/risk-desk
  */
 
-import { esc, fmtINR, fmtCompactINR, fmtPct, infoTip, humanizeTag } from "/js/branding.js";
+import { esc, fmtINR, fmtCompactINR, fmtPct, infoTip, humanizeTag, getMarketFreshnessSummary } from "/js/branding.js";
 import { openSetupDetailSheet, showToast, safeRenderWidget } from "/js/ui.js";
 
 /* ═══════════════ ROUTE 7: NEXT-DAY PLANNER ═══════════════ */
@@ -136,19 +136,28 @@ export function mountScanner(mountEl, store, router) {
     else if (flt === "UPCOMING") list = list.filter((s) => s.is_upcoming || (s.vol_surge >= 1.15 && s.upside_pct >= 1.0));
     else if (flt === "GAINERS") list = list.filter((s) => s.pct_change > 0).sort((a, b) => b.pct_change - a.pct_change);
 
+    const stats = sc.scan_stats || {};
+    const cov = sc.coverage || {};
+    const nseCnt = cov.by_exchange?.NSE?.active ?? stats.by_exchange?.NSE ?? 0;
+    const bseCnt = cov.by_exchange?.BSE?.active ?? stats.by_exchange?.BSE ?? 0;
+    const covSummary = stats.attempted
+      ? `${stats.scan_mode === "COMPLETE" ? "Complete scan" : "Partial rotating scan"}: ${stats.attempted}/${stats.eligible || stats.instruments_available || stats.attempted} checked (${stats.failed || 0} failed) · NSE: ${nseCnt} · BSE: ${bseCnt} · Source: ${stats.provider || "yfinance"} (delayed)`
+      : `Registry: NSE ${nseCnt} · BSE ${bseCnt} (${cov.sources?.BSE?.status || "prices unavailable offline"})`;
+
     mountEl.innerHTML = `
       <div class="dx-page-head">
         <div>
-          <h1 class="dx-h1">All-NSE Cash Scanner</h1>
-          <p class="dx-sub">Non-penny (&ge; ₹90) small-cap, mid-cap, large-cap &amp; newly listed NSE equities sorted by momentum &amp; volume.</p>
+          <h1 class="dx-h1">NSE / BSE Cash Scanner</h1>
+          <p class="dx-sub">${esc(covSummary)}</p>
         </div>
         <div class="dx-head-meta">
-          <span class="dx-muted-sm">Updated ${esc(sc.updated_ist || store.cachedAtIst || "—")}</span>
+          <span class="dx-muted-sm">${esc(getMarketFreshnessSummary(st, store.cachedAtIst).shortText)}</span>
           <button type="button" class="dx-btn-outline dx-btn-sm" id="sc-refresh">↻ Refresh Scan</button>
         </div>
       </div>
 
       <section class="dx-card">
+        ${sc.error ? `<div class="dx-banner tone-neg" style="margin-bottom:10px;"><span><strong>Feed error:</strong> ${esc(sc.error)}</span></div>` : ""}
         <div class="dx-scanner-bar">
           <div class="dx-seg-pills">
             ${["ALL", "UNDER250", "UNDER500", "UPCOMING", "GAINERS"].map((f) => `<button type="button" class="dx-pill ${flt === f ? "active" : ""}" data-sc-flt="${f}">${f === "ALL" ? "Priority All (₹90+)" : f === "UNDER250" ? "₹90–₹250" : f === "UNDER500" ? "₹90–₹500" : f}</button>`).join("")}
@@ -170,20 +179,23 @@ export function mountScanner(mountEl, store, router) {
                   <th class="num">RelVol ${infoTip("RelVol")}</th>
                   <th class="num">Exp High</th>
                   <th class="num">SL ₹</th>
-                  <th>Setup / Phase</th>
+                  <th>Setup / Freshness</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 ${list.slice(0, 60).map((s) => `
                   <tr>
-                    <td class="sticky-col"><strong>${esc(s.symbol)}</strong><div class="dx-muted-sm">${esc(s.sector || "NSE EQ")}${s.is_new ? " · NEW IPO" : ""}</div></td>
+                    <td class="sticky-col"><strong>${esc(s.symbol)}</strong><div class="dx-muted-sm">${esc(s.exchange || "NSE")} · ${esc(s.sector || "Cash EQ")}${s.is_new ? " · NEW IPO" : ""}</div></td>
                     <td class="num"><strong>${fmtINR(s.ltp)}</strong></td>
                     <td class="num ${s.pct_change >= 0 ? "pos" : "neg"}"><strong>${fmtPct(s.pct_change)}</strong></td>
                     <td class="num gold">${Number(s.vol_surge || 1).toFixed(2)}x</td>
                     <td class="num">${fmtINR(s.expected_high)}</td>
                     <td class="num neg">${fmtINR(s.stop_loss)}</td>
-                    <td><span class="dx-badge ${s.bias === "BEARISH" ? "neg" : "pos"}">${esc(s.setup)}</span></td>
+                    <td>
+                      <span class="dx-badge ${s.bias === "BEARISH" ? "neg" : "pos"}">${esc(s.setup)}</span>
+                      <div class="dx-muted-sm">${esc(s.freshness || "DELAYED")} · ${esc(s.provider || "yfinance")}</div>
+                    </td>
                     <td>
                       <button type="button" class="dx-btn-outline dx-btn-xs" data-sc-chart="${esc(s.symbol)}">Chart</button>
                       <button type="button" class="dx-btn-gold dx-btn-xs" data-sc-pick="${esc(s.symbol)}">Inspect</button>
@@ -198,7 +210,7 @@ export function mountScanner(mountEl, store, router) {
                 <div class="dx-mc-top">
                   <div>
                     <strong>${esc(s.symbol)}</strong>
-                    <div class="dx-muted-sm">${esc(s.sector || "NSE EQ")}${s.is_new ? " · NEW IPO" : ""}</div>
+                    <div class="dx-muted-sm">${esc(s.exchange || "NSE")} · ${esc(s.sector || "Cash EQ")}${s.is_new ? " · NEW IPO" : ""} · ${esc(s.freshness || "DELAYED")}</div>
                   </div>
                   <div style="text-align:right;">
                     <strong>${fmtINR(s.ltp)}</strong>

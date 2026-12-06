@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "source": "Official NSE & BSE Equity Segment Trading Holiday Circulars (CM / Equity)",
+  "timezone": "Asia/Kolkata",
+  "covered_years": [2025, 2026],
+  "default_sessions": {
+    "pre_open_start": "08:30",
+    "call_auction_start": "09:00",
+    "regular_open": "09:15",
+    "regular_close": "15:30",
+    "post_market_end": "16:30"
+  },
+  "exchanges": {
+    "NSE": {
+      "name": "National Stock Exchange of India",
+      "segment": "EQ",
+      "holidays": {
+        "2025-02-26": "Mahashivratri",
+        "2025-03-14": "Holi",
+        "2025-03-31": "Id-Ul-Fitr (Ramadan Eid)",
+        "2025-04-10": "Shri Mahavir Jayanti",
+        "2025-04-14": "Dr. Baba Saheb Ambedkar Jayanti",
+        "2025-04-18": "Good Friday",
+        "2025-05-01": "Maharashtra Day",
+        "2025-08-15": "Independence Day",
+        "2025-08-27": "Ganesh Chaturthi",
+        "2025-10-02": "Mahatma Gandhi Jayanti / Dussehra",
+        "2025-10-21": "Diwali Laxmi Pujan",
+        "2025-10-22": "Diwali-Balipratipada",
+        "2025-11-05": "Prakash Gurpurb Sri Guru Nanak Dev",
+        "2025-12-25": "Christmas",
+        "2026-01-15": "Municipal Corporation Election - Maharashtra",
+        "2026-01-26": "Republic Day",
+        "2026-03-03": "Holi",
+        "2026-03-26": "Shri Ram Navami",
+        "2026-03-31": "Shri Mahavir Jayanti",
+        "2026-04-03": "Good Friday",
+        "2026-04-14": "Dr. Baba Saheb Ambedkar Jayanti",
+        "2026-05-01": "Maharashtra Day",
+        "2026-05-28": "Bakri Id",
+        "2026-06-26": "Muharram",
+        "2026-09-14": "Ganesh Chaturthi",
+        "2026-10-02": "Mahatma Gandhi Jayanti",
+        "2026-10-20": "Dussehra",
+        "2026-11-10": "Diwali-Balipratipada",
+        "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev",
+        "2026-12-25": "Christmas"
+      },
+      "special_sessions": {
+        "2025-10-21": {
+          "name": "Diwali Muhurat Trading (Samvat 2082)",
+          "pre_open_start": "13:30",
+          "regular_open": "13:45",
+          "regular_close": "14:45",
+          "post_market_end": "15:05",
+          "outside_window_status": "HOLIDAY"
+        },
+        "2026-02-01": {
+          "name": "Union Budget 2026 Special Live Trading Session",
+          "pre_open_start": "09:00",
+          "regular_open": "09:15",
+          "regular_close": "15:30",
+          "post_market_end": "16:00",
+          "outside_window_status": "CLOSED"
+        },
+        "2026-11-08": {
+          "name": "Diwali Muhurat Trading (Samvat 2083)",
+          "pre_open_start": "14:05",
+          "regular_open": "14:20",
+          "regular_close": "15:30",
+          "post_market_end": "15:45",
+          "outside_window_status": "CLOSED"
+        }
+      }
+    },
+    "BSE": {
+      "name": "BSE Limited (Bombay Stock Exchange)",
+      "segment": "EQ",
+      "holidays": {
+        "2025-02-26": "Mahashivratri",
+        "2025-03-14": "Holi",
+        "2025-03-31": "Id-Ul-Fitr (Ramadan Eid)",
+        "2025-04-10": "Shri Mahavir Jayanti",
+        "2025-04-14": "Dr. Baba Saheb Ambedkar Jayanti",
+        "2025-04-18": "Good Friday",
+        "2025-05-01": "Maharashtra Day",
+        "2025-08-15": "Independence Day",
+        "2025-08-27": "Ganesh Chaturthi",
+        "2025-10-02": "Mahatma Gandhi Jayanti / Dussehra",
+        "2025-10-21": "Diwali Laxmi Pujan",
+        "2025-10-22": "Diwali-Balipratipada",
+        "2025-11-05": "Prakash Gurpurb Sri Guru Nanak Dev",
+        "2025-12-25": "Christmas",
+        "2026-01-15": "Municipal Corporation Election - Maharashtra",
+        "2026-01-26": "Republic Day",
+        "2026-03-03": "Holi",
+        "2026-03-26": "Shri Ram Navami",
+        "2026-03-31": "Shri Mahavir Jayanti",
+        "2026-04-03": "Good Friday",
+        "2026-04-14": "Dr. Baba Saheb Ambedkar Jayanti",
+        "2026-05-01": "Maharashtra Day",
+        "2026-05-28": "Bakri Id",
+        "2026-06-26": "Muharram",
+        "2026-09-14": "Ganesh Chaturthi",
+        "2026-10-02": "Mahatma Gandhi Jayanti",
+        "2026-10-20": "Dussehra",
+        "2026-11-10": "Diwali-Balipratipada",
+        "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev",
+        "2026-12-25": "Christmas"
+      },
+      "special_sessions": {
+        "2025-10-21": {
+          "name": "Diwali Muhurat Trading (Samvat 2082)",
+          "pre_open_start": "13:30",
+          "regular_open": "13:45",
+          "regular_close": "14:45",
+          "post_market_end": "15:05",
+          "outside_window_status": "HOLIDAY"
+        },
+        "2026-02-01": {
+          "name": "Union Budget 2026 Special Live Trading Session",
+          "pre_open_start": "09:00",
+          "regular_open": "09:15",
+          "regular_close": "15:30",
+          "post_market_end": "16:00",
+          "outside_window_status": "CLOSED"
+        },
+        "2026-11-08": {
+          "name": "Diwali Muhurat Trading (Samvat 2083)",
+          "pre_open_start": "14:05",
+          "regular_open": "14:20",
+          "regular_close": "15:30",
+          "post_market_end": "15:45",
+          "outside_window_status": "CLOSED"
+        }
+      }
+    }
+  }
+}

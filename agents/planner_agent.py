@@ -16,6 +16,7 @@ from adapters.base import MarketDataAdapter, PublicScraperAdapter
 from agents.base import BaseAgent
 from agents.news_agent import NewsAgent
 from config import CASH_UNIVERSE, settings
+from core.market_calendar import default_market_calendar
 from core.models import AgentResult, WatchlistPlanItem
 from core.storage import AssistantStorage, IST
 
@@ -49,10 +50,10 @@ class PlannerAgent(BaseAgent):
         gift = self.scraper.fetch_gift_nifty_and_breadth()
         global_cues["GIFT_NIFTY"] = {"value": 0.0, "pct": gift.get("gift_nifty_change_pct", 0.0)}
 
-        sp_pct = global_cues.get("SP_500", {}).get("pct", 0.0)
-        nq_pct = global_cues.get("NASDAQ", {}).get("pct", 0.0)
-        crude_pct = global_cues.get("CRUDE_WTI", {}).get("pct", 0.0)
-        usdinr_pct = global_cues.get("USD_INR", {}).get("pct", 0.0)
+        sp_pct = float(global_cues.get("SP_500", {}).get("pct") or 0.0)
+        nq_pct = float(global_cues.get("NASDAQ", {}).get("pct") or 0.0)
+        crude_pct = float(global_cues.get("CRUDE_WTI", {}).get("pct") or 0.0)
+        usdinr_pct = float(global_cues.get("USD_INR", {}).get("pct") or 0.0)
         macro_score = (sp_pct * 0.4 + nq_pct * 0.4 - crude_pct * 0.2 - usdinr_pct * 0.3)
         macro_note = (
             f"S&P {sp_pct:+.2f}%, NQ {nq_pct:+.2f}%, Crude {crude_pct:+.2f}%, "
@@ -234,8 +235,10 @@ class PlannerAgent(BaseAgent):
         before marking any planned setup valid for intraday entry.
         """
         dt = now_ist or datetime.datetime.now(IST)
-        hhmm = dt.strftime("%H:%M")
-        after_0915 = hhmm >= "09:15"
+        cal_st = default_market_calendar.evaluate_exchange("NSE", now=dt)
+        hhmm = cal_st["hhmm"]
+        reg_open = (cal_st.get("session") or {}).get("regular_open", "09:15")
+        after_0915 = bool(cal_st.get("is_trading_day")) and hhmm >= reg_open
 
         verified: List[Dict[str, Any]] = []
         for raw in items:

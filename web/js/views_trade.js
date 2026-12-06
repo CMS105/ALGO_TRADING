@@ -6,6 +6,7 @@
 
 import {
   esc, fmtINR, fmtCompactINR, fmtPct, infoTip, buildPlainEnglishWhy, humanizeTag, cleanEngineSummary,
+  getExchangeBadge, getMarketFreshnessSummary,
 } from "/js/branding.js";
 import { openSetupDetailSheet, showToast, safeRenderWidget } from "/js/ui.js";
 
@@ -19,22 +20,51 @@ function skelCards(n = 3) {
     </div>`).join("");
 }
 
-function formatExitCountdown(windowStatus) {
-  const now = new Date();
-  const istMs = now.getTime() + (330 + now.getTimezoneOffset()) * 60000;
-  const ist = new Date(istMs);
-  const minsNow = ist.getHours() * 60 + ist.getMinutes();
-  const exitMins = 15 * 60 + 10;
-  const serverOpen = windowStatus === "ACTIVE_INTRADAY";
-  if (!serverOpen && (minsNow < 9 * 60 + 15 || minsNow > 15 * 60 + 30 || ist.getDay() === 0 || ist.getDay() === 6)) {
-    return "15:10 IST · Next Session";
+function formatSessionGuard(state) {
+  const ms = state?.market_status;
+  const fresh = getMarketFreshnessSummary(state);
+  if (!ms || !ms.calendar_verified || ms.status === "UNKNOWN") {
+    return {
+      kLabel: "Calendar Check",
+      vText: "Status Unavailable",
+      cls: "neg",
+      metaText: ms?.error || "Verify exchange calendar before trading",
+    };
   }
-  const rem = exitMins - minsNow;
-  if (rem <= 0 && !serverOpen) return "Exit Window Active (15:10 Passed)";
-  if (rem <= 0) return "15:10 IST Hard Exit";
-  const h = Math.floor(rem / 60);
-  const m = rem % 60;
-  return h > 0 ? `${h}h ${m}m to 15:10 IST` : `${m}m to 15:10 IST`;
+  const sess = ms.session || {};
+  const win = sess.window_status || "";
+  if (ms.is_open) {
+    const exitLbl = sess.force_exit_time || "15:10";
+    const closeLbl = sess.regular_close || "15:30";
+    const sec = Number(sess.seconds_to_force_exit);
+    if (win === "FORCE_EXIT_1510" || (!Number.isNaN(sec) && sec <= 0)) {
+      return {
+        kLabel: "Exit Guard",
+        vText: `Exit Window (${exitLbl} IST)`,
+        cls: "neg",
+        metaText: `Square off before ${closeLbl} IST close`,
+      };
+    }
+    let vText = `Exit ${exitLbl} IST`;
+    if (!Number.isNaN(sec) && sec > 0) {
+      const totalMin = Math.ceil(sec / 60);
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      vText = h > 0 ? `${h}h ${m}m to ${exitLbl} IST` : `${m}m to ${exitLbl} IST`;
+    }
+    return {
+      kLabel: "Exit Guard",
+      vText,
+      cls: "gold",
+      metaText: `${sess.name || "Live Session"} · Closes ${closeLbl} IST`,
+    };
+  }
+  return {
+    kLabel: ms.status === "PRE_OPEN" ? "Opening Bell" : "Next Session",
+    vText: ms.next_open?.label || "Awaiting Schedule",
+    cls: ms.status === "PRE_OPEN" || ms.status === "HOLIDAY" ? "gold" : "",
+    metaText: fresh.shortText,
+  };
 }
 
 function stockQuickBar(state) {
@@ -83,15 +113,17 @@ export function mountHome(mountEl, store, router) {
     const cap = Number(dr.capital_inr || 100000);
     const lev = store.getActiveLeverage();
     const isPro = store.prefs.mode === "pro";
-    const statusMap = {
-      ACTIVE_INTRADAY: { label: "NSE OPEN", cls: "pos" },
-      OPENING_5M_BLOCK: { label: "PRE-OPEN WAIT", cls: "gold" },
-      POST_1445_BLOCK: { label: "LATE BLOCK", cls: "gold" },
-      FORCE_EXIT_1510: { label: "EXIT WINDOW", cls: "neg" },
-      DAILY_LOSS_LOCKED: { label: "DAILY LOCKED", cls: "neg" },
-      MARKET_CLOSED: { label: "MARKET CLOSED", cls: "neutral" },
-    };
-    const mInfo = statusMap[rb.window_status] || { label: "MARKET CLOSED", cls: "neutral" };
+    const ms = st?.market_status || {};
+    const nseBadge = getExchangeBadge(st, "NSE");
+    const bseBadge = getExchangeBadge(st, "BSE");
+    const fresh = getMarketFreshnessSummary(st, store.cachedAtIst);
+    const guardInfo = formatSessionGuard(st);
+    const reasonTxt = ms.holiday_name || ms.special_session_name || ms.session?.name || ms.day || "";
+    const mktMeta = !nseBadge.verified || nseBadge.status === "UNKNOWN"
+      ? `${ms.error || "Holiday calendar unverified"} · ${ms.timezone || "Asia/Kolkata"}`
+      : ms.date
+        ? `${ms.day || ""}, ${ms.date} · ${reasonTxt} (IST)`
+        : `${ms.timezone || "Asia/Kolkata"}`;
 
     // Choose Top 3 non-penny (>= ₹90) candidate setups sorted cleanly by AI + Confidence score
     let picks = (st?.trending_picks || []).filter((p) => Number(p.ltp || p.entry || 0) >= 90).slice(0, 3);
@@ -123,7 +155,7 @@ export function mountHome(mountEl, store, router) {
           <p class="dx-sub">Curated non-penny NSE setups (&ge; ₹90) — vetted across volume, chart structure &amp; live news.</p>
         </div>
         <div class="dx-head-meta">
-          <span class="dx-muted-sm">Updated ${esc(st?.updated_ist || store.cachedAtIst || "—")}</span>
+          <span class="dx-muted-sm">${esc(fresh.shortText)}</span>
           <button type="button" class="dx-btn-outline dx-btn-sm" id="home-refresh-btn">↻ Refresh</button>
         </div>
       </div>
@@ -132,19 +164,26 @@ export function mountHome(mountEl, store, router) {
       <section class="dx-status-strip" aria-label="Session status summary">
         <div class="dx-ss-item">
           <span class="dx-k">Market Status</span>
-          <span class="dx-badge ${mInfo.cls}">${mInfo.label}</span>
+          <div class="dx-badge-row">
+            <span class="dx-badge ${nseBadge.cls}">${esc(nseBadge.label)}</span>
+            <span class="dx-badge ${bseBadge.cls}">${esc(bseBadge.label)}</span>
+          </div>
+          <span class="dx-ss-meta">${esc(mktMeta)}</span>
         </div>
         <div class="dx-ss-item">
           <span class="dx-k">Signals Today</span>
           <strong class="dx-v">${rb.trades_today ?? 0} / ${rb.max_trades_per_day ?? 3}</strong>
+          <span class="dx-ss-meta">${rb.daily_locked ? "Daily cap locked" : "Read-only risk guard"}</span>
         </div>
         <div class="dx-ss-item">
           <span class="dx-k">Daily P&amp;L vs Cap</span>
           <strong class="dx-v ${(rb.daily_realized_pnl_inr ?? 0) >= 0 ? "pos" : "neg"}">${fmtCompactINR(rb.daily_realized_pnl_inr ?? 0)} <span class="dx-muted-sm">/ ${fmtCompactINR(rb.daily_loss_cap_inr ?? -2500)}</span></strong>
+          <span class="dx-ss-meta">1% max risk per trade</span>
         </div>
         <div class="dx-ss-item">
-          <span class="dx-k">Exit Guard</span>
-          <strong class="dx-v gold">${formatExitCountdown(rb.window_status)}</strong>
+          <span class="dx-k">${esc(guardInfo.kLabel)}</span>
+          <strong class="dx-v ${guardInfo.cls}">${esc(guardInfo.vText)}</strong>
+          <span class="dx-ss-meta">${esc(guardInfo.metaText)}</span>
         </div>
       </section>
 
@@ -306,13 +345,23 @@ export function mountSignals(mountEl, store, router) {
     const ind = a.indicators || {};
     const sym = a.symbol || st?.active_symbol || "RELIANCE";
     const isPro = store.prefs.mode === "pro";
-    const dir = d.signal_active ? d.direction : (d.candidate_direction || "WAIT");
+    const tradeDec = d.trade_decision || (d.signal_active ? d.direction : "NO_TRADE");
+    const isShort = tradeDec === "SHORT";
+    const verdictLbl = d.signal_active
+      ? `${tradeDec}${isShort ? " (Intraday)" : ""}`
+      : `NO TRADE (${d.agreeing_factors ?? 0}/6)`;
+    const verdictCls = d.signal_active ? (tradeDec === "LONG" ? "pos" : "neg") : "gold";
+    const confLbl = d.calibrated_probability != null
+      ? `${Number(d.calibrated_probability).toFixed(1)}% (Calibrated)`
+      : (d.agreeing_factors != null ? `${a.confidence ?? 0}% (Factor score)` : "—");
+    const dataTsLbl = d.data_timestamp || a.data_quality?.source_timestamp || "—";
+    const sigTsLbl = d.signal_timestamp || a.updated_ist || "—";
 
     mountEl.innerHTML = `
       <div class="dx-page-head">
         <div>
           <h1 class="dx-h1">Live Signals &amp; Agreement ${infoTip("Confluence")}</h1>
-          <p class="dx-sub">Multi-agent intraday decision-support ticket for ${esc(sym)} (${esc(a.timeframe || "5m")}).</p>
+          <p class="dx-sub">Manual decision-support ticket for ${esc(d.exchange || a.exchange || "NSE")}:${esc(sym)} (${esc(a.timeframe || "5m")}) · ${esc(d.strategy || "—")} v${esc(d.strategy_version || "1.0.0")}.</p>
         </div>
         <button type="button" class="dx-btn-outline dx-btn-sm" id="sig-to-chart">Open Pro Chart →</button>
       </div>
@@ -322,19 +371,37 @@ export function mountSignals(mountEl, store, router) {
         <section class="dx-card">
           <div class="dx-card-head">
             <h2>Signal Verdict · ${esc(sym)}</h2>
-            <span class="dx-badge ${d.signal_active ? (d.direction === "LONG" ? "pos" : "neg") : "gold"}">${d.signal_active ? `${d.direction} ACTIVE` : `WAIT (${d.agreeing_factors ?? 0}/6)`}</span>
+            <span class="dx-badge ${verdictCls}">${esc(verdictLbl)}</span>
           </div>
+          ${d.short_constraint_note ? `<div class="dx-warn-box" style="margin-bottom:10px;">${esc(d.short_constraint_note)}</div>` : ""}
           <div class="dx-stat-grid">
-            <div class="dx-stat"><span class="dx-k">Entry Point</span><strong class="dx-v">${d.entry ? fmtINR(d.entry) : "—"}</strong></div>
-            <div class="dx-stat"><span class="dx-k">Stop Loss</span><strong class="dx-v neg">${d.sl ? fmtINR(d.sl) : "—"}</strong></div>
-            <div class="dx-stat"><span class="dx-k">Target 1 / 2</span><strong class="dx-v pos">${d.t1 ? `${fmtINR(d.t1)} / ${fmtINR(d.t2 || d.t1)}` : "—"}</strong></div>
-            <div class="dx-stat"><span class="dx-k">Safe Qty (1% Risk)</span><strong class="dx-v gold">${d.qty_shares ? `${d.qty_shares} sh` : "—"}</strong></div>
-            <div class="dx-stat"><span class="dx-k">R:R Ratio ${infoTip("R:R")}</span><strong class="dx-v">${d.rr ? `1:${d.rr}` : "—"}</strong></div>
-            <div class="dx-stat"><span class="dx-k">Confidence</span><strong class="dx-v">${a.confidence ?? 0}%</strong></div>
+            <div class="dx-stat"><span class="dx-k">Entry Point</span><strong class="dx-v">${d.signal_active && d.entry ? fmtINR(d.entry) : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Stop Loss</span><strong class="dx-v neg">${d.signal_active && d.sl ? fmtINR(d.sl) : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Target 1 / 2</span><strong class="dx-v pos">${d.signal_active && d.t1 ? `${fmtINR(d.t1)} / ${fmtINR(d.t2 || d.t1)}` : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Safe Qty (1% Risk)</span><strong class="dx-v gold">${d.signal_active && d.qty_shares ? `${d.qty_shares} sh` : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">R:R Ratio ${infoTip("R:R")}</span><strong class="dx-v">${d.signal_active && d.rr ? `1:${d.rr}` : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Confidence / Prob</span><strong class="dx-v">${esc(confLbl)}</strong></div>
+          </div>
+          <div class="dx-kv-strip" style="margin-top:10px;">
+            <span>Regime <strong>${esc(humanizeTag(d.market_regime || "UNVERIFIED"))}</strong></span>
+            ${(() => {
+              const rls = a?.rl_shadow || d?.rl_shadow || null;
+              if (!rls) return "";
+              const counts = rls.candidate_counts || {};
+              const candTotal = Number(counts.long_eligible || 0) + Number(counts.short_eligible || 0);
+              const actLbl = rls.rl_action_label || rls.selected_action || "NO_TRADE";
+              const stratLbl = rls.selected_strategy_id ? ` · ${rls.selected_strategy_id}` : "";
+              return `<span>RL Selector <strong>${esc(humanizeTag(actLbl))}${esc(stratLbl)} (${candTotal} eligible)</strong></span>`;
+            })()}
+            <span>Data TS <strong>${esc(dataTsLbl)}</strong></span>
+            <span>Signal TS <strong>${esc(sigTsLbl)}</strong></span>
           </div>
           <div class="dx-why-box">
-            <div class="dx-label-sm">Why agents agreed or passed</div>
-            <ul class="dx-bullets">${(a.reasons || ["Select or search an active NSE stock to evaluate confluence."]).map((r) => `<li>${esc(cleanEngineSummary(r))}</li>`).join("")}</ul>
+            <div class="dx-label-sm">Rationale &amp; Invalidation</div>
+            <ul class="dx-bullets">
+              ${(a.reasons || ["Select or search an active NSE/BSE stock to evaluate strategy setup."]).map((r) => `<li>${esc(cleanEngineSummary(r))}</li>`).join("")}
+              ${Array.isArray(d.invalidation_conditions) && d.invalidation_conditions.length ? `<li><strong>Invalidation:</strong> ${esc(d.invalidation_conditions.join(" · "))}</li>` : ""}
+            </ul>
           </div>
           <div class="dx-row-gap">
             <button type="button" class="dx-btn-gold" id="sig-btn-validate" ${d.entry ? "" : "disabled"}>Validate setup</button>

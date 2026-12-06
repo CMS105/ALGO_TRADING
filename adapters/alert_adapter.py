@@ -1,13 +1,22 @@
 """
-adapters/alert_adapter.py — Free Alert Adapters for iPhone Push (ntfy.sh),
-Telegram Bot API (push + interactive two-way polling), & WhatsApp (CallMeBot / Meta Cloud).
-Every dispatched alert is also persisted into SQLite alert_history.
+adapters/alert_adapter.py — Multi-channel notification architecture for DHANVIX:
+  1. NtfyPushAdapter (zero-cost push notifications via ntfy)
+  2. TelegramAlertAdapter (free Telegram Bot API + optional single-worker polling)
+  3. WhatsAppAlertAdapter (Official Meta WhatsApp Business Platform Cloud API ONLY,
+     disabled by default with strict ₹0 cost protection, allowlist, 24h window, and opt-out enforcement)
+
+Supports deduplication, bounded retries, priority tiers, delivery-status logging, and webhook verification.
+Never executes broker trades or purchases paid messaging automatically.
 """
 
+from __future__ import annotations
+
+import hashlib
+import hmac
 import threading
 import time
-import urllib.parse
-from typing import Any, Callable, Dict, Optional
+from collections import deque
+from typing import Any, Callable, Deque, Dict, List, Optional
 import requests
 from loguru import logger
 
@@ -17,10 +26,79 @@ from core.storage import AssistantStorage
 
 
 def _ascii_header(value: str, limit: int = 120) -> str:
-    """Sanitize HTTP header values to pure ASCII (prevents latin-1 UnicodeEncodeError on symbols like ₹)."""
+    """Sanitize HTTP header values to pure ASCII (prevents latin-1 UnicodeEncodeError on ₹)."""
     cleaned = " ".join((value or "DHANVIX BY CMS Alert").replace("₹", "Rs.").split())
     ascii_only = cleaned.encode("ascii", "ignore").decode("ascii").strip() or "DHANVIX BY CMS Alert"
     return ascii_only[:limit]
+
+
+def _make_dedup_key(channel: str, symbol: str, category: str, text: str, explicit_key: str = "") -> str:
+    if explicit_key:
+        return f"{channel.upper()}:{explicit_key.strip()[:120]}"
+    digest = hashlib.sha256(f"{channel.upper()}|{symbol.upper()}|{category.upper()}|{text.strip()}".encode("utf-8")).hexdigest()[:24]
+    return f"{channel.upper()}:{digest}"
+
+
+def _post_with_retry(
+    url: str,
+    *,
+    json_payload: Optional[Dict[str, Any]] = None,
+    data_payload: Optional[bytes] = None,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = 6.0,
+    max_retries: int = 2,
+) -> requests.Response:
+    """
+    Execute HTTP POST with bounded retries ONLY on transient 5xx or network exceptions.
+    Never retries HTTP 4xx client/rate-limit (e.g. 429) responses.
+    """
+    last_exc: Optional[Exception] = None
+    attempts = 1 + max(0, int(max_retries))
+    req_kwargs: Dict[str, Any] = {"timeout": timeout}
+    if json_payload is not None:
+        req_kwargs["json"] = json_payload
+    if data_payload is not None:
+        req_kwargs["data"] = data_payload
+    if headers is not None:
+        req_kwargs["headers"] = headers
+
+    for i in range(attempts):
+        try:
+            resp = requests.post(url, **req_kwargs)
+            if resp.status_code < 500 or i == attempts - 1:
+                return resp
+        except Exception as exc:
+            last_exc = exc
+            if i == attempts - 1:
+                raise
+        time.sleep(min(1.0, 0.2 * (2 ** i)))
+    if last_exc:
+        raise last_exc
+    raise RuntimeError("Unexpected retry exit")
+
+
+def _channel_state_from_logs(
+    *,
+    enabled: bool,
+    configured: bool,
+    recent_logs: List[Dict[str, Any]],
+) -> str:
+    if not enabled:
+        return "DISABLED"
+    if not configured:
+        return "DISABLED"
+    if not recent_logs:
+        return "CONFIGURED"
+    latest = recent_logs[0]
+    if latest.get("delivered"):
+        d_st = str(latest.get("delivery_status") or "").upper()
+        if d_st in ("DELIVERED", "READ", "SENT"):
+            return "OPERATIONAL" if d_st in ("DELIVERED", "READ") else "CONNECTED"
+        return "CONNECTED"
+    note_low = str(latest.get("status_note") or "").lower()
+    if "blocked" in note_low or "not configured" in note_low:
+        return "CONFIGURED"
+    return "FAILED"
 
 
 class NtfyPushAdapter(AlertAdapter):
@@ -30,6 +108,18 @@ class NtfyPushAdapter(AlertAdapter):
         self.cfg = cfg
         self.storage = storage
         self._cooldown_until: float = 0.0
+        self._mem_dedup: Dict[str, float] = {}
+
+    def _is_duplicate(self, dedup_key: str) -> bool:
+        ttl = int(getattr(self.cfg, "ALERT_DEDUP_TTL_SECONDS", 900) or 900)
+        if ttl <= 0 or not dedup_key:
+            return False
+        now = time.time()
+        if now < self._mem_dedup.get(dedup_key, 0.0):
+            return True
+        if self.storage and self.storage.get_recent_dedup_alert("NTFY", dedup_key, within_seconds=ttl):
+            return True
+        return False
 
     def send_message(
         self,
@@ -37,21 +127,35 @@ class NtfyPushAdapter(AlertAdapter):
         symbol: str = "",
         title: str = "DHANVIX BY CMS Alert",
         priority: str = "default",
+        category: str = "GENERAL",
+        dedup_key: str = "",
+        allow_duplicate: bool = False,
     ) -> Dict[str, Any]:
+        if not getattr(self.cfg, "NTFY_ENABLED", True):
+            note = "ntfy channel explicitly disabled (NTFY_ENABLED=false)."
+            if self.storage:
+                self.storage.log_alert("NTFY", symbol, text, False, note, category=category, priority=priority, delivery_status="DISABLED")
+            return {"ok": True, "delivered": False, "blocked": True, "channel": "NTFY", "delivery_status": "DISABLED", "note": note}
+
         topic = (self.cfg.NTFY_TOPIC or "").strip().lstrip("/")
         if not topic:
-            note = "ntfy topic not configured (.env NTFY_TOPIC); logged locally."
+            note = "ntfy topic not configured (NTFY_TOPIC); logged locally."
             if self.storage:
-                self.storage.log_alert("NTFY", symbol, text, False, note)
-            return {"ok": True, "delivered": False, "channel": "NTFY", "note": note}
+                self.storage.log_alert("NTFY", symbol, text, False, note, category=category, priority=priority, delivery_status="CONFIG_MISSING")
+            return {"ok": True, "delivered": False, "blocked": True, "channel": "NTFY", "delivery_status": "CONFIG_MISSING", "note": note}
+
+        dkey = _make_dedup_key("NTFY", symbol, category, text, dedup_key)
+        if not allow_duplicate and self._is_duplicate(dkey):
+            note = "Deduplicated repeat ntfy alert within cooldown window."
+            return {"ok": True, "delivered": False, "deduplicated": True, "channel": "NTFY", "delivery_status": "DEDUPLICATED", "note": note}
 
         now = time.time()
         if now < self._cooldown_until:
             rem = max(1, int(round(self._cooldown_until - now)))
             note = f"ntfy cooldown active ({rem}s remaining after HTTP 429)"
             if self.storage:
-                self.storage.log_alert("NTFY", symbol, text, False, note)
-            return {"ok": False, "delivered": False, "channel": "NTFY", "note": note}
+                self.storage.log_alert("NTFY", symbol, text, False, note, dedup_key=dkey, category=category, priority=priority, delivery_status="COOLDOWN")
+            return {"ok": False, "delivered": False, "channel": "NTFY", "delivery_status": "COOLDOWN", "note": note}
 
         server = (self.cfg.NTFY_SERVER or "https://ntfy.sh").rstrip("/")
         url = f"{server}/{topic}"
@@ -63,12 +167,17 @@ class NtfyPushAdapter(AlertAdapter):
         if (self.cfg.RENDER_PUBLIC_URL or "").strip():
             headers["Click"] = self.cfg.RENDER_PUBLIC_URL.strip()
 
+        max_ret = int(getattr(self.cfg, "ALERT_MAX_RETRIES", 2) or 0)
         try:
-            resp = requests.post(url, data=text.encode("utf-8"), headers=headers, timeout=6)
+            resp = _post_with_retry(url, data_payload=text.encode("utf-8"), headers=headers, timeout=6.0, max_retries=max_ret)
             ok = resp.status_code in (200, 201, 204)
             if ok:
                 self._cooldown_until = 0.0
+                ttl = int(getattr(self.cfg, "ALERT_DEDUP_TTL_SECONDS", 900) or 900)
+                if ttl > 0:
+                    self._mem_dedup[dkey] = time.time() + ttl
                 note = f"Pushed to ntfy ({topic})"
+                d_stat = "DELIVERED"
             elif resp.status_code == 429:
                 try:
                     retry_sec = int(float(resp.headers.get("Retry-After", "60") or "60"))
@@ -77,24 +186,27 @@ class NtfyPushAdapter(AlertAdapter):
                 retry_sec = max(15, min(300, retry_sec))
                 self._cooldown_until = time.time() + retry_sec
                 note = f"ntfy HTTP 429 rate-limited (cooldown {retry_sec}s)"
+                d_stat = "RATE_LIMITED"
             else:
                 snippet = (resp.text or "").strip().replace("\n", " ")[:80]
                 note = f"ntfy HTTP {resp.status_code}: {snippet}" if snippet else f"ntfy HTTP {resp.status_code}"
+                d_stat = "FAILED"
             if self.storage:
-                self.storage.log_alert("NTFY", symbol, text, ok, note)
-            return {"ok": ok, "delivered": ok, "channel": "NTFY", "note": note}
+                self.storage.log_alert("NTFY", symbol, text, ok, note, dedup_key=dkey, category=category, priority=priority, delivery_status=d_stat)
+            return {"ok": ok, "delivered": ok, "channel": "NTFY", "delivery_status": d_stat, "note": note}
         except Exception as exc:
             note = f"ntfy error: {exc}"
             logger.warning(note)
             if self.storage:
-                self.storage.log_alert("NTFY", symbol, text, False, note)
-            return {"ok": False, "delivered": False, "channel": "NTFY", "note": note}
+                self.storage.log_alert("NTFY", symbol, text, False, note, dedup_key=dkey, category=category, priority=priority, delivery_status="FAILED")
+            return {"ok": False, "delivered": False, "channel": "NTFY", "delivery_status": "FAILED", "note": note}
 
 
 class TelegramAlertAdapter(AlertAdapter):
     def __init__(self, cfg: AlertConfig, storage: Optional[AssistantStorage] = None):
         self.cfg = cfg
         self.storage = storage
+        self._mem_dedup: Dict[str, float] = {}
 
     def _chat_ids(self) -> list[str]:
         if hasattr(self.cfg, "all_telegram_chat_ids"):
@@ -109,25 +221,62 @@ class TelegramAlertAdapter(AlertAdapter):
                     out.append(cid)
         return out
 
-    def send_message(self, text: str, symbol: str = "") -> Dict[str, Any]:
+    def _is_duplicate(self, dedup_key: str) -> bool:
+        ttl = int(getattr(self.cfg, "ALERT_DEDUP_TTL_SECONDS", 900) or 900)
+        if ttl <= 0 or not dedup_key:
+            return False
+        if time.time() < self._mem_dedup.get(dedup_key, 0.0):
+            return True
+        if self.storage and self.storage.get_recent_dedup_alert("TELEGRAM", dedup_key, within_seconds=ttl):
+            return True
+        return False
+
+    def send_message(
+        self,
+        text: str,
+        symbol: str = "",
+        priority: str = "default",
+        category: str = "GENERAL",
+        dedup_key: str = "",
+        allow_duplicate: bool = False,
+    ) -> Dict[str, Any]:
+        if not getattr(self.cfg, "TELEGRAM_ENABLED", True):
+            note = "Telegram channel explicitly disabled (TELEGRAM_ENABLED=false)."
+            if self.storage:
+                self.storage.log_alert("TELEGRAM", symbol, text, False, note, category=category, priority=priority, delivery_status="DISABLED")
+            return {"ok": True, "delivered": False, "blocked": True, "channel": "TELEGRAM", "delivery_status": "DISABLED", "note": note}
+
         token = self.cfg.TELEGRAM_BOT_TOKEN.strip()
         chat_ids = self._chat_ids()
         if not token or not chat_ids:
-            note = "Telegram credentials not configured (.env TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID); logged locally."
+            note = "Telegram credentials not configured (TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID); logged locally."
             if self.storage:
-                self.storage.log_alert("TELEGRAM", symbol, text, False, note)
-            return {"ok": True, "delivered": False, "channel": "TELEGRAM", "note": note}
+                self.storage.log_alert("TELEGRAM", symbol, text, False, note, category=category, priority=priority, delivery_status="CONFIG_MISSING")
+            return {"ok": True, "delivered": False, "blocked": True, "channel": "TELEGRAM", "delivery_status": "CONFIG_MISSING", "note": note}
+
+        dkey = _make_dedup_key("TELEGRAM", symbol, category, text, dedup_key)
+        if not allow_duplicate and self._is_duplicate(dkey):
+            note = "Deduplicated repeat Telegram alert within cooldown window."
+            return {"ok": True, "delivered": False, "deduplicated": True, "channel": "TELEGRAM", "delivery_status": "DEDUPLICATED", "note": note}
 
         url = f"https://api.telegram.org/bot{token}/sendMessage"
         sent_to: list[str] = []
         errors: list[str] = []
+        msg_ids: list[str] = []
         payload_text = text[:4096]
+        max_ret = int(getattr(self.cfg, "ALERT_MAX_RETRIES", 2) or 0)
+
         for cid in chat_ids:
             try:
-                # Send plain UTF-8 text: legacy Markdown rejects underscores & brackets with HTTP 400
-                resp = requests.post(url, json={"chat_id": cid, "text": payload_text}, timeout=6)
+                resp = _post_with_retry(url, json_payload={"chat_id": cid, "text": payload_text}, timeout=6.0, max_retries=max_ret)
                 if resp.status_code == 200:
                     sent_to.append(cid)
+                    try:
+                        mid = (resp.json() or {}).get("result", {}).get("message_id")
+                        if mid is not None:
+                            msg_ids.append(str(mid))
+                    except Exception:
+                        pass
                 else:
                     desc = ""
                     try:
@@ -136,10 +285,14 @@ class TelegramAlertAdapter(AlertAdapter):
                         desc = (resp.text or "").strip()[:100]
                     errors.append(f"HTTP {resp.status_code}" + (f": {desc}" if desc else ""))
             except Exception as exc:
-                errors.append(f"error: {exc}")
+                errors.append(f"error: {type(exc).__name__}")
 
         ok = len(sent_to) > 0
         total = len(chat_ids)
+        if ok:
+            ttl = int(getattr(self.cfg, "ALERT_DEDUP_TTL_SECONDS", 900) or 900)
+            if ttl > 0:
+                self._mem_dedup[dkey] = time.time() + ttl
         if len(sent_to) == total:
             note = "Sent via Telegram Bot API" if total == 1 else f"Sent via Telegram Bot API ({total} recipients)"
         elif sent_to:
@@ -149,68 +302,349 @@ class TelegramAlertAdapter(AlertAdapter):
             if not ok:
                 logger.warning(note)
 
+        d_stat = "DELIVERED" if ok else "FAILED"
         if self.storage:
-            self.storage.log_alert("TELEGRAM", symbol, text, ok, note)
-        return {"ok": ok, "delivered": ok, "channel": "TELEGRAM", "note": note}
+            self.storage.log_alert(
+                "TELEGRAM",
+                symbol,
+                text,
+                ok,
+                note,
+                dedup_key=dkey,
+                category=category,
+                priority=priority,
+                provider_msg_id=",".join(msg_ids),
+                delivery_status=d_stat,
+            )
+        return {"ok": ok, "delivered": ok, "channel": "TELEGRAM", "delivery_status": d_stat, "message_id": ",".join(msg_ids), "note": note}
 
 
 class WhatsAppAlertAdapter(AlertAdapter):
+    """
+    Official Meta WhatsApp Business Platform Cloud API adapter ONLY.
+    Enforces:
+      - WHATSAPP_ENABLED=false safe default
+      - E.164 recipient allowlist + user opt-in/opt-out respect
+      - Per-minute rate limiting + deduplication
+      - Strict ₹0 cost protection:
+          * Any proactive template is marked potentially billable (Meta charges Utility/Marketing/Auth templates)
+            and BLOCKED when WHATSAPP_PAID_MESSAGES_ALLOWED=false or monthly INR budget exceeded.
+          * Free-form service messages require BOTH an active 24h inbound service window AND verified remaining
+            free monthly service quota (< WHATSAPP_MONTHLY_FREE_SERVICE_QUOTA, default 1,000/month).
+    """
+
     def __init__(self, cfg: AlertConfig, storage: Optional[AssistantStorage] = None):
         self.cfg = cfg
         self.storage = storage
+        self._mem_dedup: Dict[str, float] = {}
+        self._rate_window: Deque[float] = deque()
 
-    def send_message(self, text: str, symbol: str = "") -> Dict[str, Any]:
-        provider = self.cfg.WHATSAPP_PROVIDER.strip().upper()
-        if provider == "CALLMEBOT" and self.cfg.WHATSAPP_PHONE and self.cfg.WHATSAPP_API_KEY:
-            try:
-                msg_q = urllib.parse.quote_plus(text)
-                url = (
-                    f"https://api.callmebot.com/whatsapp.php"
-                    f"?phone={self.cfg.WHATSAPP_PHONE}&text={msg_q}&apikey={self.cfg.WHATSAPP_API_KEY}"
+    def _allowed_recipients(self) -> List[str]:
+        if hasattr(self.cfg, "allowed_whatsapp_recipients"):
+            return self.cfg.allowed_whatsapp_recipients()
+        out = []
+        for item in str(getattr(self.cfg, "WHATSAPP_RECIPIENTS", "") or "").replace(";", ",").split(","):
+            digits = "".join(ch for ch in item.strip() if ch.isdigit())
+            if 10 <= len(digits) <= 15 and digits not in out:
+                out.append(digits)
+        return out
+
+    def _credentials_configured(self) -> bool:
+        token = str(getattr(self.cfg, "WHATSAPP_ACCESS_TOKEN", "") or "").strip()
+        phone_id = str(getattr(self.cfg, "WHATSAPP_PHONE_NUMBER_ID", "") or "").strip()
+        return bool(token and phone_id and self._allowed_recipients())
+
+    def send_message(
+        self,
+        text: str,
+        symbol: str = "",
+        recipient: Optional[str] = None,
+        template_name: Optional[str] = None,
+        template_params: Optional[List[str]] = None,
+        priority: str = "default",
+        category: str = "GENERAL",
+        dedup_key: str = "",
+        allow_duplicate: bool = False,
+    ) -> Dict[str, Any]:
+        def _block(code: str, reason: str, ok_flag: bool = False) -> Dict[str, Any]:
+            if self.storage:
+                self.storage.log_alert(
+                    "WHATSAPP", symbol, text, False, reason,
+                    dedup_key=dedup_key, priority=priority, category=category, delivery_status=code,
                 )
-                resp = requests.get(url, timeout=8)
-                ok = resp.status_code == 200
-                note = "Sent via CallMeBot WhatsApp" if ok else f"CallMeBot HTTP {resp.status_code}"
-                if self.storage:
-                    self.storage.log_alert("WHATSAPP", symbol, text, ok, note)
-                return {"ok": ok, "delivered": ok, "channel": "WHATSAPP", "note": note}
-            except Exception as exc:
-                note = f"WhatsApp CallMeBot error: {exc}"
-                if self.storage:
-                    self.storage.log_alert("WHATSAPP", symbol, text, False, note)
-                return {"ok": False, "delivered": False, "channel": "WHATSAPP", "note": note}
+            return {
+                "ok": ok_flag,
+                "delivered": False,
+                "blocked": True,
+                "block_reason": code,
+                "channel": "WHATSAPP",
+                "delivery_status": code,
+                "billable": False,
+                "estimated_cost_inr": 0.0,
+                "note": reason,
+            }
 
-        if provider == "META_CLOUD" and self.cfg.WHATSAPP_CLOUD_TOKEN and self.cfg.WHATSAPP_PHONE_NUMBER_ID and self.cfg.WHATSAPP_PHONE:
-            try:
-                url = f"https://graph.facebook.com/v19.0/{self.cfg.WHATSAPP_PHONE_NUMBER_ID}/messages"
-                headers = {"Authorization": f"Bearer {self.cfg.WHATSAPP_CLOUD_TOKEN}", "Content-Type": "application/json"}
-                payload = {
-                    "messaging_product": "whatsapp",
-                    "to": self.cfg.WHATSAPP_PHONE,
-                    "type": "text",
-                    "text": {"body": text},
-                }
-                resp = requests.post(url, headers=headers, json=payload, timeout=8)
-                ok = resp.status_code in (200, 201)
-                note = "Sent via Meta Cloud API" if ok else f"Meta HTTP {resp.status_code}"
-                if self.storage:
-                    self.storage.log_alert("WHATSAPP", symbol, text, ok, note)
-                return {"ok": ok, "delivered": ok, "channel": "WHATSAPP", "note": note}
-            except Exception as exc:
-                note = f"WhatsApp Cloud error: {exc}"
-                if self.storage:
-                    self.storage.log_alert("WHATSAPP", symbol, text, False, note)
-                return {"ok": False, "delivered": False, "channel": "WHATSAPP", "note": note}
+        if not getattr(self.cfg, "WHATSAPP_ENABLED", False):
+            return _block("WHATSAPP_DISABLED", "WhatsApp Cloud API disabled (WHATSAPP_ENABLED=false).", ok_flag=True)
 
-        note = "WhatsApp alert not configured (.env WHATSAPP_PROVIDER); logged locally."
+        token = str(getattr(self.cfg, "WHATSAPP_ACCESS_TOKEN", "") or "").strip()
+        phone_id = str(getattr(self.cfg, "WHATSAPP_PHONE_NUMBER_ID", "") or "").strip()
+        allowed = self._allowed_recipients()
+        if not token or not phone_id:
+            return _block("MISSING_CREDENTIALS", "WhatsApp credentials incomplete (WHATSAPP_ACCESS_TOKEN/WHATSAPP_PHONE_NUMBER_ID required).")
+        if not allowed:
+            return _block("MISSING_RECIPIENTS", "No allowlisted E.164 WhatsApp recipients configured in WHATSAPP_RECIPIENTS.")
+
+        target_raw = recipient or allowed[0]
+        target = "".join(ch for ch in str(target_raw) if ch.isdigit())
+        if not (10 <= len(target) <= 15) or target not in allowed:
+            return _block("RECIPIENT_NOT_ALLOWLISTED", f"Recipient '{target_raw}' invalid or not in WHATSAPP_RECIPIENTS allowlist.")
+
         if self.storage:
-            self.storage.log_alert("WHATSAPP", symbol, text, False, note)
-        return {"ok": True, "delivered": False, "channel": "WHATSAPP", "note": note}
+            contact = self.storage.get_whatsapp_contact(target)
+            if contact and (int(contact.get("opted_out") or 0) == 1 or int(contact.get("opted_in") or 1) == 0):
+                return _block("RECIPIENT_OPTED_OUT", "Recipient opted out / withdrew WhatsApp notification consent.")
+        else:
+            contact = None
+
+        dkey = _make_dedup_key("WHATSAPP", f"{symbol}:{target}", category, text, dedup_key)
+        ttl = int(getattr(self.cfg, "ALERT_DEDUP_TTL_SECONDS", 900) or 900)
+        if not allow_duplicate and ttl > 0:
+            if time.time() < self._mem_dedup.get(dkey, 0.0) or (
+                self.storage and self.storage.get_recent_dedup_alert("WHATSAPP", dkey, within_seconds=ttl)
+            ):
+                return {
+                    "ok": True,
+                    "delivered": False,
+                    "blocked": True,
+                    "deduplicated": True,
+                    "block_reason": "DUPLICATE_ALERT",
+                    "channel": "WHATSAPP",
+                    "delivery_status": "DEDUPLICATED",
+                    "note": "Duplicate WhatsApp alert suppressed inside dedup window.",
+                }
+
+        # Rate limiter (per-minute cap)
+        now_ep = time.time()
+        limit_pm = max(1, int(getattr(self.cfg, "WHATSAPP_RATE_LIMIT_PER_MINUTE", 10) or 10))
+        while self._rate_window and (now_ep - self._rate_window[0]) > 60.0:
+            self._rate_window.popleft()
+        if len(self._rate_window) >= limit_pm:
+            return _block("RATE_LIMITED", f"WhatsApp per-minute rate limit ({limit_pm}/min) reached.")
+
+        # Strict Cost & Policy Protection Gate
+        tpl_name = (template_name if template_name is not None else getattr(self.cfg, "WHATSAPP_TEMPLATE_NAME", "")).strip()
+        paid_allowed = bool(getattr(self.cfg, "WHATSAPP_PAID_MESSAGES_ALLOWED", False))
+        budget_inr = float(getattr(self.cfg, "WHATSAPP_MONTHLY_BUDGET_INR", 0.0) or 0.0)
+        est_unit_cost = max(0.0, float(getattr(self.cfg, "WHATSAPP_ESTIMATED_MSG_COST_INR", 0.80) or 0.80))
+        free_quota = int(getattr(self.cfg, "WHATSAPP_MONTHLY_FREE_SERVICE_QUOTA", 1000) or 1000)
+
+        if not self.storage:
+            return _block("USAGE_UNVERIFIABLE", "Cannot verify WhatsApp monthly usage without storage; blocking send to prevent unbudgeted cost.")
+
+        usage = self.storage.get_monthly_whatsapp_usage()
+
+        if tpl_name:
+            # Meta charges utility/marketing/auth template messages per delivered message (even in 24h window)
+            billable = True
+            est_cost = est_unit_cost
+            if not paid_allowed:
+                return _block("PAID_MESSAGING_DISABLED", "Blocked billable WhatsApp template message: WHATSAPP_PAID_MESSAGES_ALLOWED=false.")
+            if (usage["total_estimated_cost_inr"] + est_cost) > budget_inr:
+                return _block(
+                    "MONTHLY_BUDGET_EXCEEDED",
+                    f"Blocked WhatsApp send: monthly spend ₹{usage['total_estimated_cost_inr']:.2f} + ₹{est_cost:.2f} exceeds budget ₹{budget_inr:.2f}.",
+                )
+            msg_payload: Dict[str, Any] = {
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": target,
+                "type": "template",
+                "template": {
+                    "name": tpl_name,
+                    "language": {"code": getattr(self.cfg, "WHATSAPP_TEMPLATE_LANG", "en_IN") or "en_IN"},
+                    "components": (
+                        [{"type": "body", "parameters": [{"type": "text", "text": str(p)[:500]} for p in template_params]}]
+                        if template_params
+                        else [{"type": "body", "parameters": [{"type": "text", "text": text[:900]}]}]
+                    ),
+                },
+            }
+        else:
+            # Free-form service message requires open 24h inbound window + verified free service quota remaining
+            win_exp = float((contact or {}).get("window_expires_epoch") or 0.0)
+            if win_exp <= now_ep:
+                return _block(
+                    "NO_ACTIVE_24H_WINDOW",
+                    "Blocked free-form WhatsApp service reply: no open 24h user-initiated service window; proactive templates require paid authorization.",
+                )
+            if usage["free_service_sent"] >= free_quota:
+                billable = True
+                est_cost = est_unit_cost
+                if not paid_allowed:
+                    return _block("FREE_QUOTA_EXHAUSTED", f"Blocked WhatsApp message: free monthly service quota ({free_quota}) exhausted and paid messaging disabled.")
+                if (usage["total_estimated_cost_inr"] + est_cost) > budget_inr:
+                    return _block("MONTHLY_BUDGET_EXCEEDED", "Blocked WhatsApp message: monthly INR budget exceeded after free service quota.")
+            else:
+                billable = False
+                est_cost = 0.0
+
+            msg_payload = {
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": target,
+                "type": "text",
+                "text": {"preview_url": False, "body": text[:4096]},
+            }
+
+        api_ver = (getattr(self.cfg, "WHATSAPP_API_VERSION", "v21.0") or "v21.0").strip().lstrip("/")
+        url = f"https://graph.facebook.com/{api_ver}/{phone_id}/messages"
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        max_ret = int(getattr(self.cfg, "ALERT_MAX_RETRIES", 2) or 0)
+
+        try:
+            resp = _post_with_retry(url, json_payload=msg_payload, headers=headers, timeout=8.0, max_retries=max_ret)
+            ok = resp.status_code in (200, 201)
+            msg_id = ""
+            err_detail = ""
+            try:
+                body = resp.json() or {}
+                if ok:
+                    msgs = body.get("messages") or []
+                    if msgs and isinstance(msgs[0], dict):
+                        msg_id = str(msgs[0].get("id") or "")
+                else:
+                    err_obj = body.get("error") or {}
+                    err_detail = str(err_obj.get("message") or "").strip()
+            except Exception:
+                err_detail = (resp.text or "").strip()[:120]
+
+            if ok:
+                self._rate_window.append(time.time())
+                if ttl > 0:
+                    self._mem_dedup[dkey] = time.time() + ttl
+                note = f"Accepted by Meta WhatsApp Cloud API ({'billable' if billable else 'free-service-tier'})"
+                d_stat = "SENT"
+            else:
+                note = f"Meta WhatsApp API HTTP {resp.status_code}" + (f": {err_detail}" if err_detail else "")
+                d_stat = "FAILED"
+                logger.warning(note)
+
+            self.storage.log_alert(
+                "WHATSAPP",
+                symbol,
+                text,
+                ok,
+                note,
+                dedup_key=dkey,
+                priority=priority,
+                category=category,
+                provider_msg_id=msg_id,
+                delivery_status=d_stat,
+                billable=billable if ok else False,
+                estimated_cost_inr=est_cost if ok else 0.0,
+            )
+            return {
+                "ok": ok,
+                "delivered": ok,
+                "blocked": False,
+                "channel": "WHATSAPP",
+                "message_id": msg_id,
+                "delivery_status": d_stat,
+                "billable": billable if ok else False,
+                "estimated_cost_inr": est_cost if ok else 0.0,
+                "note": note,
+            }
+        except Exception as exc:
+            note = f"Meta WhatsApp API error: {type(exc).__name__}: {exc}"
+            logger.warning(note)
+            self.storage.log_alert(
+                "WHATSAPP", symbol, text, False, note,
+                dedup_key=dkey, priority=priority, category=category, delivery_status="FAILED",
+            )
+            return {"ok": False, "delivered": False, "blocked": False, "channel": "WHATSAPP", "delivery_status": "FAILED", "note": note}
+
+
+def verify_whatsapp_webhook(mode: str, verify_token: str, challenge: str, expected_token: str) -> Optional[str]:
+    """Verify Meta webhook subscription handshake safely using constant-time comparison."""
+    exp = str(expected_token or "").strip()
+    if mode == "subscribe" and exp and hmac.compare_digest(str(verify_token or ""), exp):
+        return str(challenge or "")
+    return None
+
+
+def verify_whatsapp_signature(raw_body: bytes, signature_header: str, app_secret: str) -> bool:
+    """Validate X-Hub-Signature-256 HMAC signature against WHATSAPP_APP_SECRET."""
+    secret = str(app_secret or "").strip()
+    sig = str(signature_header or "").strip()
+    if not secret or not sig.startswith("sha256="):
+        return False
+    digest = hmac.new(secret.encode("utf-8"), raw_body or b"", hashlib.sha256).hexdigest()
+    return hmac.compare_digest(f"sha256={digest}", sig)
+
+
+def process_whatsapp_webhook(payload: Dict[str, Any], storage: AssistantStorage) -> Dict[str, Any]:
+    """
+    Process verified Meta Cloud webhook delivery statuses, billing metadata, and inbound opt-in/opt-out.
+    Strictly never executes broker trades from inbound WhatsApp content.
+    """
+    statuses_updated = 0
+    inbound_processed = 0
+    opt_outs = 0
+    now_ep = time.time()
+
+    for entry in payload.get("entry") or []:
+        for chg in entry.get("changes") or []:
+            val = chg.get("value") or {}
+            for st in val.get("statuses") or []:
+                mid = str(st.get("id") or "").strip()
+                stat = str(st.get("status") or "").upper()
+                pricing = st.get("pricing") or {}
+                billable_val = pricing.get("billable")
+                errs = st.get("errors") or []
+                err_note = None
+                if errs and isinstance(errs[0], dict):
+                    err_note = f"Meta webhook failed: {errs[0].get('title') or errs[0].get('message') or errs[0].get('code')}"
+                elif stat:
+                    err_note = f"Webhook status: {stat}"
+                if mid and storage.update_alert_delivery_status(
+                    provider_msg_id=mid,
+                    delivery_status=stat or "UPDATED",
+                    status_note=err_note,
+                    billable=bool(billable_val) if billable_val is not None else None,
+                ):
+                    statuses_updated += 1
+
+            for msg in val.get("messages") or []:
+                sender = str(msg.get("from") or "").strip()
+                if not sender:
+                    continue
+                ts_raw = msg.get("timestamp")
+                try:
+                    msg_ep = float(ts_raw) if ts_raw else now_ep
+                except Exception:
+                    msg_ep = now_ep
+                body_txt = str((msg.get("text") or {}).get("body") or "").strip().upper()
+                if body_txt in ("STOP", "UNSUBSCRIBE", "OPTOUT", "OPT OUT", "CANCEL"):
+                    storage.upsert_whatsapp_contact(sender, opted_in=False, opted_out=True, last_inbound_epoch=msg_ep)
+                    opt_outs += 1
+                else:
+                    storage.upsert_whatsapp_contact(sender, opted_in=True, opted_out=False, last_inbound_epoch=msg_ep)
+                inbound_processed += 1
+
+    return {
+        "ok": True,
+        "statuses_updated": statuses_updated,
+        "inbound_processed": inbound_processed,
+        "opt_outs": opt_outs,
+        "trades_executed": 0,
+    }
 
 
 class AlertDispatcher:
     def __init__(self, cfg: AlertConfig, storage: Optional[AssistantStorage] = None):
         self.cfg = cfg
+        self.storage = storage
         self.ntfy = NtfyPushAdapter(cfg, storage)
         self.telegram = TelegramAlertAdapter(cfg, storage)
         self.whatsapp = WhatsAppAlertAdapter(cfg, storage)
@@ -219,12 +653,40 @@ class AlertDispatcher:
 
     def channel_status(self) -> Dict[str, Any]:
         tg_ids = self.telegram._chat_ids()
+        ntfy_enabled = bool(getattr(self.cfg, "NTFY_ENABLED", True))
+        tg_enabled = bool(getattr(self.cfg, "TELEGRAM_ENABLED", True))
+        wa_enabled = bool(getattr(self.cfg, "WHATSAPP_ENABLED", False))
+
+        ntfy_cfg = ntfy_enabled and bool((self.cfg.NTFY_TOPIC or "").strip())
+        tg_cfg = tg_enabled and bool((self.cfg.TELEGRAM_BOT_TOKEN or "").strip() and tg_ids)
+        wa_cfg = wa_enabled and self.whatsapp._credentials_configured()
+
+        logs = self.storage.get_alerts(limit=40) if self.storage else []
+        ntfy_logs = [x for x in logs if x.get("channel") == "NTFY"]
+        tg_logs = [x for x in logs if x.get("channel") == "TELEGRAM"]
+        wa_logs = [x for x in logs if x.get("channel") == "WHATSAPP"]
+
+        wa_usage = self.storage.get_monthly_whatsapp_usage() if self.storage else {
+            "usage_month": "", "total_sent": 0, "free_service_sent": 0, "billable_sent": 0, "total_estimated_cost_inr": 0.0,
+        }
+
+        ntfy_state = _channel_state_from_logs(enabled=ntfy_enabled, configured=ntfy_cfg, recent_logs=ntfy_logs)
+        tg_state = _channel_state_from_logs(enabled=tg_enabled, configured=tg_cfg, recent_logs=tg_logs)
+        wa_state = _channel_state_from_logs(enabled=wa_enabled, configured=wa_cfg, recent_logs=wa_logs)
+
         return {
-            "ntfy_configured": bool((self.cfg.NTFY_TOPIC or "").strip()),
+            "ntfy_configured": ntfy_cfg,
             "ntfy_topic": (self.cfg.NTFY_TOPIC or "").strip() or None,
-            "telegram_configured": bool((self.cfg.TELEGRAM_BOT_TOKEN or "").strip() and tg_ids),
+            "ntfy_status": ntfy_state,
+            "telegram_configured": tg_cfg,
             "telegram_recipients": len(tg_ids),
-            "whatsapp_configured": False,
+            "telegram_status": tg_state,
+            "whatsapp_configured": wa_cfg,
+            "whatsapp_enabled": wa_enabled,
+            "whatsapp_status": wa_state,
+            "whatsapp_paid_allowed": bool(getattr(self.cfg, "WHATSAPP_PAID_MESSAGES_ALLOWED", False)),
+            "whatsapp_monthly_budget_inr": float(getattr(self.cfg, "WHATSAPP_MONTHLY_BUDGET_INR", 0.0) or 0.0),
+            "whatsapp_usage": wa_usage,
         }
 
     def broadcast(
@@ -234,32 +696,50 @@ class AlertDispatcher:
         channels: Optional[list[str]] = None,
         title: str = "DHANVIX BY CMS Signal",
         priority: str = "default",
+        category: str = "GENERAL",
+        dedup_key: str = "",
+        allow_duplicate: bool = False,
     ) -> list[Dict[str, Any]]:
-        raw_targets = [c.upper() for c in (channels or ["NTFY", "TELEGRAM"])]
-        targets = []
+        raw_targets = [c.upper() for c in (channels or (["NTFY", "TELEGRAM"] + (["WHATSAPP"] if getattr(self.cfg, "WHATSAPP_ENABLED", False) else [])))]
+        targets: List[str] = []
         for t in raw_targets:
             if t == "ALL":
-                targets.extend(["NTFY", "TELEGRAM"])
+                targets.extend(["NTFY", "TELEGRAM", "WHATSAPP"] if getattr(self.cfg, "WHATSAPP_ENABLED", False) else ["NTFY", "TELEGRAM"])
             else:
                 targets.append(t)
-        seen = []
+        seen: List[str] = []
         for t in targets:
             if t not in seen:
                 seen.append(t)
 
         outcomes = []
         if "NTFY" in seen:
-            outcomes.append(self.ntfy.send_message(text, symbol=symbol, title=title, priority=priority))
+            outcomes.append(
+                self.ntfy.send_message(
+                    text, symbol=symbol, title=title, priority=priority,
+                    category=category, dedup_key=dedup_key, allow_duplicate=allow_duplicate,
+                )
+            )
         if "TELEGRAM" in seen:
-            outcomes.append(self.telegram.send_message(text, symbol))
+            outcomes.append(
+                self.telegram.send_message(
+                    text, symbol=symbol, priority=priority,
+                    category=category, dedup_key=dedup_key, allow_duplicate=allow_duplicate,
+                )
+            )
         if "WHATSAPP" in seen:
-            outcomes.append(self.whatsapp.send_message(text, symbol))
+            outcomes.append(
+                self.whatsapp.send_message(
+                    text, symbol=symbol, priority=priority,
+                    category=category, dedup_key=dedup_key, allow_duplicate=allow_duplicate,
+                )
+            )
         return outcomes
 
     def start_telegram_bot(self, query_handler: Callable[[str], str]):
         """Starts optional background long-polling listener when TELEGRAM_BOT_TOKEN is configured."""
         token = (self.cfg.TELEGRAM_BOT_TOKEN or "").strip()
-        if not token or self._bot_running:
+        if not token or not getattr(self.cfg, "TELEGRAM_ENABLED", True) or self._bot_running:
             return
         self._bot_running = True
 

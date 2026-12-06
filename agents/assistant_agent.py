@@ -12,6 +12,7 @@ from loguru import logger
 from agents.base import BaseAgent
 from agents.risk_agent import compute_nse_cash_intraday_charges
 from config import CASH_UNIVERSE, SYMBOL_ALIASES, settings
+from core.market_calendar import IST_TZ, default_market_calendar, to_ist
 from core.models import AgentResult
 from core.nse_universe import get_nse_universe
 from core.storage import AssistantStorage, IST
@@ -142,19 +143,28 @@ def parse_natural_query(question: str, default_capital: float = 10_000.0, defaul
     }
 
 
-def evaluate_nse_window(hhmm: str) -> Tuple[str, bool, str]:
-    """Returns (status_code, entry_allowed, guidance_note) for an HH:MM IST time."""
-    if hhmm < "09:15":
-        return "PRE_OPEN", False, "Pre-open before 09:15 IST: wait for 09:15 gap verification and avoid chasing opening 5m noise until 09:20 IST."
-    if "09:15" <= hhmm < settings.trading.MARKET_OPEN_BLOCK_END:
-        return "OPENING_5M_BLOCK", False, f"Time {hhmm} IST is in the 09:15–09:20 opening volatility block: wait until 09:20 IST for 1st 5m stabilization."
-    if settings.trading.MARKET_OPEN_BLOCK_END <= hhmm < settings.trading.NO_NEW_ENTRY_AFTER:
-        return "ACTIVE_INTRADAY", True, f"Time {hhmm} IST is inside the active intraday entry window (09:20–14:45 IST). Hard exit before 15:10 IST."
-    if settings.trading.NO_NEW_ENTRY_AFTER <= hhmm < settings.trading.FORCE_EXIT_ALERT_TIME:
-        return "POST_1445_BLOCK", False, f"Time {hhmm} IST is after 14:45 IST: no fresh intraday entries allowed; tighten stops before 15:10 IST exit."
-    if settings.trading.FORCE_EXIT_ALERT_TIME <= hhmm <= "15:30":
-        return "FORCE_EXIT_1510", False, f"Time {hhmm} IST >= 15:10 IST: close open MIS cash positions immediately before broker auto square-off."
-    return "AFTER_HOURS", False, f"Market closed ({hhmm} IST): showing next-session setups grounded in latest closing bars (verify opening gap at 09:15 IST)."
+def evaluate_nse_window(
+    hhmm: str,
+    now_ist: Optional[datetime.datetime] = None,
+) -> Tuple[str, bool, str]:
+    """Returns (status_code, entry_allowed, guidance_note) using the central NSE market calendar."""
+    base_dt = to_ist(now_ist, tz_info=IST_TZ)
+    target_dt = base_dt
+    raw_hhmm = str(hhmm or "").strip()
+    if ":" in raw_hhmm:
+        parts = raw_hhmm.split(":")
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            h, m = int(parts[0]), int(parts[1])
+            if 0 <= h <= 23 and 0 <= m <= 59:
+                target_dt = base_dt.replace(hour=h, minute=m, second=0, microsecond=0)
+
+    cal_st = default_market_calendar.evaluate_exchange("NSE", now=target_dt)
+    sess = cal_st.get("session") or {}
+    return (
+        str(sess.get("window_status") or "MARKET_CLOSED"),
+        bool(sess.get("entry_allowed", False)),
+        str(sess.get("guidance") or cal_st.get("status_label") or "Market status unavailable."),
+    )
 
 
 class AssistantAdvisorAgent(BaseAgent):
@@ -674,7 +684,7 @@ class AssistantAdvisorAgent(BaseAgent):
 
         now_ist = datetime.datetime.now(IST)
         hhmm = parsed["query_hhmm"] or now_ist.strftime("%H:%M")
-        win_code, entry_ok, win_note = evaluate_nse_window(hhmm)
+        win_code, entry_ok, win_note = evaluate_nse_window(hhmm, now_ist=now_ist)
 
         stocks = (state.get("scanner") or {}).get("stocks") or []
         lev = float(capital_override and (state.get("daily_risk") or {}).get("leverage_x") or (state.get("daily_risk") or {}).get("leverage_x") or settings.trading.INTRADAY_LEVERAGE_X)

@@ -8,6 +8,7 @@ import datetime
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 from loguru import logger
+from core.market_calendar import default_market_calendar, to_ist
 
 
 @dataclass
@@ -82,9 +83,13 @@ class RiskManager:
             return False, f"🏆 Daily profit target ₹{self.max_profit:,.0f} achieved. Rest."
 
         if not ignore_market_hours:
-            now = datetime.datetime.now().time()
+            now_dt = to_ist()
+            cal_st = default_market_calendar.evaluate_exchange("NSE", now=now_dt)
+            if not cal_st["is_open"]:
+                return False, f"⏰ {cal_st['status_label']} ({cal_st['hhmm']} IST): outside live trading session."
+            now = now_dt.time().replace(microsecond=0)
             if not (self.TRADE_START <= now <= self.TRADE_END):
-                return False, f"⏰ Outside trading window ({self.TRADE_START}–{self.TRADE_END})."
+                return False, f"⏰ Outside strategy window ({self.TRADE_START}–{self.TRADE_END} IST)."
 
         if self.state.open_positions >= self.max_positions:
             return False, f"📊 Max concurrent positions ({self.max_positions}) reached."

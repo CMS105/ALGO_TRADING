@@ -429,6 +429,17 @@ code {
   gap: 6px;
   box-shadow: none;
 }
+.dx-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dx-ss-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
 .dx-k { font-size: var(--fs-xs); color: var(--text-muted); }
 .dx-v { font-family: var(--font-mono); font-size: var(--fs-base); color: var(--text-primary); }
 
@@ -692,7 +703,7 @@ html[data-mode="pro"] .dx-info-btn { display: none; }
   .dx-header { padding: 6px 6px; gap: 4px; }
   .dx-hdr-left, .dx-hdr-right, .dx-brand { gap: 5px; }
   .dx-brand-name { font-size: 16px; letter-spacing: 0.02em; }
-  #hdr-market-chip { font-size: 9px; padding: 3px 5px; }
+  #hdr-market-chip { font-size: 9px; padding: 3px 5px; max-width: 136px; overflow: hidden; text-overflow: ellipsis; }
   .dx-clock { font-size: 9.5px; }
 }
 

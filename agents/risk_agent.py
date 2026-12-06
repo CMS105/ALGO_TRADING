@@ -17,6 +17,7 @@ from typing import Dict, List, Optional
 
 from agents.base import BaseAgent
 from config import settings
+from core.market_calendar import default_market_calendar
 from core.models import AgentResult, RiskVerdict
 from core.storage import AssistantStorage, IST
 
@@ -94,18 +95,25 @@ class RiskAgent(BaseAgent):
         if trades_today >= max_trades:
             vetoes.append(f"MAX TRADES/DAY REACHED ({trades_today}/{max_trades}).")
 
-        # 3. Intraday Time Window Rules (IST)
-        force_exit_alert = hhmm >= settings.trading.FORCE_EXIT_ALERT_TIME
+        # 3. Intraday Time Window Rules (IST via central market calendar)
+        cal_st = default_market_calendar.evaluate_exchange("NSE", now=dt_now)
+        cal_hhmm = cal_st["hhmm"]
+        win_status = cal_st["session"]["window_status"]
+        force_exit_alert = cal_st["is_open"] and win_status == "FORCE_EXIT_1510"
         if force_exit_alert:
-            warnings.append(f"FORCE EXIT ALERT ({hhmm} IST >= 15:10 IST): square off all open intraday positions.")
+            warnings.append(f"FORCE EXIT ALERT ({cal_hhmm} IST >= {cal_st['session']['force_exit_time']} IST): square off all open intraday positions.")
 
         if enforce_time_rules:
-            if "09:15" <= hhmm < settings.trading.MARKET_OPEN_BLOCK_END:
-                vetoes.append(f"OPENING VOLATILITY BLOCK ({hhmm} IST < 09:20 IST opening 5m guard).")
-            elif hhmm >= settings.trading.NO_NEW_ENTRY_AFTER and hhmm <= "15:30":
-                vetoes.append(f"LATE ENTRY BLOCK ({hhmm} IST >= 14:45 IST cut-off).")
-            elif hhmm < "09:15" or hhmm > "15:30":
-                warnings.append(f"Market closed ({hhmm} IST): paper-preview mode; orders queued/paper only.")
+            if cal_st["status"] == "UNKNOWN":
+                vetoes.append(
+                    f"MARKET STATUS UNAVAILABLE ({cal_st.get('error') or 'calendar unverified'}): trading rules suspended."
+                )
+            elif win_status == "OPENING_5M_BLOCK":
+                vetoes.append(f"OPENING VOLATILITY BLOCK ({cal_hhmm} IST < {cal_st['session']['opening_block_end']} IST opening 5m guard).")
+            elif win_status in ("POST_1445_BLOCK", "FORCE_EXIT_1510"):
+                vetoes.append(f"LATE ENTRY BLOCK ({cal_hhmm} IST >= {cal_st['session']['no_new_entry_after']} IST cut-off).")
+            elif not cal_st["is_open"]:
+                warnings.append(f"{cal_st['status_label']} ({cal_hhmm} IST): paper-preview mode; orders queued/paper only.")
 
         # 4. Anti-Chasing Guard (price already moved > 2.5 ATR from trigger)
         trig = trigger_price if trigger_price and trigger_price > 0 else entry_price

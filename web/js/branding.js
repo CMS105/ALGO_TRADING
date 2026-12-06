@@ -155,3 +155,60 @@ export function buildPlainEnglishWhy(pick, analysis = null) {
   }
   return parts.join("; ") + ".";
 }
+
+/**
+ * Resolve badge label + semantic tone directly from backend market_status.
+ * Never infers market open/closed state from client clock or stale caches.
+ */
+export function getExchangeBadge(state, exchange = "NSE") {
+  const ex = String(exchange || "NSE").toUpperCase();
+  if (!state) {
+    return { label: `${ex} SYNCING`, cls: "neutral", status: "SYNCING", verified: false, isOpen: false };
+  }
+  const ms = state.market_status;
+  const exInfo = ms?.exchanges?.[ex] || (ex === "NSE" ? ms : null);
+  const status = String(exInfo?.status || "UNKNOWN").toUpperCase();
+  const verified = Boolean(exInfo?.calendar_verified);
+
+  if (!ms || !verified || status === "UNKNOWN") {
+    return {
+      label: `${ex} STATUS UNAVAILABLE`,
+      cls: "neg",
+      status: "UNKNOWN",
+      verified: false,
+      isOpen: false,
+      error: exInfo?.error || ms?.error || "Holiday calendar unverified",
+    };
+  }
+  if (status === "OPEN") return { label: `${ex} OPEN`, cls: "pos", status, verified: true, isOpen: true };
+  if (status === "PRE_OPEN") return { label: `${ex} PRE-OPEN`, cls: "gold", status, verified: true, isOpen: false };
+  if (status === "POST_MARKET") return { label: `${ex} POST-MARKET`, cls: "neutral", status, verified: true, isOpen: false };
+  if (status === "HOLIDAY") return { label: `${ex} HOLIDAY`, cls: "gold", status, verified: true, isOpen: false };
+  return { label: `${ex} CLOSED`, cls: "neutral", status: "CLOSED", verified: true, isOpen: false };
+}
+
+/** Distinguish live session freshness from stale / off-hours snapshot timestamps */
+export function getMarketFreshnessSummary(state, cachedAtIst = null) {
+  const ms = state?.market_status;
+  const dataTs = ms?.data_freshness?.latest_data_ist || state?.scanner?.updated_ist || state?.updated_ist || cachedAtIst || "—";
+  const isLive = Boolean(ms?.calendar_verified && ms?.is_open);
+  if (!ms || !ms.calendar_verified || ms.status === "UNKNOWN") {
+    return {
+      dataTs,
+      isLive: false,
+      shortText: `Last data: ${dataTs} (status unverified)`,
+    };
+  }
+  if (isLive) {
+    return {
+      dataTs,
+      isLive: true,
+      shortText: `Live feed · Data ${dataTs}`,
+    };
+  }
+  return {
+    dataTs,
+    isLive: false,
+    shortText: `Last data: ${dataTs} (${ms.status_label || "Not live"})`,
+  };
+}

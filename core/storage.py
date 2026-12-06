@@ -5,10 +5,12 @@ signals/journal, paper trades, strategy scoreboard, and multi-month 5m candle ca
 
 import json
 import os
-import sqlite3
 import threading
 import datetime
+import time
 from typing import Any, Dict, List, Optional
+
+from core.db_compat import DBConnectionCompat, is_postgres_url
 
 
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
@@ -19,12 +21,15 @@ def now_ist_str() -> str:
 
 
 class AssistantStorage:
-    def __init__(self, db_path: str):
-        self.db_path = db_path
-        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+    def __init__(self, db_path: str = "", database_url: Optional[str] = None):
+        target = (database_url or "").strip() or (db_path or "").strip()
+        if not target:
+            target = os.getenv("DATABASE_URL", "").strip() or os.getenv("DB_PATH", "data_store/nse_assistant.db")
+        self.db_path = target
+        self.is_postgres = is_postgres_url(target)
+        self.backend_name = "postgresql" if self.is_postgres else "sqlite"
         self.lock = threading.Lock()
-        self.conn = sqlite3.connect(db_path, check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
+        self.conn = DBConnectionCompat(target)
         self._init_tables()
 
     def _init_tables(self):
@@ -190,8 +195,269 @@ class AssistantStorage:
                     updated_ist TEXT NOT NULL,
                     closed_ist TEXT DEFAULT ''
                 );
+
+                CREATE TABLE IF NOT EXISTS rl_experiences (
+                    decision_id TEXT PRIMARY KEY,
+                    timestamp_ist TEXT NOT NULL,
+                    data_timestamp TEXT,
+                    symbol TEXT NOT NULL,
+                    exchange TEXT NOT NULL DEFAULT 'NSE',
+                    timeframe TEXT NOT NULL DEFAULT '5m',
+                    mode TEXT NOT NULL DEFAULT 'SHADOW',
+                    model_version TEXT NOT NULL,
+                    strategy_context TEXT DEFAULT '',
+                    market_regime TEXT DEFAULT 'UNVERIFIED',
+                    observation_json TEXT NOT NULL,
+                    selected_action TEXT NOT NULL,
+                    decision_explanation TEXT DEFAULT '',
+                    entry_price REAL,
+                    stop_loss REAL,
+                    target_1 REAL,
+                    qty_shares INTEGER DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'OPEN',
+                    outcome_status TEXT,
+                    exit_price REAL,
+                    exit_timestamp TEXT,
+                    gross_pnl_inr REAL DEFAULT 0.0,
+                    net_pnl_inr REAL DEFAULT 0.0,
+                    transaction_costs_inr REAL DEFAULT 0.0,
+                    mae_r REAL DEFAULT 0.0,
+                    mfe_r REAL DEFAULT 0.0,
+                    reward_components_json TEXT DEFAULT '{}',
+                    final_reward REAL,
+                    finalized_ist TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS rl_models (
+                    model_version TEXT PRIMARY KEY,
+                    algorithm TEXT NOT NULL,
+                    feature_schema_version TEXT NOT NULL,
+                    artifact_path TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'CANDIDATE',
+                    gate_passed INTEGER NOT NULL DEFAULT 0,
+                    approved_by TEXT DEFAULT '',
+                    created_ist TEXT NOT NULL,
+                    promoted_ist TEXT DEFAULT '',
+                    train_metrics_json TEXT DEFAULT '{}',
+                    val_metrics_json TEXT DEFAULT '{}',
+                    test_metrics_json TEXT DEFAULT '{}',
+                    baseline_comparison_json TEXT DEFAULT '{}',
+                    promotion_notes TEXT DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version TEXT PRIMARY KEY,
+                    applied_ist TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS background_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT UNIQUE,
+                    job_type TEXT NOT NULL,
+                    payload_json TEXT DEFAULT '{}',
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    max_retries INTEGER NOT NULL DEFAULT 3,
+                    available_after_epoch REAL NOT NULL,
+                    timeout_seconds INTEGER NOT NULL DEFAULT 180,
+                    worker_id TEXT DEFAULT '',
+                    started_ist TEXT DEFAULT '',
+                    completed_ist TEXT DEFAULT '',
+                    last_error TEXT DEFAULT '',
+                    result_summary TEXT DEFAULT '',
+                    created_ist TEXT NOT NULL,
+                    updated_ist TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS service_heartbeats (
+                    service_name TEXT PRIMARY KEY,
+                    instance_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    pid INTEGER DEFAULT 0,
+                    last_heartbeat_epoch REAL NOT NULL,
+                    last_heartbeat_ist TEXT NOT NULL,
+                    meta_json TEXT DEFAULT '{}',
+                    last_error TEXT DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS whatsapp_registry (
+                    phone TEXT PRIMARY KEY,
+                    opted_in INTEGER NOT NULL DEFAULT 1,
+                    opted_out INTEGER NOT NULL DEFAULT 0,
+                    last_inbound_epoch REAL DEFAULT 0.0,
+                    window_expires_epoch REAL DEFAULT 0.0,
+                    updated_ist TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS shadow_signals (
+                    signal_id TEXT PRIMARY KEY,
+                    created_ist TEXT NOT NULL,
+                    exchange TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    timeframe TEXT NOT NULL,
+                    strategy_id TEXT NOT NULL,
+                    strategy_version TEXT NOT NULL,
+                    rl_model_version TEXT NOT NULL DEFAULT 'NONE_UNAPPROVED',
+                    market_regime TEXT NOT NULL,
+                    session_bucket TEXT NOT NULL,
+                    decision TEXT NOT NULL,
+                    entry_trigger REAL,
+                    stop_loss REAL,
+                    target_1 REAL,
+                    target_2 REAL,
+                    invalidation_conditions_json TEXT DEFAULT '[]',
+                    observation_json TEXT DEFAULT '{}',
+                    data_provider TEXT NOT NULL,
+                    data_timestamp TEXT,
+                    data_freshness TEXT NOT NULL,
+                    decision_explanation TEXT DEFAULT '',
+                    validation_status TEXT NOT NULL,
+                    rl_decision_id TEXT DEFAULT '',
+                    is_shadow INTEGER NOT NULL DEFAULT 1
+                );
+
+                CREATE TABLE IF NOT EXISTS shadow_outcomes (
+                    signal_id TEXT PRIMARY KEY,
+                    evaluation_status TEXT NOT NULL DEFAULT 'PENDING',
+                    outcome_label TEXT DEFAULT '',
+                    outcome_origin TEXT NOT NULL DEFAULT 'SHADOW_HYPOTHETICAL',
+                    last_evaluated_ist TEXT NOT NULL,
+                    resolved_ist TEXT DEFAULT '',
+                    exit_price REAL,
+                    exit_timestamp TEXT DEFAULT '',
+                    holding_minutes INTEGER DEFAULT 0,
+                    mae_r REAL DEFAULT 0.0,
+                    mfe_r REAL DEFAULT 0.0,
+                    gross_pnl_inr REAL DEFAULT 0.0,
+                    charges_inr REAL DEFAULT 0.0,
+                    slippage_inr REAL DEFAULT 0.0,
+                    net_pnl_inr REAL DEFAULT 0.0,
+                    realized_r REAL DEFAULT 0.0,
+                    reward_final REAL,
+                    reward_components_json TEXT DEFAULT '{}',
+                    cost_model_version TEXT DEFAULT '',
+                    ambiguous_bar_assumption TEXT DEFAULT '',
+                    evaluation_note TEXT DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS paper_accounts (
+                    account_id TEXT PRIMARY KEY,
+                    initial_capital_inr REAL NOT NULL,
+                    cash_available_inr REAL NOT NULL,
+                    realized_pnl_inr REAL NOT NULL DEFAULT 0.0,
+                    unrealized_pnl_inr REAL NOT NULL DEFAULT 0.0,
+                    equity_inr REAL NOT NULL,
+                    peak_equity_inr REAL NOT NULL,
+                    max_drawdown_pct REAL NOT NULL DEFAULT 0.0,
+                    leverage_x REAL NOT NULL DEFAULT 1.0,
+                    daily_realized_pnl_inr REAL NOT NULL DEFAULT 0.0,
+                    trades_today INTEGER NOT NULL DEFAULT 0,
+                    consecutive_losses INTEGER NOT NULL DEFAULT 0,
+                    daily_loss_locked INTEGER NOT NULL DEFAULT 0,
+                    cooldown_active INTEGER NOT NULL DEFAULT 0,
+                    last_reset_date TEXT NOT NULL,
+                    updated_ist TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS paper_positions (
+                    position_id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL DEFAULT 'default_paper',
+                    signal_id TEXT DEFAULT '',
+                    exchange TEXT NOT NULL DEFAULT 'NSE',
+                    symbol TEXT NOT NULL,
+                    timeframe TEXT NOT NULL DEFAULT '5m',
+                    strategy_id TEXT NOT NULL,
+                    strategy_version TEXT NOT NULL DEFAULT '1.0.0',
+                    rl_model_version TEXT NOT NULL DEFAULT 'NONE_UNAPPROVED',
+                    session_bucket TEXT NOT NULL DEFAULT 'MIDDAY',
+                    market_regime TEXT NOT NULL DEFAULT 'UNVERIFIED',
+                    direction TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    trigger_price REAL NOT NULL,
+                    fill_entry_price REAL,
+                    qty_initial INTEGER NOT NULL,
+                    qty_remaining INTEGER NOT NULL,
+                    initial_sl REAL NOT NULL,
+                    current_sl REAL NOT NULL,
+                    target_1 REAL NOT NULL,
+                    target_2 REAL NOT NULL,
+                    atr_at_entry REAL DEFAULT 0.0,
+                    partial_1r_taken INTEGER NOT NULL DEFAULT 0,
+                    breakeven_moved INTEGER NOT NULL DEFAULT 0,
+                    trail_active INTEGER NOT NULL DEFAULT 0,
+                    exit_variant TEXT NOT NULL DEFAULT 'VARIANT_B_PARTIAL_1R_BE',
+                    simulated_fill_assumption TEXT DEFAULT '',
+                    cost_model_version TEXT NOT NULL DEFAULT '',
+                    gross_pnl_inr REAL NOT NULL DEFAULT 0.0,
+                    charges_inr REAL NOT NULL DEFAULT 0.0,
+                    slippage_inr REAL NOT NULL DEFAULT 0.0,
+                    net_pnl_inr REAL NOT NULL DEFAULT 0.0,
+                    realized_r REAL NOT NULL DEFAULT 0.0,
+                    unrealized_pnl_inr REAL NOT NULL DEFAULT 0.0,
+                    last_mark_price REAL DEFAULT 0.0,
+                    pending_bars INTEGER NOT NULL DEFAULT 0,
+                    data_timestamp TEXT DEFAULT '',
+                    opened_ist TEXT NOT NULL,
+                    filled_ist TEXT DEFAULT '',
+                    closed_ist TEXT DEFAULT '',
+                    exit_reason TEXT DEFAULT '',
+                    rl_decision_id TEXT DEFAULT '',
+                    simulated INTEGER NOT NULL DEFAULT 1,
+                    notes TEXT DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS paper_position_events (
+                    event_id TEXT PRIMARY KEY,
+                    position_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    event_ist TEXT NOT NULL,
+                    data_timestamp TEXT DEFAULT '',
+                    price REAL,
+                    qty INTEGER DEFAULT 0,
+                    pnl_delta_inr REAL DEFAULT 0.0,
+                    charges_delta_inr REAL DEFAULT 0.0,
+                    details TEXT DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS paper_equity_curve (
+                    point_id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL DEFAULT 'default_paper',
+                    timestamp_ist TEXT NOT NULL,
+                    cash_available_inr REAL NOT NULL,
+                    realized_pnl_inr REAL NOT NULL,
+                    unrealized_pnl_inr REAL NOT NULL,
+                    equity_inr REAL NOT NULL,
+                    drawdown_pct REAL NOT NULL,
+                    open_positions_count INTEGER NOT NULL DEFAULT 0,
+                    note TEXT DEFAULT ''
+                );
                 """
             )
+            cols_stats = self.conn.table_columns("strategy_stats")
+            if "metrics_json" not in cols_stats:
+                self.conn.execute("ALTER TABLE strategy_stats ADD COLUMN metrics_json TEXT DEFAULT ''")
+            cols_sig = self.conn.table_columns("signals_journal")
+            if "meta_json" not in cols_sig:
+                self.conn.execute("ALTER TABLE signals_journal ADD COLUMN meta_json TEXT DEFAULT ''")
+            cols_alerts = self.conn.table_columns("alert_history")
+            for col_name, ddl_suffix in (
+                ("dedup_key", "TEXT DEFAULT ''"),
+                ("priority", "TEXT DEFAULT 'default'"),
+                ("category", "TEXT DEFAULT 'GENERAL'"),
+                ("provider_msg_id", "TEXT DEFAULT ''"),
+                ("delivery_status", "TEXT DEFAULT 'LOGGED'"),
+                ("billable", "INTEGER DEFAULT 0"),
+                ("estimated_cost_inr", "REAL DEFAULT 0.0"),
+                ("usage_month", "TEXT DEFAULT ''"),
+                ("created_epoch", "REAL DEFAULT 0.0"),
+            ):
+                if col_name not in cols_alerts:
+                    self.conn.execute(f"ALTER TABLE alert_history ADD COLUMN {col_name} {ddl_suffix}")
+            for mig_ver in ("2026_12_w05_base_schema", "2026_12_w05_cloud_jobs_alerts", "2026_12_w07_shadow_paper_validation"):
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (version, applied_ist) VALUES (?, ?)",
+                    (mig_ver, now_ist_str()),
+                )
             self.conn.commit()
 
     def upsert_news(self, items: List[Dict[str, Any]]) -> int:
@@ -326,14 +592,21 @@ class AssistantStorage:
         }
 
     def save_signal(self, sig: Dict[str, Any]) -> int:
+        meta_keys = (
+            "exchange", "timeframe", "strategy_version", "data_timestamp",
+            "signal_timestamp", "market_regime", "short_constraint_note",
+            "invalidation_conditions", "data_provider", "calibrated_probability",
+            "rl_observation", "entry_zone", "trade_decision",
+        )
+        meta_payload = {k: sig[k] for k in meta_keys if k in sig}
         with self.lock:
             cur = self.conn.cursor()
             cur.execute(
                 """
                 INSERT INTO signals_journal
                 (symbol, strategy, direction, entry_price, stop_loss, target_1, target_2, risk_reward,
-                 confidence, qty_shares, agreeing_factors, reasons_json, agent_scores_json, status, created_ist)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+                 confidence, qty_shares, agreeing_factors, reasons_json, agent_scores_json, status, created_ist, meta_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?)
                 """,
                 (
                     sig["symbol"],
@@ -344,12 +617,13 @@ class AssistantStorage:
                     sig["t1"],
                     sig["t2"],
                     sig["rr"],
-                    sig["confidence"],
-                    sig["qty_shares"],
-                    sig["agreeing_factors"],
+                    int(sig.get("confidence") or 0),
+                    int(sig.get("qty_shares") or 0),
+                    int(sig.get("agreeing_factors") or 0),
                     json.dumps(sig.get("reasons", [])),
                     json.dumps(sig.get("agent_scores", {})),
-                    now_ist_str(),
+                    sig.get("signal_timestamp") or now_ist_str(),
+                    json.dumps(meta_payload),
                 ),
             )
             self.conn.commit()
@@ -360,8 +634,9 @@ class AssistantStorage:
             rows = self.conn.execute(
                 "SELECT * FROM signals_journal ORDER BY id DESC LIMIT ?", (limit,)
             ).fetchall()
-        return [
-            {
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            item: Dict[str, Any] = {
                 "id": r["id"],
                 "symbol": r["symbol"],
                 "strategy": r["strategy"],
@@ -383,29 +658,76 @@ class AssistantStorage:
                 "created_ist": r["created_ist"],
                 "closed_ist": r["closed_ist"],
             }
-            for r in rows
-        ]
+            raw_meta = r["meta_json"] if "meta_json" in r.keys() else ""
+            if raw_meta:
+                try:
+                    parsed = json.loads(raw_meta)
+                    if isinstance(parsed, dict):
+                        item.update(parsed)
+                except Exception:
+                    pass
+            out.append(item)
+        return out
 
-    def close_signal(self, signal_id: int, status: str, exit_price: float, realized_r: float, net_pnl: float):
+    def close_signal(
+        self,
+        signal_id: int,
+        status: str,
+        exit_price: float,
+        realized_r: float,
+        net_pnl: float,
+        outcome_note: Optional[str] = None,
+    ):
         with self.lock:
+            row = self.conn.execute("SELECT meta_json FROM signals_journal WHERE id = ?", (signal_id,)).fetchone()
+            meta: Dict[str, Any] = {}
+            if row and row["meta_json"]:
+                try:
+                    meta = json.loads(row["meta_json"])
+                except Exception:
+                    meta = {}
+            if isinstance(meta, dict):
+                rl = dict(meta.get("rl_observation") or {})
+                rl["outcome"] = status
+                rl["exit_price"] = round(float(exit_price), 4)
+                rl["realized_r"] = round(float(realized_r), 4)
+                rl["net_pnl_inr"] = round(float(net_pnl), 2)
+                if outcome_note:
+                    rl["outcome_note"] = outcome_note
+                meta["rl_observation"] = rl
+                if outcome_note:
+                    meta["outcome_note"] = outcome_note
             self.conn.execute(
                 """
                 UPDATE signals_journal
-                SET status = ?, exit_price = ?, realized_r = ?, net_pnl_inr = ?, closed_ist = ?
+                SET status = ?, exit_price = ?, realized_r = ?, net_pnl_inr = ?, closed_ist = ?, meta_json = ?
                 WHERE id = ?
                 """,
-                (status, exit_price, realized_r, net_pnl, now_ist_str(), signal_id),
+                (status, exit_price, realized_r, net_pnl, now_ist_str(), json.dumps(meta), signal_id),
             )
             self.conn.commit()
 
     def upsert_strategy_stat(self, stat: Dict[str, Any]):
+        extra_keys = (
+            "losses", "breakevens", "avg_win_inr", "avg_loss_inr", "avg_win_r", "avg_loss_r",
+            "profit_factor", "profit_factor_note", "expectancy_r", "expectancy_inr",
+            "planned_rr", "realized_rr", "gross_pnl_inr", "net_pnl_inr",
+            "gross_return_pct", "net_return_pct", "total_slippage_inr",
+            "total_statutory_brokerage_inr", "total_costs_inr", "max_drawdown_inr",
+            "avg_holding_minutes", "exchange", "segment_mode", "timeframe",
+            "historical_period", "aggregation_scope", "capital_allocation_model",
+            "allocated_capital_inr", "data_valid", "data_status", "data_limitations",
+            "cost_assumptions", "symbol_results", "sample_sufficient", "valid_symbols",
+            "invalid_symbols", "symbols_tested", "strategy_version", "train_metrics", "eval_metrics",
+        )
+        metrics_payload = {k: stat[k] for k in extra_keys if k in stat}
         with self.lock:
             self.conn.execute(
                 """
                 INSERT INTO strategy_stats
                 (strategy, trades, wins, win_rate_pct, avg_r, max_drawdown_pct, total_return_pct,
-                 bars_tested, timeframe_desc, enabled, disable_reason, updated_ist)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 bars_tested, timeframe_desc, enabled, disable_reason, updated_ist, metrics_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(strategy) DO UPDATE SET
                     trades=excluded.trades,
                     wins=excluded.wins,
@@ -417,7 +739,8 @@ class AssistantStorage:
                     timeframe_desc=excluded.timeframe_desc,
                     enabled=excluded.enabled,
                     disable_reason=excluded.disable_reason,
-                    updated_ist=excluded.updated_ist
+                    updated_ist=excluded.updated_ist,
+                    metrics_json=excluded.metrics_json
                 """,
                 (
                     stat["strategy"],
@@ -432,6 +755,7 @@ class AssistantStorage:
                     1 if stat.get("enabled", True) else 0,
                     stat.get("disable_reason", ""),
                     now_ist_str(),
+                    json.dumps(metrics_payload),
                 ),
             )
             self.conn.commit()
@@ -439,8 +763,9 @@ class AssistantStorage:
     def get_strategy_stats(self) -> List[Dict[str, Any]]:
         with self.lock:
             rows = self.conn.execute("SELECT * FROM strategy_stats ORDER BY avg_r DESC").fetchall()
-        return [
-            {
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            item: Dict[str, Any] = {
                 "strategy": r["strategy"],
                 "trades": r["trades"],
                 "wins": r["wins"],
@@ -454,12 +779,32 @@ class AssistantStorage:
                 "disable_reason": r["disable_reason"],
                 "updated_ist": r["updated_ist"],
             }
-            for r in rows
-        ]
+            raw_extra = r["metrics_json"] if "metrics_json" in r.keys() else ""
+            if raw_extra:
+                try:
+                    parsed = json.loads(raw_extra)
+                    if isinstance(parsed, dict):
+                        item.update(parsed)
+                except Exception:
+                    pass
+            out.append(item)
+        return out
 
-    def cache_candles(self, symbol: str, timeframe: str, df) -> int:
+    @staticmethod
+    def _candle_cache_key(symbol: str, exchange: Optional[str] = None) -> str:
+        clean = str(symbol or "").strip().upper()
+        ex = str(exchange or "").strip().upper()
+        if clean.endswith(".BO"):
+            return f"BSE:{clean[:-3]}"
+        clean = clean.removesuffix(".NS")
+        if ex == "BSE":
+            return f"BSE:{clean}"
+        return clean
+
+    def cache_candles(self, symbol: str, timeframe: str, df, exchange: Optional[str] = None) -> int:
         if df is None or df.empty:
             return 0
+        key_sym = self._candle_cache_key(symbol, exchange)
         count = 0
         with self.lock:
             cur = self.conn.cursor()
@@ -471,7 +816,7 @@ class AssistantStorage:
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        symbol,
+                        key_sym,
                         timeframe,
                         ts,
                         float(row["Open"]),
@@ -485,9 +830,10 @@ class AssistantStorage:
             self.conn.commit()
         return count
 
-    def load_cached_candles(self, symbol: str, timeframe: str, days_back: int = 365):
+    def load_cached_candles(self, symbol: str, timeframe: str, days_back: int = 365, exchange: Optional[str] = None):
         import pandas as pd
 
+        key_sym = self._candle_cache_key(symbol, exchange)
         cutoff = int((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days_back)).timestamp())
         with self.lock:
             rows = self.conn.execute(
@@ -497,7 +843,7 @@ class AssistantStorage:
                 WHERE symbol = ? AND timeframe = ? AND ts_epoch >= ?
                 ORDER BY ts_epoch ASC
                 """,
-                (symbol, timeframe, cutoff),
+                (key_sym, timeframe, cutoff),
             ).fetchall()
         if not rows:
             return pd.DataFrame()
@@ -516,16 +862,146 @@ class AssistantStorage:
         ).set_index("Datetime")
         return df
 
-    def log_alert(self, channel: str, symbol: str, message: str, delivered: bool, note: str):
+    def log_alert(
+        self,
+        channel: str,
+        symbol: str,
+        message: str,
+        delivered: bool,
+        note: str = "",
+        dedup_key: str = "",
+        priority: str = "default",
+        category: str = "GENERAL",
+        provider_msg_id: str = "",
+        delivery_status: Optional[str] = None,
+        billable: bool = False,
+        estimated_cost_inr: float = 0.0,
+        usage_month: Optional[str] = None,
+    ):
+        now_ep = time.time()
+        mo = usage_month or datetime.datetime.now(IST).strftime("%Y-%m")
+        d_status = delivery_status or ("SENT" if delivered else "FAILED")
         with self.lock:
             self.conn.execute(
                 """
-                INSERT INTO alert_history (channel, symbol, message, delivered, status_note, created_ist)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO alert_history
+                (channel, symbol, message, delivered, status_note, created_ist,
+                 dedup_key, priority, category, provider_msg_id, delivery_status, billable, estimated_cost_inr, usage_month, created_epoch)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (channel, symbol, message, 1 if delivered else 0, note, now_ist_str()),
+                (
+                    channel, symbol, message, 1 if delivered else 0, note, now_ist_str(),
+                    dedup_key or "", priority or "default", category or "GENERAL", provider_msg_id or "",
+                    d_status, 1 if billable else 0, float(estimated_cost_inr or 0.0), mo, now_ep,
+                ),
             )
             self.conn.commit()
+
+    def update_alert_delivery_status(
+        self,
+        provider_msg_id: str,
+        delivery_status: str,
+        status_note: Optional[str] = None,
+        billable: Optional[bool] = None,
+        estimated_cost_inr: Optional[float] = None,
+    ) -> bool:
+        if not provider_msg_id:
+            return False
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT id, status_note, billable, estimated_cost_inr FROM alert_history WHERE provider_msg_id = ? ORDER BY id DESC LIMIT 1",
+                (provider_msg_id,),
+            ).fetchone()
+            if not row:
+                return False
+            self.conn.execute(
+                """
+                UPDATE alert_history
+                SET delivery_status = ?, status_note = ?, billable = ?, estimated_cost_inr = ?
+                WHERE id = ?
+                """,
+                (
+                    str(delivery_status).upper(),
+                    status_note if status_note is not None else row["status_note"],
+                    (1 if billable else 0) if billable is not None else row["billable"],
+                    float(estimated_cost_inr) if estimated_cost_inr is not None else row["estimated_cost_inr"],
+                    row["id"],
+                ),
+            )
+            self.conn.commit()
+            return True
+
+    def get_recent_dedup_alert(self, channel: str, dedup_key: str, within_seconds: int = 900) -> Optional[Dict[str, Any]]:
+        if not dedup_key:
+            return None
+        cutoff = time.time() - max(1, int(within_seconds))
+        with self.lock:
+            row = self.conn.execute(
+                """
+                SELECT * FROM alert_history
+                WHERE channel = ? AND dedup_key = ? AND delivered = 1 AND created_epoch >= ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (channel.upper(), dedup_key, cutoff),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_monthly_whatsapp_usage(self, usage_month: Optional[str] = None) -> Dict[str, Any]:
+        mo = usage_month or datetime.datetime.now(IST).strftime("%Y-%m")
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT billable, estimated_cost_inr, delivery_status FROM alert_history WHERE channel = 'WHATSAPP' AND usage_month = ? AND delivered = 1",
+                (mo,),
+            ).fetchall()
+        free_cnt = sum(1 for r in rows if int(r["billable"] or 0) == 0)
+        bill_cnt = sum(1 for r in rows if int(r["billable"] or 0) == 1)
+        tot_cost = round(sum(float(r["estimated_cost_inr"] or 0.0) for r in rows), 4)
+        return {
+            "usage_month": mo,
+            "total_sent": len(rows),
+            "free_service_sent": free_cnt,
+            "billable_sent": bill_cnt,
+            "total_estimated_cost_inr": tot_cost,
+        }
+
+    def upsert_whatsapp_contact(
+        self,
+        phone: str,
+        opted_in: Optional[bool] = None,
+        opted_out: Optional[bool] = None,
+        last_inbound_epoch: Optional[float] = None,
+    ):
+        digits = "".join(ch for ch in str(phone or "") if ch.isdigit())
+        if not digits:
+            return
+        with self.lock:
+            cur_row = self.conn.execute("SELECT * FROM whatsapp_registry WHERE phone = ?", (digits,)).fetchone()
+            in_val = (1 if opted_in else 0) if opted_in is not None else (int(cur_row["opted_in"]) if cur_row else 1)
+            out_val = (1 if opted_out else 0) if opted_out is not None else (int(cur_row["opted_out"]) if cur_row else 0)
+            inb = float(last_inbound_epoch) if last_inbound_epoch is not None else (float(cur_row["last_inbound_epoch"] or 0.0) if cur_row else 0.0)
+            win_exp = (inb + 86400.0) if inb > 0 else 0.0
+            self.conn.execute(
+                """
+                INSERT INTO whatsapp_registry (phone, opted_in, opted_out, last_inbound_epoch, window_expires_epoch, updated_ist)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(phone) DO UPDATE SET
+                    opted_in = excluded.opted_in,
+                    opted_out = excluded.opted_out,
+                    last_inbound_epoch = excluded.last_inbound_epoch,
+                    window_expires_epoch = excluded.window_expires_epoch,
+                    updated_ist = excluded.updated_ist
+                """,
+                (digits, in_val, out_val, inb, win_exp, now_ist_str()),
+            )
+            self.conn.commit()
+
+    def get_whatsapp_contact(self, phone: str) -> Optional[Dict[str, Any]]:
+        digits = "".join(ch for ch in str(phone or "") if ch.isdigit())
+        if not digits:
+            return None
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM whatsapp_registry WHERE phone = ?", (digits,)).fetchone()
+        return dict(row) if row else None
 
     def get_alerts(self, limit: int = 30) -> List[Dict[str, Any]]:
         with self.lock:
@@ -539,9 +1015,70 @@ class AssistantStorage:
                 "delivered": bool(r["delivered"]),
                 "status_note": r["status_note"],
                 "created_ist": r["created_ist"],
+                "category": r["category"] if "category" in r.keys() else "GENERAL",
+                "priority": r["priority"] if "priority" in r.keys() else "default",
+                "delivery_status": r["delivery_status"] if "delivery_status" in r.keys() else "LOGGED",
+                "provider_msg_id": r["provider_msg_id"] if "provider_msg_id" in r.keys() else "",
+                "billable": bool(r["billable"]) if "billable" in r.keys() else False,
+                "estimated_cost_inr": float(r["estimated_cost_inr"] or 0.0) if "estimated_cost_inr" in r.keys() else 0.0,
             }
             for r in rows
         ]
+
+    def ping_db(self) -> Dict[str, Any]:
+        with self.lock:
+            return self.conn.ping()
+
+    def upsert_heartbeat(
+        self,
+        service_name: str,
+        instance_id: str,
+        status: str = "OPERATIONAL",
+        pid: int = 0,
+        meta: Optional[Dict[str, Any]] = None,
+        last_error: str = "",
+    ):
+        now_ep = time.time()
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO service_heartbeats
+                (service_name, instance_id, status, pid, last_heartbeat_epoch, last_heartbeat_ist, meta_json, last_error)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(service_name) DO UPDATE SET
+                    instance_id = excluded.instance_id,
+                    status = excluded.status,
+                    pid = excluded.pid,
+                    last_heartbeat_epoch = excluded.last_heartbeat_epoch,
+                    last_heartbeat_ist = excluded.last_heartbeat_ist,
+                    meta_json = excluded.meta_json,
+                    last_error = excluded.last_error
+                """,
+                (
+                    str(service_name).lower(),
+                    str(instance_id),
+                    str(status).upper(),
+                    int(pid or os.getpid()),
+                    now_ep,
+                    now_ist_str(),
+                    json.dumps(meta or {}),
+                    str(last_error or ""),
+                ),
+            )
+            self.conn.commit()
+
+    def get_heartbeats(self) -> Dict[str, Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute("SELECT * FROM service_heartbeats").fetchall()
+        out: Dict[str, Dict[str, Any]] = {}
+        for r in rows:
+            d = dict(r)
+            try:
+                d["meta"] = json.loads(d.pop("meta_json", "{}") or "{}")
+            except Exception:
+                d["meta"] = {}
+            out[d["service_name"]] = d
+        return out
 
     # Paper Trades CRUD
     def add_paper_trade(self, trade: Dict[str, Any]) -> int:
@@ -814,3 +1351,783 @@ class AssistantStorage:
                     )
                 self.conn.commit()
         return closed_syms
+
+    # ── Reinforcement Learning Immutable Experiences & Model Governance ──────────────────────────
+    def record_rl_decision(self, record: Dict[str, Any]) -> str:
+        """Persist an immutable-intent RL decision (never overwrites existing decision_id)."""
+        import uuid
+
+        dec_id = str(record.get("decision_id") or f"rl_{record.get('symbol', 'SYM')}_{uuid.uuid4().hex[:10]}")
+        ts_ist = str(record.get("timestamp_ist") or now_ist_str())
+        obs_json = json.dumps(record.get("observation") or {})
+        reward_json = json.dumps(record.get("reward_components") or {})
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO rl_experiences
+                (decision_id, timestamp_ist, data_timestamp, symbol, exchange, timeframe, mode, model_version,
+                 strategy_context, market_regime, observation_json, selected_action, decision_explanation,
+                 entry_price, stop_loss, target_1, qty_shares, status, outcome_status, exit_price,
+                 exit_timestamp, gross_pnl_inr, net_pnl_inr, transaction_costs_inr, mae_r, mfe_r,
+                 reward_components_json, final_reward, finalized_ist)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dec_id,
+                    ts_ist,
+                    record.get("data_timestamp"),
+                    str(record.get("symbol") or "").upper(),
+                    str(record.get("exchange") or "NSE").upper(),
+                    str(record.get("timeframe") or "5m").lower(),
+                    str(record.get("mode") or "SHADOW").upper(),
+                    str(record.get("model_version") or "UNVERIFIED"),
+                    str(record.get("strategy_context") or ""),
+                    str(record.get("market_regime") or "UNVERIFIED"),
+                    obs_json,
+                    str(record.get("selected_action") or "NO_TRADE").upper(),
+                    str(record.get("decision_explanation") or ""),
+                    record.get("entry_price"),
+                    record.get("stop_loss"),
+                    record.get("target_1"),
+                    int(record.get("qty_shares") or 0),
+                    str(record.get("status") or "OPEN").upper(),
+                    record.get("outcome_status"),
+                    record.get("exit_price"),
+                    record.get("exit_timestamp"),
+                    float(record.get("gross_pnl_inr") or 0.0),
+                    float(record.get("net_pnl_inr") or 0.0),
+                    float(record.get("transaction_costs_inr") or 0.0),
+                    float(record.get("mae_r") or 0.0),
+                    float(record.get("mfe_r") or 0.0),
+                    reward_json,
+                    record.get("final_reward"),
+                    record.get("finalized_ist"),
+                ),
+            )
+            self.conn.commit()
+        return dec_id
+
+    def finalize_rl_experience(
+        self,
+        decision_id: str,
+        outcome_status: str,
+        exit_price: Optional[float],
+        exit_timestamp: str,
+        gross_pnl_inr: float,
+        net_pnl_inr: float,
+        transaction_costs_inr: float,
+        mae_r: float,
+        mfe_r: float,
+        reward_components: Dict[str, Any],
+        final_reward: float,
+    ) -> bool:
+        """
+        Finalize an OPEN RL experience with realized outcome and reward components.
+        Once FINALIZED, the record is strictly immutable: attempting re-finalization raises ValueError.
+        """
+        now_s = now_ist_str()
+        with self.lock:
+            existing = self.conn.execute(
+                "SELECT status FROM rl_experiences WHERE decision_id = ?",
+                (str(decision_id),),
+            ).fetchone()
+            if not existing:
+                raise KeyError(f"Unknown RL decision_id '{decision_id}'.")
+            if existing["status"] == "FINALIZED":
+                raise ValueError(f"RL experience '{decision_id}' is already FINALIZED and immutable.")
+
+            cur = self.conn.execute(
+                """
+                UPDATE rl_experiences
+                SET status = 'FINALIZED',
+                    outcome_status = ?,
+                    exit_price = ?,
+                    exit_timestamp = ?,
+                    gross_pnl_inr = ?,
+                    net_pnl_inr = ?,
+                    transaction_costs_inr = ?,
+                    mae_r = ?,
+                    mfe_r = ?,
+                    reward_components_json = ?,
+                    final_reward = ?,
+                    finalized_ist = ?
+                WHERE decision_id = ? AND status = 'OPEN'
+                """,
+                (
+                    str(outcome_status),
+                    float(exit_price) if exit_price is not None else None,
+                    str(exit_timestamp),
+                    round(float(gross_pnl_inr), 2),
+                    round(float(net_pnl_inr), 2),
+                    round(float(transaction_costs_inr), 2),
+                    round(float(mae_r), 4),
+                    round(float(mfe_r), 4),
+                    json.dumps(reward_components or {}),
+                    round(float(final_reward), 4),
+                    now_s,
+                    str(decision_id),
+                ),
+            )
+            self.conn.commit()
+            return cur.rowcount == 1
+
+    def get_rl_experiences(
+        self,
+        limit: int = 100,
+        mode: Optional[str] = None,
+        status: Optional[str] = None,
+        symbol: Optional[str] = None,
+        exchange: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if mode:
+            clauses.append("mode = ?")
+            params.append(mode.upper())
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        if symbol:
+            clauses.append("symbol = ?")
+            params.append(symbol.upper())
+        if exchange:
+            clauses.append("exchange = ?")
+            params.append(exchange.upper())
+        where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        params.append(int(limit))
+        with self.lock:
+            rows = self.conn.execute(
+                f"SELECT * FROM rl_experiences{where_sql} ORDER BY timestamp_ist DESC LIMIT ?",
+                tuple(params),
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["observation"] = json.loads(d.pop("observation_json", "{}") or "{}")
+            d["reward_components"] = json.loads(d.pop("reward_components_json", "{}") or "{}")
+            out.append(d)
+        return out
+
+    def register_rl_model(self, model_info: Dict[str, Any]) -> str:
+        """Register a trained RL model version without ever auto-promoting it to APPROVED."""
+        ver = str(model_info["model_version"])
+        gate_passed = 1 if model_info.get("gate_passed") else 0
+        init_status = "CANDIDATE" if gate_passed else "REJECTED"
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO rl_models
+                (model_version, algorithm, feature_schema_version, artifact_path, status, gate_passed,
+                 approved_by, created_ist, promoted_ist, train_metrics_json, val_metrics_json,
+                 test_metrics_json, baseline_comparison_json, promotion_notes)
+                VALUES (?, ?, ?, ?, ?, ?, '', ?, '', ?, ?, ?, ?, ?)
+                ON CONFLICT(model_version) DO UPDATE SET
+                    artifact_path = excluded.artifact_path,
+                    status = excluded.status,
+                    gate_passed = excluded.gate_passed,
+                    train_metrics_json = excluded.train_metrics_json,
+                    val_metrics_json = excluded.val_metrics_json,
+                    test_metrics_json = excluded.test_metrics_json,
+                    baseline_comparison_json = excluded.baseline_comparison_json,
+                    promotion_notes = excluded.promotion_notes
+                """,
+                (
+                    ver,
+                    str(model_info.get("algorithm") or "DoubleDQN"),
+                    str(model_info.get("feature_schema_version") or "1.0.0"),
+                    str(model_info.get("artifact_path") or ""),
+                    init_status,
+                    gate_passed,
+                    str(model_info.get("created_ist") or now_ist_str()),
+                    json.dumps(model_info.get("train_metrics") or {}),
+                    json.dumps(model_info.get("val_metrics") or {}),
+                    json.dumps(model_info.get("test_metrics") or {}),
+                    json.dumps(model_info.get("baseline_comparison") or {}),
+                    str(model_info.get("promotion_notes") or ""),
+                ),
+            )
+            self.conn.commit()
+        return ver
+
+    def _hydrate_rl_model(self, r: Any) -> Dict[str, Any]:
+        d = dict(r)
+        d["gate_passed"] = bool(d.get("gate_passed"))
+        for jk in ("train_metrics", "val_metrics", "test_metrics", "baseline_comparison"):
+            d[jk] = json.loads(d.pop(f"{jk}_json", "{}") or "{}")
+        return d
+
+    def get_rl_models(self, limit: int = 50) -> List[Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT * FROM rl_models ORDER BY created_ist DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [self._hydrate_rl_model(r) for r in rows]
+
+    def get_active_rl_model(self) -> Optional[Dict[str, Any]]:
+        active_ver = self.get_setting("active_rl_model_version")
+        with self.lock:
+            if active_ver:
+                row = self.conn.execute(
+                    "SELECT * FROM rl_models WHERE model_version = ? AND status = 'APPROVED'",
+                    (active_ver,),
+                ).fetchone()
+                if row:
+                    return self._hydrate_rl_model(row)
+            row = self.conn.execute(
+                "SELECT * FROM rl_models WHERE status = 'APPROVED' ORDER BY promoted_ist DESC LIMIT 1"
+            ).fetchone()
+        return self._hydrate_rl_model(row) if row else None
+
+    def promote_rl_model(
+        self,
+        model_version: str,
+        approve: bool = False,
+        approved_by: str = "operator",
+        notes: str = "",
+    ) -> Dict[str, Any]:
+        """Promote a gate-verified CANDIDATE/ARCHIVED model ONLY when explicitly approved."""
+        if not approve:
+            raise ValueError("Explicit approve=True authorization is required before promoting any RL model.")
+        now_s = now_ist_str()
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM rl_models WHERE model_version = ?", (str(model_version),)).fetchone()
+            if not row:
+                raise KeyError(f"Unknown RL model version '{model_version}'.")
+            if int(row["gate_passed"] or 0) != 1:
+                raise ValueError(
+                    f"Cannot promote RL model '{model_version}': evaluation gate did not pass ({row['promotion_notes']})."
+                )
+            self.conn.execute("UPDATE rl_models SET status = 'ARCHIVED' WHERE status = 'APPROVED'")
+            self.conn.execute(
+                """
+                UPDATE rl_models
+                SET status = 'APPROVED', approved_by = ?, promoted_ist = ?, promotion_notes = ?
+                WHERE model_version = ?
+                """,
+                (str(approved_by), now_s, notes or row["promotion_notes"], str(model_version)),
+            )
+            self.conn.commit()
+            updated = self.conn.execute("SELECT * FROM rl_models WHERE model_version = ?", (str(model_version),)).fetchone()
+        self.set_setting("active_rl_model_version", str(model_version))
+        return self._hydrate_rl_model(updated)
+
+    def rollback_rl_model(
+        self,
+        target_version: str,
+        rolled_back_by: str = "operator",
+        reason: str = "rollback to prior approved model",
+    ) -> Dict[str, Any]:
+        """Roll back active RL model cleanly to an earlier gate-passed model version."""
+        now_s = now_ist_str()
+        with self.lock:
+            target = self.conn.execute("SELECT * FROM rl_models WHERE model_version = ?", (str(target_version),)).fetchone()
+            if not target:
+                raise KeyError(f"Cannot rollback: target model '{target_version}' not found.")
+            if int(target["gate_passed"] or 0) != 1 or target["status"] == "REJECTED":
+                raise ValueError(f"Cannot rollback to unapproved/rejected model '{target_version}'.")
+            self.conn.execute(
+                "UPDATE rl_models SET status = 'ROLLED_BACK', promotion_notes = ? WHERE status = 'APPROVED' AND model_version != ?",
+                (f"Rolled back by {rolled_back_by}: {reason}", str(target_version)),
+            )
+            self.conn.execute(
+                "UPDATE rl_models SET status = 'APPROVED', promoted_ist = ? WHERE model_version = ?",
+                (now_s, str(target_version)),
+            )
+            self.conn.commit()
+            restored = self.conn.execute("SELECT * FROM rl_models WHERE model_version = ?", (str(target_version),)).fetchone()
+        self.set_setting("active_rl_model_version", str(target_version))
+        return self._hydrate_rl_model(restored)
+
+    # ═══════════════ WORK 07: IMMUTABLE SHADOW SIGNALS & OUTCOMES ═══════════════
+    def record_shadow_signal(self, sig: Dict[str, Any]) -> str:
+        """Append-only immutable shadow signal recording. Rejects overwriting an existing signal_id."""
+        import uuid
+
+        sid = str(sig.get("signal_id") or f"shd_{sig.get('symbol', 'SYM')}_{uuid.uuid4().hex[:10]}")
+        created = str(sig.get("created_ist") or now_ist_str())
+        with self.lock:
+            existing = self.conn.execute(
+                "SELECT signal_id FROM shadow_signals WHERE signal_id = ?",
+                (sid,),
+            ).fetchone()
+            if existing:
+                raise ValueError(f"Shadow signal '{sid}' already exists and is immutable.")
+            self.conn.execute(
+                """
+                INSERT INTO shadow_signals
+                (signal_id, created_ist, exchange, symbol, timeframe, strategy_id, strategy_version,
+                 rl_model_version, market_regime, session_bucket, decision, entry_trigger, stop_loss,
+                 target_1, target_2, invalidation_conditions_json, observation_json, data_provider,
+                 data_timestamp, data_freshness, decision_explanation, validation_status, rl_decision_id, is_shadow)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                """,
+                (
+                    sid,
+                    created,
+                    str(sig.get("exchange") or "NSE").upper(),
+                    str(sig.get("symbol") or "").upper(),
+                    str(sig.get("timeframe") or "5m").lower(),
+                    str(sig.get("strategy_id") or sig.get("strategy") or "UNKNOWN"),
+                    str(sig.get("strategy_version") or "1.0.0"),
+                    str(sig.get("rl_model_version") or "NONE_UNAPPROVED"),
+                    str(sig.get("market_regime") or "UNVERIFIED"),
+                    str(sig.get("session_bucket") or "OFF_SESSION"),
+                    str(sig.get("decision") or "NO_TRADE").upper(),
+                    sig.get("entry_trigger"),
+                    sig.get("stop_loss"),
+                    sig.get("target_1"),
+                    sig.get("target_2"),
+                    json.dumps(sig.get("invalidation_conditions") or []),
+                    json.dumps(sig.get("observation") or {}),
+                    str(sig.get("data_provider") or "unknown"),
+                    sig.get("data_timestamp"),
+                    str(sig.get("data_freshness") or "MISSING"),
+                    str(sig.get("decision_explanation") or ""),
+                    str(sig.get("validation_status") or "RECORDED"),
+                    str(sig.get("rl_decision_id") or ""),
+                ),
+            )
+            eval_status = "RESOLVED" if str(sig.get("decision") or "NO_TRADE").upper() == "NO_TRADE" else "PENDING"
+            self.conn.execute(
+                """
+                INSERT INTO shadow_outcomes
+                (signal_id, evaluation_status, outcome_label, outcome_origin, last_evaluated_ist,
+                 resolved_ist, evaluation_note)
+                VALUES (?, ?, ?, 'SHADOW_HYPOTHETICAL', ?, ?, ?)
+                """,
+                (
+                    sid,
+                    eval_status,
+                    "NO_TRADE_RECORDED" if eval_status == "RESOLVED" else "",
+                    created,
+                    created if eval_status == "RESOLVED" else "",
+                    str(sig.get("evaluation_note") or ("No directional entry generated." if eval_status == "RESOLVED" else "Awaiting subsequent market bars.")),
+                ),
+            )
+            self.conn.commit()
+        return sid
+
+    def update_shadow_signal(self, signal_id: str, **_: Any):
+        """Explicit safeguard: historical shadow signal definitions can never be mutated."""
+        raise PermissionError(f"Shadow signal '{signal_id}' is strictly immutable and cannot be modified.")
+
+    def finalize_shadow_outcome(self, outcome: Dict[str, Any]) -> bool:
+        """Finalize or update a PENDING shadow_outcomes row without touching shadow_signals."""
+        sid = str(outcome["signal_id"])
+        now_s = now_ist_str()
+        ev_status = str(outcome.get("evaluation_status") or "RESOLVED").upper()
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT evaluation_status FROM shadow_outcomes WHERE signal_id = ?",
+                (sid,),
+            ).fetchone()
+            if not row:
+                raise KeyError(f"Unknown shadow signal_id '{sid}'.")
+            if row["evaluation_status"] in ("RESOLVED", "INVALIDATED", "EXPIRED"):
+                raise ValueError(f"Shadow outcome '{sid}' is already '{row['evaluation_status']}' and immutable.")
+            cur = self.conn.execute(
+                """
+                UPDATE shadow_outcomes
+                SET evaluation_status = ?, outcome_label = ?, last_evaluated_ist = ?, resolved_ist = ?,
+                    exit_price = ?, exit_timestamp = ?, holding_minutes = ?, mae_r = ?, mfe_r = ?,
+                    gross_pnl_inr = ?, charges_inr = ?, slippage_inr = ?, net_pnl_inr = ?,
+                    realized_r = ?, reward_final = ?, reward_components_json = ?, cost_model_version = ?,
+                    ambiguous_bar_assumption = ?, evaluation_note = ?
+                WHERE signal_id = ? AND evaluation_status = 'PENDING'
+                """,
+                (
+                    ev_status,
+                    str(outcome.get("outcome_label") or ""),
+                    now_s,
+                    now_s if ev_status in ("RESOLVED", "INVALIDATED", "EXPIRED") else "",
+                    outcome.get("exit_price"),
+                    str(outcome.get("exit_timestamp") or ""),
+                    int(outcome.get("holding_minutes") or 0),
+                    round(float(outcome.get("mae_r") or 0.0), 4),
+                    round(float(outcome.get("mfe_r") or 0.0), 4),
+                    round(float(outcome.get("gross_pnl_inr") or 0.0), 2),
+                    round(float(outcome.get("charges_inr") or 0.0), 2),
+                    round(float(outcome.get("slippage_inr") or 0.0), 2),
+                    round(float(outcome.get("net_pnl_inr") or 0.0), 2),
+                    round(float(outcome.get("realized_r") or 0.0), 4),
+                    outcome.get("reward_final"),
+                    json.dumps(outcome.get("reward_components") or {}),
+                    str(outcome.get("cost_model_version") or ""),
+                    str(outcome.get("ambiguous_bar_assumption") or ""),
+                    str(outcome.get("evaluation_note") or ""),
+                    sid,
+                ),
+            )
+            self.conn.commit()
+            return cur.rowcount == 1
+
+    def touch_shadow_outcome_evaluation(self, signal_id: str, mae_r: float, mfe_r: float, note: str = ""):
+        """Update running evaluation timestamp / excursion on a PENDING shadow outcome cleanly."""
+        with self.lock:
+            self.conn.execute(
+                """
+                UPDATE shadow_outcomes
+                SET last_evaluated_ist = ?, mae_r = ?, mfe_r = ?, evaluation_note = ?
+                WHERE signal_id = ? AND evaluation_status = 'PENDING'
+                """,
+                (now_ist_str(), round(float(mae_r), 4), round(float(mfe_r), 4), note, str(signal_id)),
+            )
+            self.conn.commit()
+
+    def get_shadow_signals(
+        self,
+        limit: int = 100,
+        evaluation_status: Optional[str] = None,
+        symbol: Optional[str] = None,
+        exchange: Optional[str] = None,
+        strategy_id: Optional[str] = None,
+        decision: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if evaluation_status:
+            clauses.append("o.evaluation_status = ?")
+            params.append(evaluation_status.upper())
+        if symbol:
+            clauses.append("s.symbol = ?")
+            params.append(symbol.upper())
+        if exchange:
+            clauses.append("s.exchange = ?")
+            params.append(exchange.upper())
+        if strategy_id:
+            clauses.append("s.strategy_id = ?")
+            params.append(strategy_id)
+        if decision:
+            clauses.append("s.decision = ?")
+            params.append(decision.upper())
+        where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        params.append(int(limit))
+        with self.lock:
+            rows = self.conn.execute(
+                f"""
+                SELECT s.*,
+                       o.evaluation_status, o.outcome_label, o.outcome_origin, o.last_evaluated_ist,
+                       o.resolved_ist, o.exit_price, o.exit_timestamp, o.holding_minutes,
+                       o.mae_r, o.mfe_r, o.gross_pnl_inr, o.charges_inr, o.slippage_inr,
+                       o.net_pnl_inr, o.realized_r, o.reward_final, o.reward_components_json,
+                       o.cost_model_version, o.ambiguous_bar_assumption, o.evaluation_note
+                FROM shadow_signals s
+                LEFT JOIN shadow_outcomes o ON s.signal_id = o.signal_id
+                {where_sql}
+                ORDER BY s.created_ist DESC
+                LIMIT ?
+                """,
+                tuple(params),
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d["invalidation_conditions"] = json.loads(d.pop("invalidation_conditions_json", "[]") or "[]")
+            d["observation"] = json.loads(d.pop("observation_json", "{}") or "{}")
+            d["reward_components"] = json.loads(d.pop("reward_components_json", "{}") or "{}")
+            d["is_shadow"] = bool(d.get("is_shadow", 1))
+            out.append(d)
+        return out
+
+    # ═══════════════ WORK 07: SEPARATE PAPER ACCOUNT & POSITIONS ═══════════════
+    def get_or_create_paper_account(
+        self,
+        account_id: str = "default_paper",
+        initial_capital_inr: float = 100_000.0,
+        leverage_x: float = 1.0,
+    ) -> Dict[str, Any]:
+        today_str = datetime.datetime.now(IST).strftime("%Y-%m-%d")
+        now_s = now_ist_str()
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM paper_accounts WHERE account_id = ?", (account_id,)).fetchone()
+            if not row:
+                cap = round(max(1_000.0, float(initial_capital_inr)), 2)
+                lev = round(max(1.0, float(leverage_x)), 2)
+                self.conn.execute(
+                    """
+                    INSERT INTO paper_accounts
+                    (account_id, initial_capital_inr, cash_available_inr, realized_pnl_inr, unrealized_pnl_inr,
+                     equity_inr, peak_equity_inr, max_drawdown_pct, leverage_x, daily_realized_pnl_inr,
+                     trades_today, consecutive_losses, daily_loss_locked, cooldown_active, last_reset_date, updated_ist)
+                    VALUES (?, ?, ?, 0.0, 0.0, ?, ?, 0.0, ?, 0.0, 0, 0, 0, 0, ?, ?)
+                    """,
+                    (account_id, cap, cap, cap, cap, lev, today_str, now_s),
+                )
+                self.conn.commit()
+                row = self.conn.execute("SELECT * FROM paper_accounts WHERE account_id = ?", (account_id,)).fetchone()
+        return self._hydrate_paper_account(row)
+
+    def update_paper_account(self, account_id: str, fields: Dict[str, Any]) -> Dict[str, Any]:
+        if not fields:
+            return self.get_or_create_paper_account(account_id)
+        allowed = {
+            "initial_capital_inr", "cash_available_inr", "realized_pnl_inr", "unrealized_pnl_inr",
+            "equity_inr", "peak_equity_inr", "max_drawdown_pct", "leverage_x", "daily_realized_pnl_inr",
+            "trades_today", "consecutive_losses", "daily_loss_locked", "cooldown_active", "last_reset_date",
+        }
+        assigns: List[str] = []
+        vals: List[Any] = []
+        for k, v in fields.items():
+            if k in allowed:
+                assigns.append(f"{k} = ?")
+                vals.append(1 if (isinstance(v, bool)) else v)
+        assigns.append("updated_ist = ?")
+        vals.append(now_ist_str())
+        vals.append(account_id)
+        with self.lock:
+            self.conn.execute(
+                f"UPDATE paper_accounts SET {', '.join(assigns)} WHERE account_id = ?",
+                tuple(vals),
+            )
+            self.conn.commit()
+            row = self.conn.execute("SELECT * FROM paper_accounts WHERE account_id = ?", (account_id,)).fetchone()
+        return self._hydrate_paper_account(row)
+
+    def reset_paper_account(
+        self,
+        account_id: str = "default_paper",
+        initial_capital_inr: Optional[float] = None,
+        leverage_x: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        cur = self.get_or_create_paper_account(account_id)
+        cap = round(max(1_000.0, float(initial_capital_inr if initial_capital_inr is not None else cur["initial_capital_inr"])), 2)
+        lev = round(max(1.0, float(leverage_x if leverage_x is not None else 1.0)), 2)
+        today_str = datetime.datetime.now(IST).strftime("%Y-%m-%d")
+        return self.update_paper_account(
+            account_id,
+            {
+                "initial_capital_inr": cap,
+                "cash_available_inr": cap,
+                "realized_pnl_inr": 0.0,
+                "unrealized_pnl_inr": 0.0,
+                "equity_inr": cap,
+                "peak_equity_inr": cap,
+                "max_drawdown_pct": 0.0,
+                "leverage_x": lev,
+                "daily_realized_pnl_inr": 0.0,
+                "trades_today": 0,
+                "consecutive_losses": 0,
+                "daily_loss_locked": 0,
+                "cooldown_active": 0,
+                "last_reset_date": today_str,
+            },
+        )
+
+    def _hydrate_paper_account(self, row: Any) -> Dict[str, Any]:
+        d = dict(row)
+        d["daily_loss_locked"] = bool(d.get("daily_loss_locked"))
+        d["cooldown_active"] = bool(d.get("cooldown_active"))
+        return d
+
+    def create_paper_position(self, pos: Dict[str, Any]) -> str:
+        import uuid
+
+        pid = str(pos.get("position_id") or f"ppr_{pos.get('symbol', 'SYM')}_{uuid.uuid4().hex[:10]}")
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO paper_positions
+                (position_id, account_id, signal_id, exchange, symbol, timeframe, strategy_id,
+                 strategy_version, rl_model_version, session_bucket, market_regime, direction, status,
+                 trigger_price, fill_entry_price, qty_initial, qty_remaining, initial_sl, current_sl,
+                 target_1, target_2, atr_at_entry, partial_1r_taken, breakeven_moved, trail_active,
+                 exit_variant, simulated_fill_assumption, cost_model_version, gross_pnl_inr, charges_inr,
+                 slippage_inr, net_pnl_inr, realized_r, unrealized_pnl_inr, last_mark_price, pending_bars,
+                 data_timestamp, opened_ist, filled_ist, closed_ist, exit_reason, rl_decision_id, simulated, notes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                """,
+                (
+                    pid,
+                    str(pos.get("account_id") or "default_paper"),
+                    str(pos.get("signal_id") or ""),
+                    str(pos.get("exchange") or "NSE").upper(),
+                    str(pos.get("symbol") or "").upper(),
+                    str(pos.get("timeframe") or "5m").lower(),
+                    str(pos.get("strategy_id") or "UNKNOWN"),
+                    str(pos.get("strategy_version") or "1.0.0"),
+                    str(pos.get("rl_model_version") or "NONE_UNAPPROVED"),
+                    str(pos.get("session_bucket") or "MIDDAY"),
+                    str(pos.get("market_regime") or "UNVERIFIED"),
+                    str(pos.get("direction") or "LONG").upper(),
+                    str(pos.get("status") or "PENDING").upper(),
+                    round(float(pos.get("trigger_price") or 0.0), 4),
+                    pos.get("fill_entry_price"),
+                    int(pos.get("qty_initial") or 0),
+                    int(pos.get("qty_remaining") or 0),
+                    round(float(pos.get("initial_sl") or 0.0), 4),
+                    round(float(pos.get("current_sl") or 0.0), 4),
+                    round(float(pos.get("target_1") or 0.0), 4),
+                    round(float(pos.get("target_2") or 0.0), 4),
+                    round(float(pos.get("atr_at_entry") or 0.0), 4),
+                    1 if pos.get("partial_1r_taken") else 0,
+                    1 if pos.get("breakeven_moved") else 0,
+                    1 if pos.get("trail_active") else 0,
+                    str(pos.get("exit_variant") or "VARIANT_B_PARTIAL_1R_BE"),
+                    str(pos.get("simulated_fill_assumption") or ""),
+                    str(pos.get("cost_model_version") or ""),
+                    round(float(pos.get("gross_pnl_inr") or 0.0), 2),
+                    round(float(pos.get("charges_inr") or 0.0), 2),
+                    round(float(pos.get("slippage_inr") or 0.0), 2),
+                    round(float(pos.get("net_pnl_inr") or 0.0), 2),
+                    round(float(pos.get("realized_r") or 0.0), 4),
+                    round(float(pos.get("unrealized_pnl_inr") or 0.0), 2),
+                    round(float(pos.get("last_mark_price") or 0.0), 4),
+                    int(pos.get("pending_bars") or 0),
+                    str(pos.get("data_timestamp") or ""),
+                    str(pos.get("opened_ist") or now_ist_str()),
+                    str(pos.get("filled_ist") or ""),
+                    str(pos.get("closed_ist") or ""),
+                    str(pos.get("exit_reason") or ""),
+                    str(pos.get("rl_decision_id") or ""),
+                    str(pos.get("notes") or ""),
+                ),
+            )
+            self.conn.commit()
+        return pid
+
+    def update_paper_position(self, position_id: str, fields: Dict[str, Any]):
+        if not fields:
+            return
+        allowed = {
+            "status", "fill_entry_price", "qty_remaining", "current_sl", "partial_1r_taken",
+            "breakeven_moved", "trail_active", "simulated_fill_assumption", "gross_pnl_inr",
+            "charges_inr", "slippage_inr", "net_pnl_inr", "realized_r", "unrealized_pnl_inr",
+            "last_mark_price", "pending_bars", "filled_ist", "closed_ist", "exit_reason",
+            "rl_decision_id", "notes",
+        }
+        assigns: List[str] = []
+        vals: List[Any] = []
+        for k, v in fields.items():
+            if k in allowed:
+                assigns.append(f"{k} = ?")
+                vals.append(1 if isinstance(v, bool) else v)
+        if not assigns:
+            return
+        vals.append(position_id)
+        with self.lock:
+            self.conn.execute(
+                f"UPDATE paper_positions SET {', '.join(assigns)} WHERE position_id = ?",
+                tuple(vals),
+            )
+            self.conn.commit()
+
+    def get_paper_positions(
+        self,
+        limit: int = 100,
+        status: Optional[str] = None,
+        statuses: Optional[List[str]] = None,
+        account_id: Optional[str] = "default_paper",
+        symbol: Optional[str] = None,
+        exchange: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if account_id:
+            clauses.append("account_id = ?")
+            params.append(account_id)
+        if status:
+            clauses.append("status = ?")
+            params.append(status.upper())
+        elif statuses:
+            qs = ", ".join(["?"] * len(statuses))
+            clauses.append(f"status IN ({qs})")
+            params.extend([s.upper() for s in statuses])
+        if symbol:
+            clauses.append("symbol = ?")
+            params.append(symbol.upper())
+        if exchange:
+            clauses.append("exchange = ?")
+            params.append(exchange.upper())
+        where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        params.append(int(limit))
+        with self.lock:
+            rows = self.conn.execute(
+                f"SELECT * FROM paper_positions{where_sql} ORDER BY opened_ist DESC LIMIT ?",
+                tuple(params),
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            for bkey in ("partial_1r_taken", "breakeven_moved", "trail_active", "simulated"):
+                d[bkey] = bool(d.get(bkey))
+            out.append(d)
+        return out
+
+    def add_paper_position_event(self, event: Dict[str, Any]) -> str:
+        import uuid
+
+        eid = str(event.get("event_id") or f"pevt_{uuid.uuid4().hex[:12]}")
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO paper_position_events
+                (event_id, position_id, event_type, event_ist, data_timestamp, price, qty,
+                 pnl_delta_inr, charges_delta_inr, details)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    eid,
+                    str(event["position_id"]),
+                    str(event["event_type"]).upper(),
+                    str(event.get("event_ist") or now_ist_str()),
+                    str(event.get("data_timestamp") or ""),
+                    event.get("price"),
+                    int(event.get("qty") or 0),
+                    round(float(event.get("pnl_delta_inr") or 0.0), 2),
+                    round(float(event.get("charges_delta_inr") or 0.0), 2),
+                    str(event.get("details") or ""),
+                ),
+            )
+            self.conn.commit()
+        return eid
+
+    def get_paper_position_events(self, position_id: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+        with self.lock:
+            if position_id:
+                rows = self.conn.execute(
+                    "SELECT * FROM paper_position_events WHERE position_id = ? ORDER BY event_ist ASC LIMIT ?",
+                    (position_id, int(limit)),
+                ).fetchall()
+            else:
+                rows = self.conn.execute(
+                    "SELECT * FROM paper_position_events ORDER BY event_ist DESC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def append_paper_equity_point(self, point: Dict[str, Any]) -> str:
+        import uuid
+
+        pt_id = str(point.get("point_id") or f"eq_{uuid.uuid4().hex[:12]}")
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO paper_equity_curve
+                (point_id, account_id, timestamp_ist, cash_available_inr, realized_pnl_inr,
+                 unrealized_pnl_inr, equity_inr, drawdown_pct, open_positions_count, note)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    pt_id,
+                    str(point.get("account_id") or "default_paper"),
+                    str(point.get("timestamp_ist") or now_ist_str()),
+                    round(float(point.get("cash_available_inr") or 0.0), 2),
+                    round(float(point.get("realized_pnl_inr") or 0.0), 2),
+                    round(float(point.get("unrealized_pnl_inr") or 0.0), 2),
+                    round(float(point.get("equity_inr") or 0.0), 2),
+                    round(float(point.get("drawdown_pct") or 0.0), 2),
+                    int(point.get("open_positions_count") or 0),
+                    str(point.get("note") or ""),
+                ),
+            )
+            self.conn.commit()
+        return pt_id
+
+    def get_paper_equity_curve(self, account_id: str = "default_paper", limit: int = 120) -> List[Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT * FROM paper_equity_curve WHERE account_id = ? ORDER BY timestamp_ist ASC LIMIT ?",
+                (account_id, int(limit)),
+            ).fetchall()
+        return [dict(r) for r in rows]

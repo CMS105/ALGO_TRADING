@@ -18,6 +18,11 @@ import requests
 from loguru import logger
 
 from config import CASH_UNIVERSE, DATA_DIR, SYMBOL_ALIASES
+from core.instruments import (
+    InstrumentRegistry,
+    build_instrument_registry,
+    load_bse_master_rows,
+)
 from core.storage import IST
 
 NSE_EQUITY_CSV_URL = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
@@ -38,6 +43,7 @@ _STOP_COMPANY_WORDS = {"LIMITED", "LTD", "INDIA", "INDUSTRIES", "CORPORATION", "
 
 _lock = threading.Lock()
 _cached_registry: Optional[Dict[str, Any]] = None
+_cached_unified_registry: Optional[InstrumentRegistry] = None
 _cached_loaded_ts: float = 0.0
 
 
@@ -104,6 +110,7 @@ def _build_registry_from_rows(rows: List[Dict[str, str]]) -> Dict[str, Any]:
         series = (row.get("SERIES") or "").strip().upper()
         name = " ".join((row.get("NAME OF COMPANY") or "").split())
         list_dt = (row.get("DATE OF LISTING") or "").strip()
+        isin = (row.get("ISIN NUMBER") or row.get("ISIN") or "").strip().upper()
         if not sym or series not in ("EQ", "BE", "") or not re.match(r"^[A-Z0-9&-]{2,20}$", sym):
             continue
         days_listed = _parse_listing_days_ago(list_dt, today_date)
@@ -116,10 +123,13 @@ def _build_registry_from_rows(rows: List[Dict[str, str]]) -> Dict[str, Any]:
                 "sector": _infer_sector(name, "New IPO" if is_new else "NSE EQ"),
                 "listing_date": list_dt,
                 "is_new": is_new,
+                "isin": isin or None,
             }
         else:
             meta_by_sym[sym]["listing_date"] = list_dt
             meta_by_sym[sym]["is_new"] = is_new
+            if isin:
+                meta_by_sym[sym]["isin"] = isin
         if is_new:
             recent_ipos.append({**meta_by_sym[sym], "_days_listed": days_listed})
 
@@ -155,14 +165,15 @@ def _read_csv_text(text: str) -> List[Dict[str, str]]:
 
 
 def get_nse_universe(force_refresh: bool = False) -> Dict[str, Any]:
-    """Return cached official NSE all-equities registry (never raises on offline/sandbox runs)."""
-    global _cached_registry, _cached_loaded_ts
+    """Return cached official NSE all-equities registry + unified NSE/BSE InstrumentRegistry."""
+    global _cached_registry, _cached_unified_registry, _cached_loaded_ts
     now_ts = time.time()
     with _lock:
         if not force_refresh and _cached_registry is not None and (now_ts - _cached_loaded_ts) < _CACHE_MAX_AGE_SEC:
             return _cached_registry
 
     rows: List[Dict[str, str]] = []
+    nse_src_meta: Dict[str, Any] = {"status": "CORE_ONLY", "source": "core_cash_universe", "count": len(CASH_UNIVERSE), "error": None}
     cache_fresh = (
         os.path.exists(NSE_CACHE_PATH)
         and (now_ts - os.path.getmtime(NSE_CACHE_PATH)) < _CACHE_MAX_AGE_SEC
@@ -172,6 +183,8 @@ def get_nse_universe(force_refresh: bool = False) -> Dict[str, Any]:
         try:
             with open(NSE_CACHE_PATH, "r", encoding="utf-8", errors="ignore") as f:
                 rows = _read_csv_text(f.read())
+            if rows:
+                nse_src_meta = {"status": "OK", "source": "nse_cache_csv", "count": len(rows), "error": None}
         except Exception as exc:
             logger.debug(f"NSE CSV disk cache read skipped: {exc}")
 
@@ -190,22 +203,42 @@ def get_nse_universe(force_refresh: bool = False) -> Dict[str, Any]:
                             f.write(resp.text)
                     except Exception:
                         pass
+                    nse_src_meta = {"status": "OK", "source": "nse_equity_l_csv", "count": len(rows), "error": None}
                     logger.info(f"Loaded full NSE equity universe: {len(rows)} stocks (Small/Mid/Large/New IPOs)")
         except Exception as exc:
+            nse_src_meta = {"status": "FALLBACK", "source": "core_cash_universe", "count": len(CASH_UNIVERSE), "error": str(exc)}
             logger.debug(f"NSE EQUITY_L download fallback to disk/core list: {exc}")
 
     if not rows and os.path.exists(NSE_CACHE_PATH):
         try:
             with open(NSE_CACHE_PATH, "r", encoding="utf-8", errors="ignore") as f:
                 rows = _read_csv_text(f.read())
+            if rows:
+                nse_src_meta = {"status": "CACHED_STALE", "source": "nse_cache_csv", "count": len(rows), "error": None}
         except Exception:
             rows = []
 
+    bse_rows, bse_src_meta = load_bse_master_rows(force_refresh=force_refresh)
     reg = _build_registry_from_rows(rows)
+    unified = build_instrument_registry(
+        nse_rows=rows,
+        bse_rows=bse_rows,
+        nse_source_meta=nse_src_meta,
+        bse_source_meta=bse_src_meta,
+    )
+    reg["registry"] = unified
+    reg["coverage"] = unified.coverage_summary()
     with _lock:
         _cached_registry = reg
+        _cached_unified_registry = unified
         _cached_loaded_ts = now_ts
     return reg
+
+
+def get_unified_instrument_registry(force_refresh: bool = False) -> InstrumentRegistry:
+    """Return central NSE/BSE InstrumentRegistry."""
+    reg = get_nse_universe(force_refresh=force_refresh)
+    return reg["registry"]
 
 
 def match_tickers_in_text(text: str, explicit: str = "") -> List[str]:

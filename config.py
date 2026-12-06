@@ -6,7 +6,7 @@ Main flow is strictly NSE Cash-Segment Equities (NO F&O); PAPER trading is defau
 
 import os
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Tuple
 from dotenv import load_dotenv
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -143,15 +143,41 @@ class TradingConfig:
 
 @dataclass
 class AlertConfig:
+    NTFY_ENABLED: bool = os.getenv("NTFY_ENABLED", "true").strip().lower() in ("1", "true", "yes")
     NTFY_SERVER: str = os.getenv("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
     NTFY_TOPIC: str = os.getenv("NTFY_TOPIC", "")
     RENDER_PUBLIC_URL: str = os.getenv("RENDER_EXTERNAL_URL", os.getenv("RENDER_PUBLIC_URL", ""))
+    TELEGRAM_ENABLED: bool = os.getenv("TELEGRAM_ENABLED", "true").strip().lower() in ("1", "true", "yes")
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "")
     TELEGRAM_CHAT_ID2: str = os.getenv("TELEGRAM_CHAT_ID2", os.getenv("TELEGRAM_CHAT_ID_2", ""))
     TELEGRAM_CHAT_ID3: str = os.getenv("TELEGRAM_CHAT_ID3", os.getenv("TELEGRAM_CHAT_ID_3", ""))
     TELEGRAM_CHAT_IDS: str = os.getenv("TELEGRAM_CHAT_IDS", "")
-    WHATSAPP_PROVIDER: str = os.getenv("WHATSAPP_PROVIDER", "NONE")  # NONE | CALLMEBOT | META_CLOUD
+    ALERT_DEDUP_TTL_SECONDS: int = int(os.getenv("ALERT_DEDUP_TTL_SECONDS", "900"))
+    ALERT_MAX_RETRIES: int = int(os.getenv("ALERT_MAX_RETRIES", "2"))
+
+    # Official Meta WhatsApp Business Platform Cloud API (safe defaults: disabled & ₹0 paid budget)
+    WHATSAPP_ENABLED: bool = os.getenv("WHATSAPP_ENABLED", "false").strip().lower() in ("1", "true", "yes")
+    WHATSAPP_ACCESS_TOKEN: str = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
+    WHATSAPP_PHONE_NUMBER_ID: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+    WHATSAPP_BUSINESS_ACCOUNT_ID: str = os.getenv("WHATSAPP_BUSINESS_ACCOUNT_ID", "")
+    WHATSAPP_APP_SECRET: str = os.getenv("WHATSAPP_APP_SECRET", "")
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = os.getenv("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "")
+    WHATSAPP_API_VERSION: str = os.getenv("WHATSAPP_API_VERSION", "v21.0")
+    WHATSAPP_RECIPIENTS: str = os.getenv("WHATSAPP_RECIPIENTS", "")
+    WHATSAPP_PAID_MESSAGES_ALLOWED: bool = os.getenv("WHATSAPP_PAID_MESSAGES_ALLOWED", "false").strip().lower() in ("1", "true", "yes")
+    WHATSAPP_MONTHLY_BUDGET_INR: float = float(os.getenv("WHATSAPP_MONTHLY_BUDGET_INR", "0"))
+    WHATSAPP_MONTHLY_FREE_SERVICE_QUOTA: int = int(os.getenv("WHATSAPP_MONTHLY_FREE_SERVICE_QUOTA", "1000"))
+    WHATSAPP_ESTIMATED_MSG_COST_INR: float = float(os.getenv("WHATSAPP_ESTIMATED_MSG_COST_INR", "0.80"))
+    WHATSAPP_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("WHATSAPP_RATE_LIMIT_PER_MINUTE", "10"))
+    WHATSAPP_TEMPLATE_NAME: str = os.getenv("WHATSAPP_TEMPLATE_NAME", "")
+    WHATSAPP_TEMPLATE_LANG: str = os.getenv("WHATSAPP_TEMPLATE_LANG", "en_IN")
+    # Preserved fields kept inert so deprecated unofficial CallMeBot configs never activate
+    WHATSAPP_PROVIDER: str = "NONE"
+    WHATSAPP_PHONE: str = ""
+    WHATSAPP_API_KEY: str = ""
+    WHATSAPP_CLOUD_TOKEN: str = ""
+    WHATSAPP_CLOUD_PHONE_NUMBER_ID: str = ""
 
     def all_telegram_chat_ids(self) -> List[str]:
         """Collect all configured Telegram chat IDs (primary, comma-separated, TELEGRAM_CHAT_ID2/3, etc.)."""
@@ -170,16 +196,75 @@ class AlertConfig:
                     seen.add(cid)
                     out.append(cid)
         return out
-    WHATSAPP_PHONE: str = os.getenv("WHATSAPP_PHONE", "")
-    WHATSAPP_API_KEY: str = os.getenv("WHATSAPP_API_KEY", "")
-    WHATSAPP_CLOUD_TOKEN: str = os.getenv("WHATSAPP_CLOUD_TOKEN", "")
-    WHATSAPP_PHONE_NUMBER_ID: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+    def allowed_whatsapp_recipients(self) -> List[str]:
+        """Parse & normalize E.164 recipient digits from WHATSAPP_RECIPIENTS."""
+        out: List[str] = []
+        seen = set()
+        for item in str(self.WHATSAPP_RECIPIENTS or "").replace(";", ",").replace(" ", ",").split(","):
+            digits = "".join(ch for ch in item.strip() if ch.isdigit())
+            if 10 <= len(digits) <= 15 and digits not in seen:
+                seen.add(digits)
+                out.append(digits)
+        return out
+
+    WHATSAPP_PHONE: str = ""
+    WHATSAPP_API_KEY: str = ""
+    WHATSAPP_CLOUD_TOKEN: str = ""
+    WHATSAPP_PHONE_NUMBER_ID_LEGACY: str = ""
 
 
 @dataclass
 class AIConfig:
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
     GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
+
+
+@dataclass
+class MarketSessionConfig:
+    TIMEZONE: str = os.getenv("MARKET_TIMEZONE", "Asia/Kolkata")
+    PRE_OPEN_START: str = os.getenv("MARKET_PRE_OPEN_START", "08:30")
+    CALL_AUCTION_START: str = os.getenv("MARKET_CALL_AUCTION_START", "09:00")
+    REGULAR_OPEN: str = os.getenv("MARKET_REGULAR_OPEN", "09:15")
+    REGULAR_CLOSE: str = os.getenv("MARKET_REGULAR_CLOSE", "15:30")
+    POST_MARKET_END: str = os.getenv("MARKET_POST_MARKET_END", "16:30")
+    CALENDAR_FILE: str = os.getenv(
+        "MARKET_CALENDAR_FILE",
+        os.path.join(BASE_DIR, "core", "market_calendar_data.json"),
+    )
+    SUPPORTED_EXCHANGES: Tuple[str, ...] = ("NSE", "BSE")
+    FETCH_LIVE_NSE_HOLIDAYS: bool = os.getenv("MARKET_FETCH_LIVE_HOLIDAYS", "false").lower() in ("1", "true", "yes")
+
+
+@dataclass
+class BacktestConfig:
+    DEFAULT_EXCHANGE: str = os.getenv("BACKTEST_EXCHANGE", "NSE")
+    DEFAULT_SEGMENT_MODE: str = os.getenv("BACKTEST_SEGMENT_MODE", "INTRADAY")
+    INITIAL_CAPITAL_INR: float = float(os.getenv("BACKTEST_CAPITAL_INR", "100000"))
+    RISK_PER_TRADE_PCT: float = float(os.getenv("BACKTEST_RISK_PCT", "1.0"))
+    MAX_HOLDING_MINUTES: int = int(os.getenv("BACKTEST_MAX_HOLDING_MINUTES", "50"))
+    MIN_BARS_REQUIRED: int = int(os.getenv("BACKTEST_MIN_BARS", "60"))
+    MIN_STATISTICAL_SAMPLE: int = int(os.getenv("BACKTEST_MIN_SAMPLE", "30"))
+    SLIPPAGE_BPS_PER_SIDE: float = float(os.getenv("BACKTEST_SLIPPAGE_BPS", "5.0"))
+
+
+@dataclass
+class DatabaseConfig:
+    ENV: str = os.getenv("APP_ENV", os.getenv("ENV", "development")).strip().lower()
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "").strip()
+    CONNECT_TIMEOUT_SEC: int = int(os.getenv("DB_CONNECT_TIMEOUT_SEC", "10"))
+
+
+@dataclass
+class WorkerConfig:
+    SERVICE_ROLE: str = os.getenv("SERVICE_ROLE", "api").strip().lower()  # api | worker | scheduler | monolith
+    ENABLE_EMBEDDED_WORKERS: bool = os.getenv("ENABLE_EMBEDDED_WORKERS", "false").strip().lower() in ("1", "true", "yes")
+    WORKER_ID: str = os.getenv("WORKER_ID", f"worker-{os.getpid()}")
+    POLL_INTERVAL_SECONDS: int = int(os.getenv("WORKER_POLL_INTERVAL_SECONDS", "5"))
+    HEARTBEAT_INTERVAL_SECONDS: int = int(os.getenv("HEARTBEAT_INTERVAL_SECONDS", "15"))
+    STUCK_JOB_TIMEOUT_SECONDS: int = int(os.getenv("STUCK_JOB_TIMEOUT_SECONDS", "180"))
+    STALE_HEARTBEAT_SECONDS: int = int(os.getenv("STALE_HEARTBEAT_SECONDS", "60"))
+    MAX_JOB_RETRIES: int = int(os.getenv("MAX_JOB_RETRIES", "3"))
+    RETRY_BACKOFF_BASE_SECONDS: int = int(os.getenv("RETRY_BACKOFF_BASE_SECONDS", "15"))
 
 
 @dataclass
@@ -190,6 +275,10 @@ class AppConfig:
     trading: TradingConfig = field(default_factory=TradingConfig)
     alerts: AlertConfig = field(default_factory=AlertConfig)
     ai: AIConfig = field(default_factory=AIConfig)
+    market: MarketSessionConfig = field(default_factory=MarketSessionConfig)
+    backtest: BacktestConfig = field(default_factory=BacktestConfig)
+    db: DatabaseConfig = field(default_factory=DatabaseConfig)
+    worker: WorkerConfig = field(default_factory=WorkerConfig)
 
 
 settings = AppConfig()

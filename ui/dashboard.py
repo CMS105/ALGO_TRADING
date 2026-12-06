@@ -268,8 +268,8 @@ def _make_log_panel(logs: List[str]) -> Panel:
 
 
 def _is_market_open() -> bool:
-    now = datetime.datetime.now().time()
-    return datetime.time(9, 15) <= now <= datetime.time(15, 30)
+    from core.market_calendar import default_market_calendar
+    return bool(default_market_calendar.evaluate_exchange("NSE").get("is_open", False))
 
 
 def _make_progress_bar() -> Progress:

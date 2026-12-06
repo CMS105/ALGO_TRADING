@@ -95,8 +95,12 @@ class DhanvixStore {
   }
 
   isMarketClosed() {
+    const ms = this.state?.market_status;
+    if (ms && typeof ms.is_open === "boolean") {
+      return !ms.is_open;
+    }
     const win = this.state?.risk_banner?.window_status;
-    return win === "MARKET_CLOSED" || !win;
+    return !win || win !== "ACTIVE_INTRADAY";
   }
 
   getFailedSources() {
@@ -313,6 +317,24 @@ class DhanvixStore {
     return json;
   }
 
+  async runValidationCycle(timeframe = "5m") {
+    const res = await fetch(`/api/validation/run-cycle?timeframe=${encodeURIComponent(timeframe)}`, { method: "POST" });
+    const json = await res.json();
+    if (json.state) this._persistSnapshot(json.state);
+    return json;
+  }
+
+  async resetPaperAccount(capitalInr = 100000, leverageX = 1.0) {
+    const res = await fetch("/api/paper/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ capital_inr: Number(capitalInr), leverage_x: Number(leverageX) }),
+    });
+    const json = await res.json();
+    if (json.state) this._persistSnapshot(json.state);
+    return json;
+  }
+
   async fetchDailyPicks(capital, maxPrice = 500) {
     const res = await fetch(`/api/assistant/daily-picks?capital=${encodeURIComponent(capital)}&max_price=${encodeURIComponent(maxPrice)}&detailed=0`);
     return res.json();
@@ -337,6 +359,24 @@ class DhanvixStore {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async runValidationCycle(timeframe = "5m") {
+    const res = await fetch(`/api/validation/run-cycle?timeframe=${encodeURIComponent(timeframe)}`, { method: "POST" });
+    const json = await res.json();
+    if (json.state) this._persistSnapshot(json.state);
+    return json;
+  }
+
+  async resetPaperAccount(capitalInr = 100000, leverageX = 1.0) {
+    const res = await fetch("/api/paper/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ capital_inr: Number(capitalInr), leverage_x: Number(leverageX) }),
+    });
+    const json = await res.json();
+    if (json.state) this._persistSnapshot(json.state);
+    return json;
   }
 }
 

@@ -157,14 +157,15 @@ export function drawBacktestBars(canvas, scoreboard = []) {
     ctx.fillRect(bx, y, bw, bh);
 
     const wr = Math.max(0, Math.min(100, Number(s.win_rate_pct ?? s.win_rate ?? 0)));
-    const avgR = Number(s.avg_r ?? s.expectancy_r ?? 0);
+    const avgR = Number(s.expectancy_r ?? s.avg_r ?? 0);
     const trades = Number(s.trades || 0);
-    const barCol = !s.enabled ? col.down : wr >= 55 ? col.up : col.gold;
+    const dataValid = s.data_valid !== false;
+    const barCol = !dataValid ? col.neutral : !s.enabled ? col.down : wr >= 55 ? col.up : col.gold;
     ctx.fillStyle = barCol;
-    ctx.fillRect(bx, y, bw * (wr / 100), bh);
+    ctx.fillRect(bx, y, dataValid ? bw * (wr / 100) : 0, bh);
 
     ctx.fillStyle = barCol;
-    const wrTxt = trades < 30 ? `<30 tr (${avgR}R)` : `${wr.toFixed(1)}% (${avgR}R)`;
+    const wrTxt = !dataValid ? "Data unavailable" : trades === 0 ? "0 trades" : trades < 30 ? `${trades}/30 tr (${avgR.toFixed(2)}R)` : `${wr.toFixed(1)}% (${avgR.toFixed(2)}R)`;
     ctx.fillText(wrTxt, bx + bw + 8, y + bh * 0.72);
   });
 }

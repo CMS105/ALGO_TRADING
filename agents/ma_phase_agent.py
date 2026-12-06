@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from core.market_calendar import default_market_calendar, to_ist
 from core.storage import IST
 
 FIB_RATIOS: List[Tuple[str, float]] = [
@@ -196,9 +197,12 @@ def _estimate_ist_timing_window(
     now_ist: Optional[datetime.datetime] = None,
 ) -> Tuple[str, Optional[str]]:
     """Compute exact live NSE market timing window (IST) for triggered or imminent phase shifts."""
-    dt = now_ist or datetime.datetime.now(IST)
-    hhmm = dt.strftime("%H:%M")
-    market_open = dt.weekday() < 5 and ("09:15" <= hhmm <= "15:25")
+    dt = to_ist(now_ist)
+    cal_st = default_market_calendar.evaluate_exchange("NSE", now=dt)
+    hhmm = cal_st["hhmm"]
+    market_open = bool(cal_st.get("is_open"))
+    close_str = (cal_st.get("session") or {}).get("regular_close", "15:30")
+    close_h, close_m = [int(x) for x in close_str.split(":")]
 
     if transition_state == "TRIGGERED":
         if market_open:
@@ -210,8 +214,8 @@ def _estimate_ist_timing_window(
         if market_open:
             eta_start = dt + datetime.timedelta(minutes=max(2, mins - 5))
             eta_end = dt + datetime.timedelta(minutes=mins + 5)
-            # Cap ETA to NSE close 15:25
-            cutoff = dt.replace(hour=15, minute=25, second=0, microsecond=0)
+            # Cap ETA cleanly 5 minutes prior to exchange close
+            cutoff = dt.replace(hour=close_h, minute=close_m, second=0, microsecond=0) - datetime.timedelta(minutes=5)
             if eta_start > cutoff:
                 return "Next NSE Opening Window 09:20–09:40 IST", "09:20–09:40 IST"
             eta_end = min(eta_end, cutoff)

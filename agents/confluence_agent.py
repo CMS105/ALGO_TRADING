@@ -22,7 +22,13 @@ from agents.smc_agent import SMCAgent
 from agents.technical_agent import TechnicalAgent
 from config import settings
 from core.models import AgentResult
-from core.storage import AssistantStorage
+from core.storage import AssistantStorage, now_ist_str
+from core.strategy_engine import (
+    CORE_STRATEGY_VERSIONS,
+    SHORT_CASH_CONSTRAINT,
+    StrategyDirection,
+    evaluate_all_core_strategies,
+)
 
 
 FACTOR_WEIGHTS = {
@@ -63,6 +69,11 @@ class ConfluenceAgent(BaseAgent):
         daily_pnl_inr: float = 0.0,
         disabled_strategies: Optional[set[str]] = None,
         enforce_time_rules: bool = True,
+        exchange: str = "NSE",
+        timeframe: str = "5m",
+        provider: str = "yfinance",
+        is_market_open: Optional[bool] = None,
+        scoreboard_by_strategy: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> AgentResult:
         tech_res = self.tech_agent.analyze_from_dfs(symbol, df_5m, df_15m)
         t5 = tech_res.data.get("tf_5m", {})
@@ -99,16 +110,32 @@ class ConfluenceAgent(BaseAgent):
         ltp = t5["ltp"]
         atr = max(0.5, t5["atr"])
 
-        # Choose strategy name from strongest signal source
+        # Select verified core strategy without mislabeling non-OB patterns as SMC_OB_REVERSAL
         patterns_list = pat_res.data.get("patterns", [])
         if any(p["name"].startswith("ORB_") for p in patterns_list):
             strategy_name = "ORB_MOMENTUM"
-        elif smc_res.bias != "NEUTRAL" and smc_res.confidence >= 65:
-            strategy_name = "SMC_OB_REVERSAL"
         elif abs(ltp - t5["vwap"]) <= 1.2 * atr:
             strategy_name = "VWAP_EMA_PULLBACK"
         else:
             strategy_name = "SUPERTREND_VOLUME"
+
+        eff_disabled = set(disabled_strategies or ()) | {
+            k for k, v in (scoreboard_by_strategy or {}).items()
+            if isinstance(v, dict) and v.get("enabled") is False
+        }
+        strat_eval = evaluate_all_core_strategies(
+            df=df_5m,
+            symbol=symbol,
+            exchange=exchange,
+            timeframe="5m" if timeframe not in ("5m", "15m") else timeframe,
+            provider=provider,
+            is_market_open=is_market_open,
+            disabled_strategies=eff_disabled,
+            scoreboard_by_strategy=scoreboard_by_strategy,
+        )
+        sel_setup = strat_eval["selected_setup"]
+        if sel_setup.direction in (StrategyDirection.LONG.value, StrategyDirection.SHORT.value) and sel_setup.strategy_name in CORE_STRATEGY_VERSIONS:
+            strategy_name = sel_setup.strategy_name
 
         # Entry, SL, T1, T2 geometry
         top_pattern = patterns_list[0] if patterns_list else None
@@ -145,7 +172,7 @@ class ConfluenceAgent(BaseAgent):
             enforce_time_rules=enforce_time_rules,
         )
 
-        strategy_disabled = bool(disabled_strategies and strategy_name in disabled_strategies)
+        strategy_disabled = bool(eff_disabled and strategy_name in eff_disabled)
         factors_ok = agreeing >= settings.trading.MIN_AGREEING_FACTORS
         risk_ok = bool(risk_res.data.get("approved", False))
         signal_active = factors_ok and risk_ok and not strategy_disabled
@@ -162,7 +189,11 @@ class ConfluenceAgent(BaseAgent):
         if not factors_ok:
             reasons.append(f"Awaiting confluence: only {agreeing}/6 agree (requires >= {settings.trading.MIN_AGREEING_FACTORS}/6).")
 
-        conf = min(96, max(15, int(weighted_score * 0.65 + (tech_res.confidence + smc_res.confidence + pat_res.confidence) / 3 * 0.35)))
+        conf = (
+            int(round(sel_setup.calibrated_probability))
+            if sel_setup.calibrated_probability is not None
+            else min(92, max(15, int(weighted_score * 0.65 + (tech_res.confidence + smc_res.confidence + pat_res.confidence) / 3 * 0.35)))
+        )
         if not factors_ok:
             conf = min(conf, 58)
 
@@ -174,10 +205,23 @@ class ConfluenceAgent(BaseAgent):
             "risk": risk_res.confidence,
         }
 
+        trade_decision = direction if signal_active else StrategyDirection.NO_TRADE.value
+        short_note = SHORT_CASH_CONSTRAINT if trade_decision == StrategyDirection.SHORT.value else None
+        inval_conds = list(sel_setup.invalidation_conditions) if sel_setup.invalidation_conditions else (
+            [f"Break below stop-loss ₹{sl:.2f}", "Loss of intraday VWAP & confluence"]
+            if direction == "LONG"
+            else [f"Break above stop-loss ₹{sl:.2f}", "Reclaim of intraday VWAP & confluence"]
+        )
+        sig_ts = now_ist_str()
+
         payload = {
             "signal_active": signal_active,
+            "trade_decision": trade_decision,
+            "exchange": exchange,
+            "timeframe": timeframe,
             "symbol": symbol,
             "strategy": strategy_name,
+            "strategy_version": CORE_STRATEGY_VERSIONS.get(strategy_name, "1.0.0"),
             "direction": direction if signal_active else "WAIT",
             "candidate_direction": direction,
             "entry": entry,
@@ -188,6 +232,14 @@ class ConfluenceAgent(BaseAgent):
             "agreeing_factors": agreeing,
             "factor_votes": factor_votes,
             "weighted_score": weighted_score,
+            "calibrated_probability": sel_setup.calibrated_probability,
+            "market_regime": sel_setup.market_regime,
+            "data_timestamp": sel_setup.data_timestamp,
+            "data_provider": provider,
+            "signal_timestamp": sig_ts,
+            "short_constraint_note": short_note,
+            "invalidation_conditions": inval_conds,
+            "manual_only": True,
             "qty_shares": risk_res.data.get("position_size_shares", 0),
             "risk_amount_inr": risk_res.data.get("risk_amount_inr", 0.0),
             "brokerage_taxes_inr": risk_res.data.get("estimated_brokerage_taxes", 0.0),
@@ -201,6 +253,18 @@ class ConfluenceAgent(BaseAgent):
             "tech_snapshot": t5,
             "patterns": pat_res.data.get("patterns", []),
             "smc": smc_res.data,
+            "strategy_setup": sel_setup.to_dict(),
+            "all_strategy_evaluations": strat_eval["all_evaluations"],
+            "rl_observation": {
+                **sel_setup.rl_observation,
+                "selected_action": trade_decision,
+                "signal_timestamp": sig_ts,
+                "entry": entry if signal_active else None,
+                "stop_loss": sl if signal_active else None,
+                "targets": [t1, t2] if signal_active else [],
+                "qty_shares": risk_res.data.get("position_size_shares", 0) if signal_active else 0,
+                "risk_inr": risk_res.data.get("risk_amount_inr", 0.0) if signal_active else 0.0,
+            },
         }
 
         return self.build_result(

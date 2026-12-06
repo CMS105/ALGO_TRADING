@@ -157,6 +157,8 @@ export function mountBacktest(mountEl, store) {
   const render = async () => safeRenderWidget(mountEl, async () => {
     if (!chartsMod) chartsMod = await import("/charts.js");
     const sb = store.state?.scoreboard || [];
+    const firstCost = sb.find((x) => x.cost_assumptions)?.cost_assumptions;
+    const costNote = firstCost?.rate_note || "Configurable cash-equity brokerage, statutory levies & slippage applied.";
 
     mountEl.innerHTML = `
       <div class="dx-page-head">
@@ -164,11 +166,14 @@ export function mountBacktest(mountEl, store) {
           <h1 class="dx-h1">Backtest / Strategy Scoreboard</h1>
           <p class="dx-sub">Historical simulation results only — not a guarantee of future live returns. Win rates display only at &ge; ${MIN_WINRATE_SAMPLE} trades.</p>
         </div>
-        <button type="button" class="dx-btn-gold dx-btn-sm" id="bt-run-btn">Run 6–12M Backtest</button>
+        <button type="button" class="dx-btn-gold dx-btn-sm" id="bt-run-btn">Run Historical Backtest</button>
       </div>
 
       <section class="dx-card">
-        <div class="dx-warn-box" style="margin-bottom:12px;">Backtest metrics are historical simulations, not a guarantee of future performance. Strategies automatically disable when expectancy drops below threshold.</div>
+        <div class="dx-warn-box" style="margin-bottom:12px;">
+          <div>Backtest metrics are historical simulations, not a guarantee of future performance. Strategies automatically disable when net expectancy drops below threshold.</div>
+          <div class="dx-muted-sm" style="margin-top:4px;">Cost assumptions: ${esc(costNote)}</div>
+        </div>
         <div class="dx-canvas-box sm"><canvas id="dx-bt-canvas"></canvas></div>
       </section>
 
@@ -176,24 +181,38 @@ export function mountBacktest(mountEl, store) {
         ${sb.length ? `
           <div class="dx-desktop-table dx-table-scroll">
             <table class="dx-table">
-              <thead><tr><th class="sticky-col">Strategy</th><th class="num">Trades</th><th class="num">Win Rate</th><th class="num">Avg R</th><th class="num">Max DD</th><th>Date Window</th><th>Status</th></tr></thead>
+              <thead><tr><th class="sticky-col">Strategy</th><th>Scope / TF</th><th>Window</th><th class="num">Trades</th><th class="num">Win Rate</th><th class="num">Expectancy</th><th class="num">Profit Factor</th><th class="num">Max DD</th><th class="num">Gross Ret</th><th class="num">Net Ret</th><th>Status</th></tr></thead>
               <tbody>
                 ${sb.map((s) => {
+                  const dataValid = s.data_valid !== false && s.data_status !== "INSUFFICIENT_DATA";
                   const trades = Number(s.trades || 0);
                   const hasSample = trades >= MIN_WINRATE_SAMPLE;
                   const wr = Number(s.win_rate_pct ?? s.win_rate ?? 0);
-                  const avgR = Number(s.avg_r ?? s.expectancy_r ?? 0);
-                  const maxDdTxt = s.max_drawdown_pct != null ? `${Number(s.max_drawdown_pct).toFixed(1)}%` : `${Number(s.max_drawdown_r ?? 0).toFixed(2)}R`;
-                  const winTxt = s.timeframe_desc || s.data_window || "6–12m";
+                  const expR = Number(s.expectancy_r ?? s.avg_r ?? 0);
+                  const pf = s.profit_factor != null ? Number(s.profit_factor).toFixed(2) : "—";
+                  const grossRet = s.gross_return_pct != null ? `${Number(s.gross_return_pct) >= 0 ? "+" : ""}${Number(s.gross_return_pct).toFixed(2)}%` : "—";
+                  const netRetNum = Number(s.net_return_pct ?? s.total_return_pct ?? 0);
+                  const netRet = s.net_return_pct != null || s.total_return_pct != null ? `${netRetNum >= 0 ? "+" : ""}${netRetNum.toFixed(2)}%` : "—";
+                  const maxDdTxt = s.max_drawdown_pct != null ? `${Number(s.max_drawdown_pct).toFixed(1)}%` : "—";
+                  const exTf = [s.exchange || "NSE", s.timeframe || "5m"].filter(Boolean).join(" · ");
+                  const symsList = Array.isArray(s.valid_symbols) && s.valid_symbols.length ? s.valid_symbols.join(", ") : (s.symbol || "Portfolio");
+                  const winTxt = s.historical_period && s.historical_period !== "Unavailable" ? `${s.historical_period} (${s.bars_tested || 0} bars)` : (s.timeframe_desc || "Unavailable");
+                  const limTxt = Array.isArray(s.data_limitations) && s.data_limitations.length ? s.data_limitations.join("; ") : "";
+                  const stLabel = !dataValid ? "NO DATA" : s.enabled ? "ACTIVE" : "DISABLED";
+                  const stCls = !dataValid ? "neutral" : s.enabled ? "pos" : "neg";
                   return `
                     <tr>
-                      <td class="sticky-col"><strong>${esc(s.strategy)}</strong></td>
-                      <td class="num">${trades}</td>
-                      <td class="num">${hasSample ? `${wr.toFixed(1)}%` : `<span class="dx-muted-sm">Not enough data yet (${trades}/${MIN_WINRATE_SAMPLE})</span>`}</td>
-                      <td class="num ${avgR >= 0 ? "pos" : "neg"}">${avgR >= 0 ? "+" : ""}${avgR.toFixed(2)}R</td>
-                      <td class="num neg">${maxDdTxt}</td>
+                      <td class="sticky-col"><strong>${esc(s.strategy)}</strong>${limTxt ? `<div class="dx-muted-sm">${esc(limTxt)}</div>` : ""}</td>
+                      <td><div class="dx-muted-sm">${esc(exTf)}</div><div class="dx-muted-sm">${esc(symsList)}</div></td>
                       <td class="dx-muted-sm">${esc(winTxt)}</td>
-                      <td><span class="dx-badge ${s.enabled ? "pos" : "neg"}">${s.enabled ? "ACTIVE" : "DISABLED"}</span></td>
+                      <td class="num">${dataValid ? trades : "—"}</td>
+                      <td class="num">${!dataValid ? "N/A" : hasSample ? `${wr.toFixed(1)}%` : `<span class="dx-muted-sm">Small sample (${trades}/${MIN_WINRATE_SAMPLE})</span>`}</td>
+                      <td class="num ${!dataValid || trades === 0 ? "" : expR >= 0 ? "pos" : "neg"}">${!dataValid || trades === 0 ? "N/A" : `${expR >= 0 ? "+" : ""}${expR.toFixed(2)}R`}</td>
+                      <td class="num">${dataValid && trades > 0 ? pf : "N/A"}</td>
+                      <td class="num ${dataValid ? "neg" : ""}">${dataValid ? maxDdTxt : "N/A"}</td>
+                      <td class="num">${dataValid && trades > 0 ? grossRet : "N/A"}</td>
+                      <td class="num ${!dataValid || trades === 0 ? "" : netRetNum >= 0 ? "pos" : "neg"}">${dataValid && trades > 0 ? netRet : "N/A"}</td>
+                      <td><span class="dx-badge ${stCls}">${stLabel}</span></td>
                     </tr>`;
                 }).join("")}
               </tbody>
@@ -201,19 +220,26 @@ export function mountBacktest(mountEl, store) {
           </div>
           <div class="dx-mob-cards">
             ${sb.map((s) => {
+              const dataValid = s.data_valid !== false && s.data_status !== "INSUFFICIENT_DATA";
               const trades = Number(s.trades || 0);
               const hasSample = trades >= MIN_WINRATE_SAMPLE;
               const wr = Number(s.win_rate_pct ?? s.win_rate ?? 0);
-              const avgR = Number(s.avg_r ?? s.expectancy_r ?? 0);
-              const maxDdTxt = s.max_drawdown_pct != null ? `${Number(s.max_drawdown_pct).toFixed(1)}%` : `${Number(s.max_drawdown_r ?? 0).toFixed(2)}R`;
+              const expR = Number(s.expectancy_r ?? s.avg_r ?? 0);
+              const pf = s.profit_factor != null ? Number(s.profit_factor).toFixed(2) : "—";
+              const netRetNum = Number(s.net_return_pct ?? s.total_return_pct ?? 0);
+              const maxDdTxt = s.max_drawdown_pct != null ? `${Number(s.max_drawdown_pct).toFixed(1)}%` : "—";
+              const stLabel = !dataValid ? "NO DATA" : s.enabled ? "ACTIVE" : "DISABLED";
+              const stCls = !dataValid ? "neutral" : s.enabled ? "pos" : "neg";
               return `
                 <article class="dx-mob-card">
-                  <div class="dx-mc-top"><strong>${esc(s.strategy)}</strong><span class="dx-badge ${s.enabled ? "pos" : "neg"}">${s.enabled ? "ACTIVE" : "DISABLED"}</span></div>
+                  <div class="dx-mc-top"><strong>${esc(s.strategy)}</strong><span class="dx-badge ${stCls}">${stLabel}</span></div>
+                  <div class="dx-muted-sm">${esc([s.exchange || "NSE", s.timeframe || "5m", s.historical_period || ""].filter(Boolean).join(" · "))}</div>
                   <div class="dx-mc-grid">
-                    <div><span class="dx-k">Trades</span><strong>${trades}</strong></div>
-                    <div><span class="dx-k">Win Rate</span><strong>${hasSample ? `${wr.toFixed(1)}%` : `&lt;${MIN_WINRATE_SAMPLE}`}</strong></div>
-                    <div><span class="dx-k">Avg R</span><strong class="${avgR >= 0 ? "pos" : "neg"}">${avgR >= 0 ? "+" : ""}${avgR.toFixed(2)}R</strong></div>
-                    <div><span class="dx-k">Max DD</span><strong class="neg">${maxDdTxt}</strong></div>
+                    <div><span class="dx-k">Trades</span><strong>${dataValid ? trades : "N/A"}</strong></div>
+                    <div><span class="dx-k">Win Rate</span><strong>${!dataValid ? "N/A" : hasSample ? `${wr.toFixed(1)}%` : `&lt;${MIN_WINRATE_SAMPLE}`}</strong></div>
+                    <div><span class="dx-k">Expectancy</span><strong class="${!dataValid || trades === 0 ? "" : expR >= 0 ? "pos" : "neg"}">${!dataValid || trades === 0 ? "N/A" : `${expR >= 0 ? "+" : ""}${expR.toFixed(2)}R`}</strong></div>
+                    <div><span class="dx-k">PF / Max DD</span><strong>${dataValid && trades > 0 ? `${pf} / ${maxDdTxt}` : "N/A"}</strong></div>
+                    <div><span class="dx-k">Gross / Net</span><strong>${dataValid && trades > 0 ? `${Number(s.gross_return_pct || 0).toFixed(2)}% / ${netRetNum.toFixed(2)}%` : "N/A"}</strong></div>
                   </div>
                 </article>`;
             }).join("")}
@@ -223,10 +249,65 @@ export function mountBacktest(mountEl, store) {
             <button type="button" class="dx-btn-gold" id="bt-empty-run">Run Historical Backtest</button>
           </div>`}
       </section>
+      ${(() => {
+        const cat = Array.isArray(store.state?.strategy_catalogue) ? store.state.strategy_catalogue : [];
+        if (!cat.length) return "";
+        return `
+        <details class="dx-card" style="margin-top:12px;">
+          <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:12px;list-style:none;">
+            <div>
+              <strong>12-Setup Intraday Strategy Research Catalogue (v2)</strong>
+              <span class="dx-muted-sm" style="margin-left:8px;">Unleveraged 1X cash-equity rules · Strategies #9 (Market Profile) &amp; #12 (L2 Order-Book) disabled where data unavailable</span>
+            </div>
+            <span class="dx-chip">${cat.length} Setups</span>
+          </summary>
+          <div class="dx-table-wrap" style="margin-top:12px;">
+            <table class="dx-table">
+              <thead>
+                <tr>
+                  <th># / Strategy</th>
+                  <th>Source &amp; Evidence</th>
+                  <th>Regime &amp; Sessions</th>
+                  <th class="num">Tested</th>
+                  <th class="num">Win % / Exp</th>
+                  <th>Lifecycle</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${cat.map((c) => {
+                  const tr = Number(c.trades_tested || 0);
+                  const wrTxt = c.win_rate_pct != null && tr >= MIN_WINRATE_SAMPLE ? `${Number(c.win_rate_pct).toFixed(1)}%` : (tr > 0 ? `<${MIN_WINRATE_SAMPLE} smpl` : "—");
+                  const expTxt = c.expectancy_r != null && tr > 0 ? `${Number(c.expectancy_r) >= 0 ? "+" : ""}${Number(c.expectancy_r).toFixed(2)}R` : "—";
+                  const lc = String(c.lifecycle_status || "BACKTESTING");
+                  const lcCls = lc === "APPROVED" || lc === "VALIDATING" ? "pos" : lc === "DATA_UNAVAILABLE" || lc === "DISABLED" ? "neg" : "neutral";
+                  return `
+                    <tr>
+                      <td>
+                        <strong>#${esc(c.catalogue_number || "—")} · ${esc(c.strategy_id)}</strong>
+                        <div class="dx-muted-sm">${esc(c.name)}</div>
+                      </td>
+                      <td>
+                        <div>${esc(c.research_source || "Research")}</div>
+                        <div class="dx-muted-sm">${esc(humanizeTag(c.evidence_quality || ""))}</div>
+                      </td>
+                      <td>
+                        <div>${esc(c.intended_regime || "—")}</div>
+                        <div class="dx-muted-sm">${esc(Array.isArray(c.allowed_sessions) ? c.allowed_sessions.join(", ") : "")}</div>
+                      </td>
+                      <td class="num">${tr}</td>
+                      <td class="num">${wrTxt} / ${expTxt}</td>
+                      <td><span class="dx-badge ${lcCls}">${esc(humanizeTag(lc))}</span></td>
+                    </tr>`;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </details>`;
+      })()}
     `;
     chartsMod.drawBacktestBars(mountEl.querySelector("#dx-bt-canvas"), sb);
     const run = async () => {
-      showToast("Running 6–12m historical backtest...", "gold");
+      showToast("Running verified single-timeframe historical backtest...", "gold");
       await store.runBacktest();
       showToast("Strategy scoreboard updated", "pos");
     };
@@ -244,21 +325,112 @@ export function mountJournal(mountEl, store) {
     const journal = store.state?.journal || [];
     const acc = store.state?.agent_accuracy || {};
     const dr = store.state?.daily_risk || {};
+    const val = store.state?.validation || {};
+    const shadow = val.live_shadow || {};
+    const shSb = shadow.scoreboard || {};
+    const shOv = shSb.overall || {};
+    const shSigs = shadow.recent_signals || [];
+    const paper = val.paper_trading || {};
+    const pAcct = paper.account || {};
+    const pSb = paper.scoreboard || {};
+    const pOv = pSb.overall || {};
+    const pPos = paper.recent_positions || [];
+    const heldActual = store.state?.held_positions || [];
+    const sysH = store.state?.system_health || {};
     const resolved = Number(dr.resolved_total || 0);
     const winRateShown = resolved >= MIN_WINRATE_SAMPLE && dr.win_rate !== null
       ? `${dr.win_rate}% (${resolved} resolved signals)`
       : `Not enough data yet (${resolved}/${MIN_WINRATE_SAMPLE} resolved signals)`;
 
+    const shResolved = Number(shOv.valid_simulated_trades || 0);
+    const shWrTxt = shResolved >= MIN_WINRATE_SAMPLE && shOv.win_rate_pct != null
+      ? `${shOv.win_rate_pct}% (${shResolved} trades)`
+      : `<${MIN_WINRATE_SAMPLE} sample (${shResolved}/${MIN_WINRATE_SAMPLE})`;
+    const pTrades = Number(pOv.trades || 0);
+    const pWrTxt = pTrades >= MIN_WINRATE_SAMPLE && pOv.win_rate_pct != null
+      ? `${pOv.win_rate_pct}%`
+      : `<${MIN_WINRATE_SAMPLE} (${pTrades}/${MIN_WINRATE_SAMPLE})`;
+
     mountEl.innerHTML = `
       <div class="dx-page-head">
         <div>
-          <h1 class="dx-h1">Signal Journal &amp; Per-Agent Accuracy</h1>
-          <p class="dx-sub">Verified win rate: <strong>${esc(winRateShown)}</strong> · Recorded from live signals.</p>
+          <h1 class="dx-h1">Live Shadow Validation &amp; Paper Account</h1>
+          <p class="dx-sub">Verified signal rate: <strong>${esc(winRateShown)}</strong> · Data update: ${esc(sysH.market_data?.latest_data_ist || "N/A")} (${esc(sysH.market_data?.freshness || "UNVERIFIED")})</p>
+        </div>
+        <div class="dx-head-meta">
+          <button type="button" class="dx-btn-gold dx-btn-sm" id="val-run-btn">Run Validation Cycle</button>
+          <button type="button" class="dx-btn-outline dx-btn-sm" id="paper-reset-btn">Reset Paper (₹1L · 1X)</button>
         </div>
       </div>
 
       <section class="dx-card">
-        <div class="dx-card-head"><h2>Per-Agent Resolution Tracking</h2></div>
+        <div class="dx-card-head">
+          <h2>PAPER ACCOUNT (1X SIMULATED — NOT ACTUAL CAPITAL)</h2>
+          <span class="dx-badge ${pAcct.daily_loss_locked ? "neg" : pAcct.cooldown_active ? "neutral" : "pos"}">${pAcct.daily_loss_locked ? "DAILY LOSS LOCKED" : pAcct.cooldown_active ? "COOLDOWN (3 LOSSES)" : "SIMULATED ACTIVE"}</span>
+        </div>
+        <div class="dx-stat-grid">
+          <div class="dx-stat"><span class="dx-k">Simulated Capital / Equity</span><strong>${fmtINR(pAcct.initial_capital_inr ?? 100000)} / ${fmtINR(pAcct.equity_inr ?? 100000)}</strong></div>
+          <div class="dx-stat"><span class="dx-k">Simulated Net P&amp;L (After Costs)</span><strong class="${Number(pAcct.realized_pnl_inr || 0) >= 0 ? "pos" : "neg"}">${fmtINR(pAcct.realized_pnl_inr ?? 0)}</strong></div>
+          <div class="dx-stat"><span class="dx-k">Trades · Win % · Expectancy</span><strong>${pTrades} · ${esc(pWrTxt)} · ${Number(pOv.expectancy_r || 0).toFixed(2)}R</strong></div>
+          <div class="dx-stat"><span class="dx-k">Max DD · Leverage · Trades Today</span><strong>${Number(pAcct.max_drawdown_pct || 0).toFixed(2)}% · ${Number(pAcct.leverage_x || 1).toFixed(1)}X · ${pAcct.trades_today ?? 0}/${pAcct.max_trades_per_day ?? 3}</strong></div>
+        </div>
+        ${pPos.length ? `
+          <div class="dx-table-scroll" style="margin-top:12px;">
+            <table class="dx-table">
+              <thead><tr><th class="sticky-col">Symbol / Exch</th><th>Strategy · Model</th><th>Dir · Variant</th><th>Trigger / Fill / SL / T1</th><th class="num">Qty · Costs</th><th>Net P&amp;L</th><th>Status</th></tr></thead>
+              <tbody>
+                ${pPos.slice(0, 20).map((p) => {
+                  const pnl = Number(p.net_pnl_inr || 0);
+                  const stCls = p.status === "OPEN" || p.status === "PARTIALLY_CLOSED" ? "pos" : p.status === "REJECTED" || p.exit_reason === "STOP_LOSS" ? "neg" : "neutral";
+                  return `
+                    <tr>
+                      <td class="sticky-col"><strong>${esc(p.exchange)}:${esc(p.symbol)}</strong><div class="dx-muted-sm">${esc(p.opened_ist || "")}</div></td>
+                      <td>${esc(p.strategy_id)}<div class="dx-muted-sm">${esc(p.rl_model_version || "NONE")}</div></td>
+                      <td><span class="dx-badge ${p.direction === "LONG" ? "pos" : "neg"}">${esc(p.direction)}</span><div class="dx-muted-sm">${esc(p.session_bucket || "")}</div></td>
+                      <td>${fmtINR(p.trigger_price)} / ${p.fill_entry_price != null ? fmtINR(p.fill_entry_price) : "Pending"} / ${fmtINR(p.current_sl)} / ${fmtINR(p.target_1)}</td>
+                      <td class="num">${p.qty_remaining}/${p.qty_initial} sh<div class="dx-muted-sm">Cost ${fmtINR((p.charges_inr || 0) + (p.slippage_inr || 0))}</div></td>
+                      <td class="${pnl >= 0 ? "pos" : "neg"}">${fmtINR(pnl)} (${Number(p.realized_r || 0).toFixed(2)}R)</td>
+                      <td><span class="dx-badge ${stCls}">${esc(p.status)}</span><div class="dx-muted-sm">${esc(p.exit_reason || "SIMULATED")}</div></td>
+                    </tr>`;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>` : `<p class="dx-muted-sm" style="margin-top:10px;">No simulated paper positions recorded yet.</p>`}
+      </section>
+
+      <section class="dx-card">
+        <div class="dx-card-head">
+          <h2>LIVE SHADOW VALIDATION (IMMUTABLE SIGNALS)</h2>
+          <span class="dx-chip">${esc(shSb.validation_period || "No shadow period yet")}</span>
+        </div>
+        <div class="dx-stat-grid">
+          <div class="dx-stat"><span class="dx-k">Evaluated Signals / Trades</span><strong>${shOv.total_signals ?? 0} / ${shResolved}</strong></div>
+          <div class="dx-stat"><span class="dx-k">Shadow Win % (Sample Gated)</span><strong>${esc(shWrTxt)}</strong></div>
+          <div class="dx-stat"><span class="dx-k">Shadow Net P&amp;L · Expectancy</span><strong class="${Number(shOv.net_pnl_inr || 0) >= 0 ? "pos" : "neg"}">${fmtINR(shOv.net_pnl_inr ?? 0)} · ${Number(shOv.expectancy_r || 0).toFixed(2)}R</strong></div>
+          <div class="dx-stat"><span class="dx-k">ACTUAL USER POSITIONS (SEPARATE)</span><strong>${heldActual.length} confirmed holding(s) · Never altered by simulations</strong></div>
+        </div>
+        ${shSigs.length ? `
+          <div class="dx-table-scroll" style="margin-top:12px;">
+            <table class="dx-table">
+              <thead><tr><th class="sticky-col">Stock · Time</th><th>Strategy · RL</th><th>Regime · Session</th><th>Decision</th><th>Levels (Trig / SL / T1)</th><th>Freshness</th><th>Outcome</th></tr></thead>
+              <tbody>
+                ${shSigs.slice(0, 20).map((s) => `
+                  <tr>
+                    <td class="sticky-col"><strong>${esc(s.exchange)}:${esc(s.symbol)}</strong><div class="dx-muted-sm">${esc(s.created_ist || "")}</div></td>
+                    <td>${esc(s.strategy_id)}<div class="dx-muted-sm">${esc(s.rl_model_version || "NONE")}</div></td>
+                    <td>${esc(s.market_regime)}<div class="dx-muted-sm">${esc(s.session_bucket)}</div></td>
+                    <td><span class="dx-badge ${s.decision === "LONG" ? "pos" : s.decision === "SHORT" ? "neg" : "neutral"}">${esc(s.decision)}</span></td>
+                    <td>${s.entry_trigger != null ? `${fmtINR(s.entry_trigger)} / ${fmtINR(s.stop_loss)} / ${fmtINR(s.target_1)}` : "—"}</td>
+                    <td>${esc(s.data_freshness)} · ${esc(s.validation_status)}</td>
+                    <td>${esc(s.evaluation_status)} (${esc(s.outcome_label || "—")}) ${s.evaluation_status === "RESOLVED" ? `${Number(s.realized_r || 0).toFixed(2)}R` : ""}</td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>` : `<p class="dx-muted-sm" style="margin-top:10px;">No immutable shadow signals recorded yet.</p>`}
+      </section>
+
+      <section class="dx-card">
+        <div class="dx-card-head"><h2>Per-Agent Resolution Tracking &amp; Signal History (${journal.length})</h2></div>
         <div class="dx-stat-grid">
           ${Object.entries(acc).map(([ag, info]) => {
             const tot = Number(info.total || 0);
@@ -266,12 +438,8 @@ export function mountJournal(mountEl, store) {
             return `<div class="dx-stat"><span class="dx-k">${esc(ag.toUpperCase())}</span><strong>${pctTxt}</strong></div>`;
           }).join("") || `<p class="dx-muted-sm">No resolved agent outcomes yet.</p>`}
         </div>
-      </section>
-
-      <section class="dx-card">
-        <div class="dx-card-head"><h2>Signal History (${journal.length})</h2></div>
         ${journal.length ? `
-          <div class="dx-table-scroll">
+          <div class="dx-table-scroll" style="margin-top:12px;">
             <table class="dx-table">
               <thead><tr><th class="sticky-col">Stock</th><th>Strategy</th><th>Dir</th><th>Levels (E / SL / T1)</th><th class="num">R:R · Conf</th><th>Outcome</th></tr></thead>
               <tbody>
@@ -289,6 +457,16 @@ export function mountJournal(mountEl, store) {
           </div>` : `<div class="dx-empty-wide"><h3>No signals logged in journal yet</h3><a href="#/signals" class="dx-btn-outline">View Live Signals</a></div>`}
       </section>
     `;
+    mountEl.querySelector("#val-run-btn")?.addEventListener("click", async () => {
+      showToast("Running non-executing live shadow & paper validation cycle...", "gold");
+      await store.runValidationCycle("5m");
+      showToast("Validation cycle updated", "pos");
+    });
+    mountEl.querySelector("#paper-reset-btn")?.addEventListener("click", async () => {
+      showToast("Resetting simulated paper account to ₹1,00,000 (1X)...", "gold");
+      await store.resetPaperAccount(100000, 1.0);
+      showToast("Paper account reset (actual holdings untouched)", "pos");
+    });
   });
   render();
   const unsub = store.subscribe(render);
@@ -421,8 +599,9 @@ export function mountAlerts(mountEl, store) {
         </div>
 
         <div class="dx-kv-strip" style="margin-bottom:12px;">
-          <span>iPhone Push (ntfy): <strong class="${ch.ntfy_configured ? "pos" : "neutral"}">${ch.ntfy_configured ? "Connected" : "Not configured on this host"}</strong></span>
-          <span>Telegram: <strong class="${ch.telegram_configured ? "pos" : "neutral"}">${ch.telegram_configured ? `Connected (${ch.telegram_recipients || 1} chat${(ch.telegram_recipients || 1) > 1 ? "s" : ""})` : "Not configured on this host"}</strong></span>
+          <span>iPhone Push (ntfy): <strong class="${ch.ntfy_status === "OPERATIONAL" || ch.ntfy_status === "CONNECTED" ? "pos" : ch.ntfy_status === "FAILED" ? "neg" : "neutral"}">${esc(ch.ntfy_status || (ch.ntfy_configured ? "CONFIGURED" : "DISABLED"))}</strong></span>
+          <span>Telegram: <strong class="${ch.telegram_status === "OPERATIONAL" || ch.telegram_status === "CONNECTED" ? "pos" : ch.telegram_status === "FAILED" ? "neg" : "neutral"}">${esc(ch.telegram_status || (ch.telegram_configured ? "CONFIGURED" : "DISABLED"))}${ch.telegram_configured ? ` (${ch.telegram_recipients || 1} chat${(ch.telegram_recipients || 1) > 1 ? "s" : ""})` : ""}</strong></span>
+          <span>WhatsApp Cloud API: <strong class="${ch.whatsapp_status === "OPERATIONAL" || ch.whatsapp_status === "CONNECTED" ? "pos" : ch.whatsapp_status === "FAILED" ? "neg" : "neutral"}">${esc(ch.whatsapp_status || "DISABLED")}</strong>${ch.whatsapp_enabled ? ` · ${ch.whatsapp_paid_allowed ? `Budget ₹${Number(ch.whatsapp_monthly_budget_inr || 0).toFixed(0)}` : "₹0 Free-Only Guard"}` : ""}</span>
           <span>Last 5m Auto-Pulse: <strong>${esc(lastPulse)}</strong></span>
         </div>
 
@@ -436,7 +615,7 @@ export function mountAlerts(mountEl, store) {
             <strong class="pos">Automatic · ${held.length} holding${held.length === 1 ? "" : "s"} watched by all agents</strong>
           </div>
           <div>
-            <span class="dx-k">Live Intraday 5-Minute Update (09:15–15:30 IST, Mon–Fri)</span>
+            <span class="dx-k">Live Intraday 5-Minute Update (09:15–15:30 IST, Exchange Trading Days)</span>
             <strong class="${autoOn ? "pos" : "neg"}">${autoOn ? "Automatic every 5 min" : "Paused"}</strong>
           </div>
           <div>
@@ -475,7 +654,7 @@ export function mountAlerts(mountEl, store) {
               <button type="submit" class="dx-btn-outline">Send Diagnostic Test</button>
             </form>
             <p class="dx-muted-sm" style="margin:0;">
-              Alerts are logged in SQLite and dispatched over HTTPS. On free cloud hosting that sleeps after idle periods, configure an uptime monitor on <code>/ping</code> every 5 minutes during market hours, set <code>NTFY_TOPIC</code>, <code>TELEGRAM_BOT_TOKEN</code>, and <code>TELEGRAM_CHAT_ID</code>, and send <code>/start</code> to your Telegram bot once.
+              Alerts are logged in persistent storage and dispatched over HTTPS. For cloud execution independent of your laptop, run separated <code>worker.py</code> and <code>scheduler.py</code> processes alongside <code>web_server.py</code> (with PostgreSQL configured via <code>DATABASE_URL</code>). Optional WhatsApp Cloud API stays disabled (₹0 paid budget) until explicitly authorized.
             </p>
           </div>
         </details>
@@ -514,8 +693,9 @@ export function mountAlerts(mountEl, store) {
 /* ═══════════════ ROUTE 18: SETTINGS (CAPITAL, THEME, BEGINNER/PRO, DEV ACCORDION) ═══════════════ */
 export function mountSettings(mountEl, store) {
   const render = () => safeRenderWidget(mountEl, () => {
-    const dr = store.state?.daily_risk || {};
-    const h = store.state?.adapters_health || {};
+    const st = store.state;
+    const dr = st?.daily_risk || {};
+    const h = st?.adapters_health || {};
     const cap = Number(dr.capital_inr || 100000);
 
     mountEl.innerHTML = `
@@ -553,13 +733,29 @@ export function mountSettings(mountEl, store) {
           </form>
 
           <details class="dx-accordion" style="margin-top:14px;">
-            <summary>System health &amp; market data feeds</summary>
+            <summary>System health, workers &amp; market data feeds</summary>
+            ${(() => {
+              const sysh = st?.system_health || {};
+              const w = sysh.worker || {};
+              const sc = sysh.scheduler || {};
+              const dbh = sysh.database || {};
+              const jbs = sysh.jobs || {};
+              const ch = sysh.channels || st?.alert_channels || {};
+              const badgeCls = (s) => (s === "OPERATIONAL" || s === "CONNECTED" ? "pos" : s === "FAILED" || s === "STALE" || s === "CRITICAL" ? "neg" : "neutral");
+              return `
             <div class="dx-kv-list" style="margin-top:8px;">
-              <div><span class="dx-k">YFinance Market Feed</span><strong>${esc(h.yfinance?.status || "IDLE")}</strong></div>
-              <div><span class="dx-k">RSS Financial Feeds</span><strong>${esc(h.rss?.status || "IDLE")}</strong></div>
-              <div><span class="dx-k">NSE/BSE Scraper</span><strong>${esc(h.scraper?.status || "IDLE")}</strong></div>
+              <div><span class="dx-k">System Overall / API</span><strong class="${badgeCls(sysh.overall_status)}">${esc(sysh.overall_status || "UNVERIFIED")} · API ${esc(sysh.api?.status || "OPERATIONAL")}</strong></div>
+              <div><span class="dx-k">Background Worker</span><strong class="${badgeCls(w.status)}">${esc(w.status || "NOT_STARTED")}${w.last_heartbeat_ist ? ` (${esc(w.last_heartbeat_ist)})` : ""}</strong></div>
+              <div><span class="dx-k">Cloud Scheduler</span><strong class="${badgeCls(sc.status)}">${esc(sc.status || "NOT_STARTED")}${sc.last_heartbeat_ist ? ` (${esc(sc.last_heartbeat_ist)})` : ""}</strong></div>
+              <div><span class="dx-k">Database (${esc(dbh.backend || "sqlite")})</span><strong class="${badgeCls(dbh.status)}">${esc(dbh.status || "UNKNOWN")}${dbh.latency_ms != null ? ` · ${dbh.latency_ms}ms` : ""}</strong></div>
+              <div><span class="dx-k">Job Activity (Pending / Failed)</span><strong>Pending ${Number(jbs.PENDING || 0)} · Failed ${Number(jbs.DEAD_LETTER || 0)} · Last Scan: ${esc(jbs.last_scan_ist || "—")}</strong></div>
+              <div><span class="dx-k">Last Analysis / Position Monitor</span><strong>${esc(jbs.last_analysis_ist || "—")} · PosMon: ${esc(jbs.last_position_monitor_ist || "—")}</strong></div>
+              <div><span class="dx-k">Market Calendar (NSE/BSE · IST)</span><strong class="${st?.market_status?.calendar_verified ? "pos" : "neg"}">${esc(st?.market_status?.calendar_verified ? `${st.market_status.status_label} · Verified` : `UNVERIFIED (${st?.market_status?.error || "Check calendar"})`)}</strong></div>
+              <div><span class="dx-k">Market Data Freshness (${esc(h.yfinance?.provider || "yfinance")})</span><strong>${esc(sysh.market_data?.freshness || h.yfinance?.status || "IDLE")}</strong></div>
+              <div><span class="dx-k">Notification Channels</span><strong>TG: ${esc(ch.telegram_status || "DISABLED")} · WA: ${esc(ch.whatsapp_status || "DISABLED")} · ntfy: ${esc(ch.ntfy_status || "DISABLED")}</strong></div>
               <div><span class="dx-k">Client Version</span><strong>${APP_VERSION}</strong></div>
-            </div>
+            </div>`;
+            })()}
             <button type="button" class="dx-btn-ghost dx-btn-sm" id="set-reob" style="margin-top:10px;">Replay Welcome Onboarding</button>
           </details>
         </section>

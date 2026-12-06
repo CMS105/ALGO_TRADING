@@ -37,8 +37,15 @@ from agents.risk_agent import RiskAgent
 from agents.smc_agent import SMCAgent
 from agents.technical_agent import TechnicalAgent, analyze_timeframe
 from config import CASH_UNIVERSE, SYMBOL_TO_SECTOR, settings
+from core.jobs import build_system_health
+from core.market_calendar import MarketCalendarService, default_market_calendar
+from core.market_data import FreshnessStatus, assess_dataframe_quality
 from core.nse_universe import get_nse_universe
+from core.paper_trading import PaperTradingEngine
+from core.rl.shadow import RLShadowEngine
+from core.shadow_validation import ShadowValidationEngine
 from core.storage import AssistantStorage, IST, now_ist_str
+from core.strategy_catalogue import get_strategy_catalogue_summary
 
 
 AGENT_LABELS = {
@@ -54,8 +61,13 @@ AGENT_LABELS = {
 
 
 class MultiAgentOrchestrator:
-    def __init__(self, storage: Optional[AssistantStorage] = None):
-        self.storage = storage or AssistantStorage(settings.DB_PATH)
+    def __init__(
+        self,
+        storage: Optional[AssistantStorage] = None,
+        market_calendar: Optional[MarketCalendarService] = None,
+    ):
+        self.storage = storage or AssistantStorage(settings.db.DATABASE_URL or settings.DB_PATH)
+        self.market_calendar = market_calendar or default_market_calendar
         self.market_adapter = YFinanceMarketAdapter(self.storage)
         self.rss_adapter = RSSNewsAdapter()
         self.scraper_adapter = NSEPublicScraperAdapter()
@@ -74,6 +86,9 @@ class MultiAgentOrchestrator:
         self.backtest_agent = BacktestAgent(self.market_adapter, self.storage)
         self.aiml_agent = AimlPredictorAgent(self.storage)
         self.assistant = AssistantAdvisorAgent(self.storage)
+        self.rl_shadow = RLShadowEngine(self.storage)
+        self.shadow_validator = ShadowValidationEngine(self.storage, rl_shadow=self.rl_shadow)
+        self.paper_engine = PaperTradingEngine(self.storage)
 
         self.lock = threading.Lock()
         self.running = False
@@ -92,6 +107,8 @@ class MultiAgentOrchestrator:
         self.last_tg_pulse_ist: Optional[str] = None
         self.last_tg_top_sig: str = ""
         self.scanner_error: Optional[str] = None
+        self.scanner_stats: Dict[str, Any] = {}
+        self.instrument_coverage: Dict[str, Any] = {}
         self.latest_quotes: Dict[str, Dict[str, Any]] = {}
         self.last_planner_slot: str = ""
         self.last_daily_picks_date: str = ""
@@ -154,8 +171,11 @@ class MultiAgentOrchestrator:
                 entry["summary"] = summary
             entry["last_error"] = error
 
-    def start_background_loops(self):
+    def start_background_loops(self, force_embedded: bool = False):
         if self.running:
+            return
+        if not force_embedded and not settings.worker.ENABLE_EMBEDDED_WORKERS:
+            logger.info("Separated mode active (ENABLE_EMBEDDED_WORKERS=false): API will not spawn duplicate background threads.")
             return
         self.running = True
         threading.Thread(target=self._initial_warmup, daemon=True, name="warmup-thread").start()
@@ -267,9 +287,15 @@ class MultiAgentOrchestrator:
         priority_score = round(min(100.0, abs(pct) * 7.5 + vol_surge * 14.0 + atr_pct * 6.0 + max(0.0, upside_pct) * 3.0), 1)
         return {
             "symbol": sym,
+            "exchange": meta.get("exchange", "NSE"),
+            "canonical_key": meta.get("canonical_key") or f"{meta.get('exchange', 'NSE')}:{sym}",
             "name": meta.get("name", sym),
-            "sector": meta.get("sector", "NSE EQ"),
+            "sector": meta.get("sector", "Cash EQ"),
             "is_new": bool(meta.get("is_new", False)),
+            "provider": q.get("provider", "yfinance"),
+            "source_timestamp": q.get("source_timestamp"),
+            "freshness": q.get("freshness", FreshnessStatus.DELAYED.value),
+            "is_realtime": False,
             "ltp": round(ltp, 2),
             "prev_close": round(prev_close, 2),
             "change": round(ltp - prev_close, 2),
@@ -306,61 +332,154 @@ class MultiAgentOrchestrator:
 
         rows: List[Dict[str, Any]] = []
         err_msg: Optional[str] = None
+        scan_stats: Dict[str, Any] = {
+            "instruments_available": 0,
+            "eligible": 0,
+            "attempted": 0,
+            "populated": 0,
+            "skipped": 0,
+            "failed": 0,
+            "scan_mode": "UNAVAILABLE",
+            "by_exchange": {"NSE": 0, "BSE": 0},
+            "freshness_counts": {s.value: 0 for s in FreshnessStatus},
+            "screener_status": getattr(self.market_adapter, "screener_status", "IDLE"),
+            "provider": getattr(self.market_adapter, "last_provider_name", "yfinance"),
+            "is_realtime": False,
+            "coverage_note": "",
+        }
+        cov_summary: Dict[str, Any] = {}
         try:
             reg = get_nse_universe()
+            unified = reg.get("registry")
             meta_by_sym = reg["meta_by_sym"]
             all_eq = reg["symbols"]
+            cov_summary = reg.get("coverage") or (unified.coverage_summary() if unified else {})
+            active_instruments = unified.list_instruments(eligible_only=True) if unified else []
+            available_total = int(cov_summary.get("total_registered") or len(all_eq))
+            eligible_total = int(cov_summary.get("eligible_active") or len(all_eq))
+            inactive_count = max(0, available_total - eligible_total)
 
-            # Vectorized whole-market scan across Small/Mid/Large/New IPOs + live news tickers
-            if hasattr(self.market_adapter, "get_batch_daily_frames") and hasattr(self.market_adapter, "discover_nse_market_symbols"):
-                candidates: List[str] = []
-                seen_sym = set()
+            is_mkt_open = bool(self.market_calendar.evaluate_exchange("NSE").get("is_open"))
 
-                def _push(sym_list: List[str]):
-                    for raw_s in sym_list:
-                        s = str(raw_s or "").strip().upper().replace(".NS", "")
-                        if s and s != "MARKET" and s not in seen_sym:
-                            seen_sym.add(s)
-                            candidates.append(s)
+            # Vectorized multi-exchange batch scan across verified active NSE & BSE instruments
+            if hasattr(self.market_adapter, "get_batch_daily_frames"):
+                candidates: List[str] = []       # Canonical keys: NSE:RELIANCE, BSE:TCS, etc.
+                seen_keys = set()
+                meta_by_key: Dict[str, Dict[str, Any]] = {}
 
-                # 1. Live exchange-wide NSE movers (gainers, volume surges, losers across ALL caps)
-                _push(self.market_adapter.discover_nse_market_symbols(max_per_bucket=70))
-                # 2. Stocks actively mentioned in today's market news (all 2,600+ matched)
+                def _push(items: List[str], default_ex: str = "NSE"):
+                    for raw_s in items:
+                        txt = str(raw_s or "").strip().upper()
+                        if not txt or txt == "MARKET":
+                            continue
+                        if ":" in txt and txt.split(":", 1)[0] in ("NSE", "BSE"):
+                            ex, sym = txt.split(":", 1)
+                        elif txt.endswith(".BO"):
+                            ex, sym = "BSE", txt[:-3]
+                        else:
+                            ex, sym = default_ex, txt.removesuffix(".NS")
+                        key = f"{ex}:{sym}"
+                        if key in seen_keys:
+                            continue
+                        inst = unified.get(sym, exchange=ex) if unified else None
+                        if unified is not None and inst is None:
+                            continue
+                        if inst and not inst.is_eligible_for_scan:
+                            continue
+                        seen_keys.add(key)
+                        candidates.append(key)
+                        if inst:
+                            meta_by_key[key] = {
+                                "symbol": sym,
+                                "exchange": ex,
+                                "canonical_key": key,
+                                "name": inst.company_name,
+                                "sector": inst.sector,
+                                "is_new": inst.is_new,
+                            }
+                        else:
+                            base = meta_by_sym.get(sym, {"name": sym, "sector": SYMBOL_TO_SECTOR.get(sym, f"{ex} EQ"), "is_new": False})
+                            meta_by_key[key] = {**base, "symbol": sym, "exchange": ex, "canonical_key": key}
+
+                # 1. Optional screener discovery (auto-cooled-down for 15m if HTTP 401 occurs)
+                if hasattr(self.market_adapter, "discover_nse_market_symbols"):
+                    _push(self.market_adapter.discover_nse_market_symbols(max_per_bucket=70), default_ex="NSE")
+                # 2. Stocks mentioned in today's news
                 news_tickers: List[str] = []
                 for item in self.storage.get_recent_news(limit=40):
                     news_tickers.extend(item.get("tickers") or [])
-                _push(news_tickers)
-                # 3. Newly listed NSE IPOs + core benchmarks
-                _push([x["symbol"] for x in reg["recent_ipos"][:18]])
-                _push([x["symbol"] for x in CASH_UNIVERSE])
-                # 4. Rotating slice across ALL 2,600+ listed NSE stocks so every stock is periodically scanned
-                if len(all_eq) > 40:
-                    cur = int(getattr(self, "_universe_cursor", 0)) % len(all_eq)
+                _push(news_tickers, default_ex="NSE")
+                # 3. Newly listed NSE IPOs + curated cash benchmarks + active BSE verified equities
+                _push([x["symbol"] for x in reg.get("recent_ipos", [])[:18]], default_ex="NSE")
+                _push([x["symbol"] for x in CASH_UNIVERSE], default_ex="NSE")
+                if unified:
+                    bse_active = [inst.canonical_key for inst in unified.list_instruments(exchange="BSE", eligible_only=True)]
+                    _push(bse_active[:40])
+                # 4. Deterministic rotation across all eligible NSE/BSE instruments
+                pool_keys = [inst.canonical_key for inst in active_instruments] if active_instruments else [f"NSE:{s}" for s in all_eq]
+                if len(pool_keys) > 40:
+                    cur = int(getattr(self, "_universe_cursor", 0)) % len(pool_keys)
                     slice_size = 75
-                    rot = all_eq[cur : cur + slice_size]
+                    rot = pool_keys[cur : cur + slice_size]
                     if len(rot) < slice_size:
-                        rot = rot + all_eq[: slice_size - len(rot)]
-                    self._universe_cursor = (cur + slice_size) % len(all_eq)
+                        rot = rot + pool_keys[: slice_size - len(rot)]
+                    self._universe_cursor = (cur + slice_size) % len(pool_keys)
                     _push(rot)
 
-                batch_syms = candidates[:190]
-                frames = self.market_adapter.get_batch_daily_frames(batch_syms, period="1y")
+                batch_keys = candidates[:190]
+                if hasattr(self.market_adapter, "get_batch_daily_frames_with_meta"):
+                    batch_res = self.market_adapter.get_batch_daily_frames_with_meta(batch_keys, period="1y", default_exchange="NSE")
+                    frames = batch_res.get("frames") or {}
+                    qualities = batch_res.get("qualities") or {}
+                    failed_map = batch_res.get("failed") or {}
+                    scan_stats["provider"] = batch_res.get("provider", "yfinance")
+                    scan_stats["screener_status"] = batch_res.get("screener_status", "IDLE")
+                else:
+                    raw_frames = self.market_adapter.get_batch_daily_frames(
+                        [k.split(":", 1)[1] if k.startswith("NSE:") else k for k in batch_keys],
+                        period="1y",
+                    )
+                    frames = {
+                        (k if ":" in k else f"NSE:{k}"): v
+                        for k, v in (raw_frames or {}).items()
+                    }
+                    qualities = {}
+                    failed_map = {k: "Missing frame" for k in batch_keys if k not in frames}
+
                 news_set = {t.upper() for t in news_tickers}
                 phase_hits: List[Dict[str, Any]] = []
                 now_ist_dt = datetime.datetime.now(IST)
-                for sym in batch_syms:
-                    df_1d = frames.get(sym)
+                filtered_out = 0
+
+                for key in batch_keys:
+                    ex, sym = key.split(":", 1)
+                    scan_stats["by_exchange"][ex] = scan_stats["by_exchange"].get(ex, 0) + 1
+                    df_1d = frames.get(key)
                     if df_1d is None or df_1d.empty:
+                        if key not in failed_map:
+                            failed_map[key] = "Empty daily bars"
+                        scan_stats["freshness_counts"][FreshnessStatus.MISSING.value] += 1
                         continue
+
+                    q_meta = qualities.get(key) or assess_dataframe_quality(
+                        df_1d, symbol=sym, exchange=ex, timeframe="1d", provider=scan_stats["provider"], now_dt=now_ist_dt, is_market_open=is_mkt_open
+                    ).to_dict()
+                    fr = q_meta.get("freshness", FreshnessStatus.DELAYED.value)
+                    scan_stats["freshness_counts"][fr] = scan_stats["freshness_counts"].get(fr, 0) + 1
+                    if q_meta.get("validation_status") != "OK":
+                        failed_map[key] = q_meta.get("error") or "Invalid OHLCV"
+                        continue
+
                     ltp = float(df_1d["Close"].iloc[-1])
                     prev_close = float(df_1d["Close"].iloc[-2]) if len(df_1d) >= 2 else ltp
                     vol = float(df_1d["Volume"].iloc[-1])
                     avg_vol = float(df_1d["Volume"].tail(20).mean()) if len(df_1d) >= 2 else max(1.0, vol)
-                    # Filter illiquid micro-noise unless explicitly in news or core universe
                     if ltp <= 1.0 or (vol < 10_000 and sym not in news_set and sym not in SYMBOL_TO_SECTOR):
+                        filtered_out += 1
                         continue
                     q = {
                         "symbol": sym,
+                        "exchange": ex,
                         "ltp": round(ltp, 2),
                         "prev_close": round(prev_close, 2),
                         "day_open": round(float(df_1d["Open"].iloc[-1]), 2),
@@ -372,29 +491,53 @@ class MultiAgentOrchestrator:
                         "volume": int(vol),
                         "avg_vol_20d": int(avg_vol),
                         "volume_ratio_20d": round(vol / max(1.0, avg_vol), 2),
+                        "provider": q_meta.get("provider", scan_stats["provider"]),
+                        "source_timestamp": q_meta.get("source_timestamp"),
+                        "freshness": fr,
                     }
-                    meta = meta_by_sym.get(sym, {"symbol": sym, "name": sym, "sector": SYMBOL_TO_SECTOR.get(sym, "NSE EQ"), "is_new": False})
+                    meta = meta_by_key.get(key, {"symbol": sym, "exchange": ex, "canonical_key": key, "name": sym, "sector": SYMBOL_TO_SECTOR.get(sym, f"{ex} EQ"), "is_new": False})
                     row = self._score_to_scanner_row(meta, q, df_1d)
                     if row:
-                        ma_ph = evaluate_stock_ma_phase_signal(sym, df_1d, timeframe="1d", now_ist=now_ist_dt)
-                        ma = ma_ph["ma20_200"]
-                        ph = ma_ph["market_phase"]
-                        fb = ma_ph["fibonacci"]
-                        row["ma20"] = ma.get("ma20", 0.0)
-                        row["ma200"] = ma.get("ma200", 0.0)
-                        row["ma_posture_valid"] = bool(ma.get("posture_valid", False))
-                        row["ma_cross_status"] = ma.get("cross_status", "NONE")
-                        row["phase_now"] = ph.get("current_phase", "")
-                        row["phase_expected"] = ph.get("expected_change", "")
-                        row["phase_time_ist"] = ph.get("expected_time_ist", "")
-                        row["fib_nearest"] = f"{fb.get('nearest_level', '')} ₹{fb.get('nearest_price', '')}" if fb else ""
+                        if fr != FreshnessStatus.STALE.value:
+                            ma_ph = evaluate_stock_ma_phase_signal(sym, df_1d, timeframe="1d", now_ist=now_ist_dt)
+                            ma = ma_ph["ma20_200"]
+                            ph = ma_ph["market_phase"]
+                            fb = ma_ph["fibonacci"]
+                            row["ma20"] = ma.get("ma20", 0.0)
+                            row["ma200"] = ma.get("ma200", 0.0)
+                            row["ma_posture_valid"] = bool(ma.get("posture_valid", False))
+                            row["ma_cross_status"] = ma.get("cross_status", "NONE")
+                            row["phase_now"] = ph.get("current_phase", "")
+                            row["phase_expected"] = ph.get("expected_change", "")
+                            row["phase_time_ist"] = ph.get("expected_time_ist", "")
+                            row["fib_nearest"] = f"{fb.get('nearest_level', '')} ₹{fb.get('nearest_price', '')}" if fb else ""
+                            if ma.get("cross_alert_valid") or ph.get("should_alert"):
+                                sig = self._build_phase_signal_record(sym, ltp, row["pct_change"], ma_ph)
+                                phase_hits.append(sig)
+                        else:
+                            row["ma_cross_status"] = "STALE_BLOCKED"
                         rows.append(row)
 
-                        if ma.get("cross_alert_valid") or ph.get("should_alert"):
-                            sig = self._build_phase_signal_record(sym, ltp, row["pct_change"], ma_ph)
-                            phase_hits.append(sig)
                 rows.sort(key=lambda x: x["priority_score"], reverse=True)
                 rows = rows[:110]
+
+                unbatched = max(0, eligible_total - len(batch_keys))
+                fail_cnt = len(failed_map)
+                scan_stats.update({
+                    "instruments_available": available_total,
+                    "eligible": eligible_total,
+                    "attempted": len(batch_keys),
+                    "scanned": len(batch_keys),
+                    "populated": len(rows),
+                    "skipped": inactive_count + filtered_out + unbatched,
+                    "failed": fail_cnt,
+                    "scan_mode": "COMPLETE" if (len(batch_keys) >= eligible_total and fail_cnt == 0) else "PARTIAL_ROTATING",
+                    "coverage_note": (
+                        f"{'Complete' if (len(batch_keys) >= eligible_total and fail_cnt == 0) else 'Partial rotating'} scan: "
+                        f"{len(batch_keys)}/{eligible_total} eligible checked ({fail_cnt} failed) via {scan_stats['provider']} (delayed feed)."
+                    ),
+                })
+
                 if phase_hits:
                     phase_hits.sort(key=lambda x: (1 if x["ma_cross_valid"] else 0, 1 if x["phase_state"] == "TRIGGERED" else 0, abs(x["pct_change"])), reverse=True)
                     with self.lock:
@@ -417,13 +560,25 @@ class MultiAgentOrchestrator:
                         if r:
                             rows.append(r)
                 rows.sort(key=lambda x: x["priority_score"], reverse=True)
+                scan_stats.update({
+                    "instruments_available": len(CASH_UNIVERSE),
+                    "eligible": len(CASH_UNIVERSE),
+                    "attempted": len(CASH_UNIVERSE),
+                    "scanned": len(CASH_UNIVERSE),
+                    "populated": len(rows),
+                    "skipped": 0,
+                    "failed": max(0, len(CASH_UNIVERSE) - len(rows)),
+                    "scan_mode": "CORE_UNIVERSE",
+                })
 
             if not rows:
-                err_msg = "No live NSE quotes returned by yfinance (rate limit or market feed unavailable)."
+                err_msg = "No valid NSE/BSE quotes returned by market provider (rate limit, network error, or missing feed)."
         except Exception as exc:
             err_msg = str(exc)
 
         with self.lock:
+            self.scanner_stats = scan_stats
+            self.instrument_coverage = cov_summary
             if rows:
                 self.scanner_stocks = rows
                 self.scanner_updated_ist = now_ist_str()
@@ -431,13 +586,21 @@ class MultiAgentOrchestrator:
                 self.scanner_error = None
                 for r in rows:
                     self.latest_quotes[r["symbol"]] = r
-                self.adapters_health["yfinance"] = {"status": "OK", "last_ok_ist": self.scanner_updated_ist, "error": None}
+                self.adapters_health["yfinance"] = {
+                    "status": "OK",
+                    "last_ok_ist": self.scanner_updated_ist,
+                    "error": None,
+                    "screener_status": scan_stats.get("screener_status", "IDLE"),
+                    "provider": scan_stats.get("provider", "yfinance"),
+                    "is_realtime": False,
+                }
             else:
                 self.scanner_error = err_msg
                 self.adapters_health["yfinance"] = {
                     "status": "ERROR",
-                    "last_ok_ist": self.adapters_health["yfinance"]["last_ok_ist"],
+                    "last_ok_ist": self.adapters_health["yfinance"].get("last_ok_ist"),
                     "error": err_msg,
+                    "screener_status": scan_stats.get("screener_status", "ERROR"),
                 }
         return self.scanner_stocks
 
@@ -615,8 +778,9 @@ class MultiAgentOrchestrator:
                 hhmm = now_ist.strftime("%H:%M")
                 today = now_ist.strftime("%Y-%m-%d")
 
+                ex_cal = self.market_calendar.evaluate_exchange("NSE", now=now_ist)
                 # Pre-market 08:30 IST, Daily Top Intraday Picks 09:10 IST, & Post-market 15:35 IST runs
-                if hhmm == settings.trading.PLANNER_PREMARKET_IST and self.last_planner_slot != f"{today}_PRE":
+                if ex_cal["is_trading_day"] and hhmm == settings.trading.PLANNER_PREMARKET_IST and self.last_planner_slot != f"{today}_PRE":
                     self.last_planner_slot = f"{today}_PRE"
                     res = self.run_planner_tracked("PRE_MARKET_0830")
                     self.alerts.broadcast(
@@ -626,7 +790,7 @@ class MultiAgentOrchestrator:
                     )
 
                 if (
-                    now_ist.weekday() < 5
+                    ex_cal["is_trading_day"]
                     and "09:10" <= hhmm <= "09:14"
                     and self.last_daily_picks_date != today
                 ):
@@ -634,7 +798,7 @@ class MultiAgentOrchestrator:
                     self.refresh_cash_scanner(force=True)
                     self.send_daily_0910_alert()
 
-                if "15:35" <= hhmm <= "15:40" and self.last_planner_slot != f"{today}_POST":
+                if ex_cal["is_trading_day"] and "15:35" <= hhmm <= "15:40" and self.last_planner_slot != f"{today}_POST":
                     self.last_planner_slot = f"{today}_POST"
                     res = self.run_planner_tracked("POST_MARKET_1535")
                     self.alerts.broadcast(
@@ -773,8 +937,19 @@ class MultiAgentOrchestrator:
         enforce_time_rules: bool = False,
         set_active: bool = True,
         prefer_cache: bool = False,
+        exchange: Optional[str] = None,
+        block_stale_data: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        sym = symbol.replace(".NS", "").strip().upper() or "RELIANCE"
+        raw_in = str(symbol or "RELIANCE").strip().upper()
+        if raw_in.endswith(".BO"):
+            ex = exchange or "BSE"
+            sym = raw_in[:-3]
+        elif ":" in raw_in and raw_in.split(":", 1)[0] in ("NSE", "BSE"):
+            ex, sym = raw_in.split(":", 1)
+        else:
+            ex = str(exchange or "NSE").upper().strip()
+            sym = raw_in.removesuffix(".NS") or "RELIANCE"
+
         tf = "1d" if timeframe == "1d" else ("15m" if timeframe == "15m" else "5m")
         if set_active:
             self.active_symbol = sym
@@ -783,39 +958,56 @@ class MultiAgentOrchestrator:
         if prefer_cache:
             with self.lock:
                 cached = self.analysis_cache.get(sym)
-                if cached and cached.get("timeframe") == tf and (time.time() - float(cached.get("_cached_ts", 0))) < 75.0:
+                if cached and cached.get("timeframe") == tf and cached.get("exchange", "NSE") == ex and (time.time() - float(cached.get("_cached_ts", 0))) < 75.0:
                     if set_active:
                         self.latest_analysis = cached
                     return cached
 
         if set_active:
             for ag in ("technical_agent", "pattern_agent", "smc_agent", "risk_agent", "confluence_agent"):
-                self._set_agent_state(ag, "RUNNING", summary=f"Analyzing {sym} ({tf})...")
+                self._set_agent_state(ag, "RUNNING", summary=f"Analyzing {ex}:{sym} ({tf})...")
 
         try:
-            df_5m = self.market_adapter.get_ohlcv(sym, interval="5m", period="5d")
-            df_15m = self.market_adapter.get_ohlcv(sym, interval="15m", period="15d")
-            df_1d = self.market_adapter.get_ohlcv(sym, interval="1d", period="1y") if tf == "1d" else None
+            cal_open = bool(self.market_calendar.evaluate_exchange(ex).get("is_open"))
+            strict_freshness = bool(block_stale_data if block_stale_data is not None else (enforce_time_rules or (cal_open and tf in ("5m", "15m"))))
+
+            if hasattr(self.market_adapter, "get_ohlcv_with_meta"):
+                r5 = self.market_adapter.get_ohlcv_with_meta(sym, interval="5m", period="5d", exchange=ex, allow_stale_cache=False, is_market_open=cal_open)
+                r15 = self.market_adapter.get_ohlcv_with_meta(sym, interval="15m", period="15d", exchange=ex, allow_stale_cache=False, is_market_open=cal_open)
+                r1d = self.market_adapter.get_ohlcv_with_meta(sym, interval="1d", period="1y", exchange=ex, allow_stale_cache=False, is_market_open=cal_open) if tf == "1d" else None
+                df_5m, df_15m, df_1d = r5["df"], r15["df"], (r1d["df"] if r1d else None)
+                chart_meta = r1d["quality"] if (tf == "1d" and r1d and not df_1d.empty) else (r15["quality"] if (tf == "15m" and not df_15m.empty) else r5["quality"])
+            else:
+                df_5m = self.market_adapter.get_ohlcv(sym, interval="5m", period="5d")
+                df_15m = self.market_adapter.get_ohlcv(sym, interval="15m", period="15d")
+                df_1d = self.market_adapter.get_ohlcv(sym, interval="1d", period="1y") if tf == "1d" else None
+                chart_df_tmp = df_1d if (tf == "1d" and df_1d is not None and not df_1d.empty) else (df_15m if (tf == "15m" and not df_15m.empty) else df_5m)
+                chart_meta = assess_dataframe_quality(
+                    chart_df_tmp, symbol=sym, exchange=ex, timeframe=tf, provider="market_adapter", is_market_open=cal_open
+                ).to_dict()
+
             if tf == "1d" and df_1d is not None and not df_1d.empty:
                 chart_df = df_1d
             else:
                 chart_df = df_15m if (tf == "15m" and not df_15m.empty) else df_5m
 
-            if chart_df is None or chart_df.empty:
-                msg = f"No live or cached intraday bars returned for {sym}.NS"
+            if chart_df is None or chart_df.empty or chart_meta.get("validation_status") != "OK":
+                msg = chart_meta.get("error") or f"No valid {tf} bars returned for {ex}:{sym}"
                 for ag in ("technical_agent", "pattern_agent", "smc_agent", "risk_agent", "confluence_agent"):
                     self._set_agent_state(ag, "ERROR", summary=msg, error=msg)
                 self.adapters_health["yfinance"] = {
                     "status": "ERROR",
-                    "last_ok_ist": self.adapters_health["yfinance"]["last_ok_ist"],
+                    "last_ok_ist": self.adapters_health["yfinance"].get("last_ok_ist"),
                     "error": msg,
                 }
                 return {
                     "symbol": sym,
+                    "exchange": ex,
                     "timeframe": tf,
                     "updated_ist": now_ist_str(),
+                    "data_quality": chart_meta,
                     "error": msg,
-                    "decision": {},
+                    "decision": {"signal_active": False, "veto_reasons": [chart_meta.get("validation_status", "MISSING")]},
                     "confidence": 0,
                     "summary": msg,
                     "reasons": [msg],
@@ -827,9 +1019,42 @@ class MultiAgentOrchestrator:
                     "swings": [],
                 }
 
-            self.adapters_health["yfinance"] = {"status": "OK", "last_ok_ist": now_ist_str(), "error": None}
+            if strict_freshness and chart_meta.get("freshness") == FreshnessStatus.STALE.value:
+                msg = (
+                    f"Blocked strategy evaluation for {ex}:{sym} ({tf}): data is STALE "
+                    f"({chart_meta.get('age_seconds')}s old; last bar {chart_meta.get('source_timestamp')})."
+                )
+                for ag in ("risk_agent", "confluence_agent"):
+                    self._set_agent_state(ag, "IDLE", confidence=0, summary=msg, error=None)
+                return {
+                    "symbol": sym,
+                    "exchange": ex,
+                    "timeframe": tf,
+                    "updated_ist": now_ist_str(),
+                    "data_quality": chart_meta,
+                    "error": msg,
+                    "decision": {"signal_active": False, "veto_reasons": ["STALE_MARKET_DATA"]},
+                    "confidence": 0,
+                    "summary": msg,
+                    "reasons": [msg],
+                    "candles": [],
+                    "indicators": {},
+                    "series": {},
+                    "smc_zones": [],
+                    "patterns": [],
+                    "swings": [],
+                }
+
+            self.adapters_health["yfinance"] = {
+                "status": "OK",
+                "last_ok_ist": now_ist_str(),
+                "error": None,
+                "provider": chart_meta.get("provider", "yfinance"),
+                "is_realtime": False,
+            }
             stats = self.storage.get_strategy_stats()
             disabled = {s["strategy"] for s in stats if not s["enabled"]}
+            sb_map = {s["strategy"]: s for s in stats}
             daily = self._compute_real_daily_risk()
 
             conf_res = self.confluence_agent.evaluate(
@@ -840,6 +1065,11 @@ class MultiAgentOrchestrator:
                 daily_pnl_inr=daily["daily_realized_pnl_inr"],
                 disabled_strategies=disabled,
                 enforce_time_rules=enforce_time_rules,
+                exchange=ex,
+                timeframe=tf,
+                provider=chart_meta.get("provider", "yfinance"),
+                is_market_open=cal_open,
+                scoreboard_by_strategy=sb_map,
             )
 
             candles_out = []
@@ -880,6 +1110,60 @@ class MultiAgentOrchestrator:
                 pats_adj.append(p_copy)
 
             d = conf_res.data
+            # Reconcile open historical signals without mutating original entry/SL/target values
+            self.reconcile_open_signals(sym, chart_df, d, exchange=ex)
+
+            rl_shadow_res: Dict[str, Any] = {
+                "shadow_only": True,
+                "manual_only": True,
+                "order_executed": False,
+                "selected_action": "NO_TRADE",
+                "explanation": "RL shadow applies only to validated 5m/15m intraday cash bars.",
+            }
+            validation_res: Dict[str, Any] = {}
+            if tf in ("5m", "15m"):
+                try:
+                    p_acct = self.paper_engine.get_account_summary()
+                    validation_res = self.shadow_validator.evaluate_and_record_signal(
+                        df=chart_df,
+                        symbol=sym,
+                        exchange=ex,
+                        timeframe=tf,
+                        provider=chart_meta.get("provider", "yfinance"),
+                        is_market_open=cal_open,
+                        news_items=self.storage.get_recent_news(limit=25),
+                        capital_inr=p_acct["equity_inr"],
+                        daily_pnl_inr=p_acct["daily_realized_pnl_inr"],
+                        trades_today=p_acct["trades_today"],
+                        consecutive_losses=p_acct["consecutive_losses"],
+                        enforce_time_rules=enforce_time_rules,
+                    )
+                    rl_shadow_res = validation_res.get("rl_output") or rl_shadow_res
+                    p_step = self.paper_engine.process_market_bars(sym, chart_df, exchange=ex)
+                    for note_evt in p_step.get("notifications") or []:
+                        self.alerts.broadcast(
+                            note_evt["message"],
+                            symbol=note_evt.get("symbol", sym),
+                            title=note_evt.get("title", "DHANVIX Paper Trade"),
+                            category=note_evt.get("category", "PAPER_EVENT"),
+                            priority=note_evt.get("priority", "default"),
+                            dedup_key=note_evt.get("dedup_key"),
+                        )
+                    sel_setup = validation_res.get("selected_setup")
+                    if sel_setup and validation_res.get("decision") in ("LONG", "SHORT") and not validation_res.get("duplicate_skipped"):
+                        p_res = self.paper_engine.submit_simulated_entry(
+                            sel_setup,
+                            signal_id=validation_res.get("signal_id") or "",
+                            rl_model_version=validation_res.get("rl_model_version", "NONE_UNAPPROVED"),
+                            observation_dict=(sel_setup.get("rl_observation") or None),
+                            is_market_open=cal_open,
+                            enforce_time_rules=enforce_time_rules,
+                        )
+                        validation_res["paper_submission"] = p_res
+                except Exception as exc:
+                    logger.warning(f"Live shadow/paper evaluation skipped for {ex}:{sym}: {exc}")
+                    rl_shadow_res["explanation"] = f"RL shadow skipped: {exc}"
+
             scores = d.get("agent_scores", {})
             self._set_agent_state("technical_agent", "IDLE", confidence=scores.get("technical", 50), summary=f"{sym} VWAP ₹{tf_metrics.get('vwap', 0)} · RSI {tf_metrics.get('rsi', 0)}")
             self._set_agent_state("pattern_agent", "IDLE", confidence=pat_chart.confidence, summary=pat_chart.summary)
@@ -893,28 +1177,38 @@ class MultiAgentOrchestrator:
                 self.latest_quotes[sym]["ltp"] = float(tf_metrics["ltp"])
 
             if d.get("signal_active"):
-                recent_sigs = self.storage.get_signals_journal(limit=5)
+                recent_sigs = self.storage.get_signals_journal(limit=100)
                 already = any(
-                    s["symbol"] == sym and s["status"] == "OPEN" and s["direction"] == d["direction"]
+                    s["symbol"] == sym
+                    and s.get("exchange", "NSE") == ex
+                    and s["status"] == "OPEN"
+                    and s["direction"] == d["direction"]
+                    and s["strategy"] == d["strategy"]
                     for s in recent_sigs
                 )
                 if not already:
-                    self.storage.save_signal(d)
+                    sig_payload = {**d, "confidence": conf_res.confidence, "reasons": conf_res.reasons}
+                    self.storage.save_signal(sig_payload)
                     self.alerts.broadcast(
-                        f"{d['direction']} {sym} ({d['strategy']}) | Entry ₹{d['entry']} SL ₹{d['sl']} T1 ₹{d['t1']} T2 ₹{d['t2']} | R:R 1:{d['rr']}",
+                        f"{d['direction']} {ex}:{sym} ({d['strategy']} v{d.get('strategy_version', '1.0.0')}) | "
+                        f"Entry ₹{d['entry']} SL ₹{d['sl']} T1 ₹{d['t1']} T2 ₹{d['t2']} | R:R 1:{d['rr']}",
                         symbol=sym,
                     )
 
             analysis_bundle = {
                 "symbol": sym,
+                "exchange": ex,
                 "timeframe": tf,
                 "updated_ist": now_ist_str(),
+                "data_quality": chart_meta,
                 "error": None,
                 "decision": d,
                 "confidence": conf_res.confidence,
                 "summary": conf_res.summary,
                 "reasons": conf_res.reasons + aiml_res.reasons[:1],
                 "aiml": aiml_res.data,
+                "rl_shadow": rl_shadow_res,
+                "validation": validation_res,
                 "fibonacci": tf_metrics.get("fibonacci", {}),
                 "ma20_200": tf_metrics.get("ma20_200", {}),
                 "market_phase": tf_metrics.get("market_phase", {}),
@@ -994,6 +1288,79 @@ class MultiAgentOrchestrator:
         self.broadcast_state()
         return {"ok": True, "telegram_live_enabled": enabled}
 
+    def reconcile_open_signals(
+        self,
+        symbol: str,
+        chart_df,
+        current_decision: Dict[str, Any],
+        exchange: str = "NSE",
+    ) -> List[Dict[str, Any]]:
+        """
+        Check OPEN signals in signals_journal against newly arrived market bars:
+        closes T1 hits, SL breaches, or condition-break INVALIDATED setups without
+        modifying original entry/SL/target/signal_timestamp fields.
+        """
+        if chart_df is None or chart_df.empty:
+            return []
+        ltp = float(chart_df["Close"].iloc[-1])
+        hi = float(chart_df["High"].iloc[-1])
+        lo = float(chart_df["Low"].iloc[-1])
+        ex = str(exchange or "NSE").upper()
+        sym = str(symbol or "").upper()
+        new_dir = current_decision.get("trade_decision") or current_decision.get("direction")
+
+        last_bar_ts = chart_df.index[-1]
+        try:
+            last_bar_epoch = pd.Timestamp(last_bar_ts).timestamp()
+        except Exception:
+            last_bar_epoch = None
+
+        closed_updates: List[Dict[str, Any]] = []
+        open_sigs = [
+            s
+            for s in self.storage.get_signals_journal(limit=100)
+            if s["status"] == "OPEN" and s["symbol"] == sym and s.get("exchange", "NSE") == ex
+        ]
+        for s in open_sigs:
+            entry = float(s["entry_price"])
+            sl = float(s["stop_loss"])
+            t1 = float(s["target_1"])
+            qty = max(1, int(s["qty_shares"] or 1))
+            risk_sh = max(0.01, abs(entry - sl))
+            is_long = str(s["direction"]).upper() == "LONG"
+
+            same_birth_bar = False
+            if last_bar_epoch is not None and s.get("data_timestamp"):
+                try:
+                    same_birth_bar = last_bar_epoch <= pd.Timestamp(s["data_timestamp"]).timestamp()
+                except Exception:
+                    same_birth_bar = False
+
+            status = None
+            exit_px = ltp
+            note = ""
+            if is_long:
+                if not same_birth_bar and lo <= sl:
+                    status, exit_px, note = "STOP_LOSS", sl, "Stop-loss breached on latest bar."
+                elif not same_birth_bar and hi >= t1:
+                    status, exit_px, note = "WIN_T1", t1, "Target 1 reached."
+                elif not same_birth_bar and current_decision.get("signal_active") and new_dir == "SHORT":
+                    status, exit_px, note = "INVALIDATED", ltp, "Direction flipped bearish; setup invalidated."
+            else:
+                if not same_birth_bar and hi >= sl:
+                    status, exit_px, note = "STOP_LOSS", sl, "Stop-loss breached on latest bar."
+                elif not same_birth_bar and lo <= t1:
+                    status, exit_px, note = "WIN_T1", t1, "Target 1 reached."
+                elif not same_birth_bar and current_decision.get("signal_active") and new_dir == "LONG":
+                    status, exit_px, note = "INVALIDATED", ltp, "Direction flipped bullish; setup invalidated."
+
+            if status:
+                gross_pnl = ((exit_px - entry) if is_long else (entry - exit_px)) * qty
+                realized_r = round(((exit_px - entry) if is_long else (entry - exit_px)) / risk_sh, 2)
+                self.storage.close_signal(s["id"], status, round(exit_px, 2), realized_r, round(gross_pnl, 2), outcome_note=note)
+                closed_updates.append({"id": s["id"], "status": status, "exit_price": round(exit_px, 2), "realized_r": realized_r, "note": note})
+        return closed_updates
+
     def _compute_real_daily_risk(self) -> Dict[str, Any]:
         prof = self.get_user_capital_profile()
         cap = float(prof["capital_inr"])
@@ -1039,30 +1406,43 @@ class MultiAgentOrchestrator:
             "live_orders_enabled": settings.trading.ALLOW_LIVE_ORDERS,
         }
 
-    def _compute_risk_banner(self, daily_stats: Dict[str, Any], active_decision: Dict[str, Any]) -> Dict[str, Any]:
-        now_dt = datetime.datetime.now(IST)
-        hhmm = now_dt.strftime("%H:%M")
-        force_exit_alert = hhmm >= settings.trading.FORCE_EXIT_ALERT_TIME and hhmm <= "15:29"
-        opening_block = "09:15" <= hhmm < settings.trading.MARKET_OPEN_BLOCK_END
-        late_block = settings.trading.NO_NEW_ENTRY_AFTER <= hhmm <= "15:30"
-        market_open = "09:15" <= hhmm <= "15:30"
-
-        if daily_stats.get("daily_locked"):
-            window_status = "DAILY_LOSS_LOCKED"
-        elif force_exit_alert:
-            window_status = "FORCE_EXIT_1510"
-        elif opening_block:
-            window_status = "OPENING_5M_BLOCK"
-        elif late_block:
-            window_status = "POST_1445_BLOCK"
-        elif market_open:
-            window_status = "ACTIVE_INTRADAY"
-        else:
-            window_status = "MARKET_CLOSED"
+    def _compute_risk_banner(
+        self,
+        daily_stats: Dict[str, Any],
+        active_decision: Dict[str, Any],
+        now_ist: Optional[datetime.datetime] = None,
+        market_status: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        ms = market_status or self.market_calendar.get_market_status(
+            now=now_ist,
+            daily_locked=bool(daily_stats.get("daily_locked", False)),
+            latest_data_ist=self.scanner_updated_ist,
+        )
+        sess = ms.get("session") or {}
+        window_status = str(sess.get("window_status") or "MARKET_CLOSED")
+        market_open = bool(ms.get("is_open"))
+        opening_block = window_status == "OPENING_5M_BLOCK"
+        late_block = window_status in ("POST_1445_BLOCK", "FORCE_EXIT_1510")
+        force_exit_alert = window_status == "FORCE_EXIT_1510"
 
         return {
             "window_status": window_status,
-            "hhmm_ist": hhmm,
+            "market_status": ms.get("status"),
+            "status_label": ms.get("status_label"),
+            "exchange": ms.get("exchange"),
+            "date": ms.get("date"),
+            "day": ms.get("day"),
+            "timezone": ms.get("timezone"),
+            "calculated_at": ms.get("calculated_at"),
+            "calendar_verified": ms.get("calendar_verified", False),
+            "error": ms.get("error"),
+            "holiday_name": ms.get("holiday_name"),
+            "special_session_name": ms.get("special_session_name"),
+            "exchanges": ms.get("exchanges"),
+            "session": sess,
+            "next_open": ms.get("next_open"),
+            "data_freshness": ms.get("data_freshness"),
+            "hhmm_ist": ms.get("hhmm"),
             "market_open": market_open,
             "opening_block": opening_block,
             "late_block": late_block,
@@ -1113,8 +1493,8 @@ class MultiAgentOrchestrator:
         if not force and not prof["telegram_live_enabled"]:
             return {"ok": False, "skipped": True, "reason": "Telegram auto-pulse paused"}
         dt = now_ist or datetime.datetime.now(IST)
-        hhmm = dt.strftime("%H:%M")
-        market_open = dt.weekday() < 5 and ("09:15" <= hhmm <= "15:30")
+        cal_st = self.market_calendar.evaluate_exchange("NSE", now=dt)
+        market_open = bool(cal_st.get("is_open"))
         now_ts = time.time()
         due_interval = (now_ts - self.last_tg_pulse_ts) >= float(settings.trading.TELEGRAM_PULSE_SECONDS)
         if not force and (not market_open or not due_interval):
@@ -1164,13 +1544,14 @@ class MultiAgentOrchestrator:
     def monitor_active_picks_for_termination(self, now_ist: Optional[datetime.datetime] = None) -> List[str]:
         """Monitors today's tracked picks for SL breach, 09:15 gap invalidation, +1R/T1 hits, & 15:10 exit."""
         dt = now_ist or datetime.datetime.now(IST)
-        today_str = dt.strftime("%Y-%m-%d")
-        hhmm = dt.strftime("%H:%M")
+        cal_st = self.market_calendar.evaluate_exchange("NSE", now=dt)
+        today_str = cal_st["date"]
+        hhmm = cal_st["hhmm"]
         picks = self.storage.get_monitored_picks(today_str)
         alerts_sent: List[str] = []
 
-        # 15:10 IST Hard Exit Guard across all active picks
-        if settings.trading.FORCE_EXIT_ALERT_TIME <= hhmm <= "15:29":
+        # 15:10 IST Hard Exit Guard across all active picks on live trading sessions
+        if cal_st["is_open"] and cal_st["session"]["window_status"] == "FORCE_EXIT_1510":
             active = [p for p in picks if p["status"] == "ACTIVE" and "TIME_EXIT_1510" not in p["notified_events"]]
             if active:
                 syms = ", ".join(p["symbol"] for p in active)
@@ -1410,7 +1791,8 @@ class MultiAgentOrchestrator:
                 urgent_reason = "SL_BREACH"
 
             # 2. 15:10 IST Forced Intraday Exit
-            if dt.weekday() < 5 and settings.trading.FORCE_EXIT_ALERT_TIME <= hhmm <= "15:29":
+            cal_held = self.market_calendar.evaluate_exchange("NSE", now=dt)
+            if cal_held["is_open"] and cal_held["session"]["window_status"] == "FORCE_EXIT_1510":
                 threats.append(f"15:10 IST square-off exit window ({hhmm} IST)")
                 urgent_reason = urgent_reason or "TIME_EXIT_1510"
 
@@ -1627,6 +2009,8 @@ class MultiAgentOrchestrator:
             scanner = list(self.scanner_stocks)
             scanner_updated = self.scanner_updated_ist
             scanner_err = self.scanner_error
+            scanner_stats = dict(self.scanner_stats)
+            instrument_cov = dict(self.instrument_coverage)
             quotes_snapshot = dict(self.latest_quotes)
             agent_status_list = list(self.agent_status.values())
             adapters_health = {k: dict(v) for k, v in self.adapters_health.items()}
@@ -1640,6 +2024,10 @@ class MultiAgentOrchestrator:
             wl["items"] = self.planner_agent.verify_gap_validity(wl["items"], quotes_by_symbol=quotes_snapshot)
 
         daily_risk = self._compute_real_daily_risk()
+        market_status = self.market_calendar.get_market_status(
+            daily_locked=bool(daily_risk.get("daily_locked", False)),
+            latest_data_ist=scanner_updated,
+        )
         daily_picks = self.assistant.build_affordable_rally_picks(
             scanner,
             capital_inr=daily_risk["capital_inr"],
@@ -1691,6 +2079,8 @@ class MultiAgentOrchestrator:
             "segment": "NSE CASH SEGMENT ONLY (NO F&O)",
             "decision_support_only": True,
             "updated_ist": now_ist_str(),
+            "data_freshness": market_status.get("data_freshness"),
+            "market_status": market_status,
             "universe": CASH_UNIVERSE,
             "active_symbol": self.active_symbol,
             "active_timeframe": self.active_timeframe,
@@ -1700,6 +2090,8 @@ class MultiAgentOrchestrator:
                 "upcoming": [s for s in scanner if s.get("is_upcoming") or (s["vol_surge"] >= 1.15 and s["upside_pct"] >= 1.0)][:9],
                 "updated_ist": scanner_updated,
                 "error": scanner_err,
+                "scan_stats": scanner_stats,
+                "coverage": instrument_cov,
             },
             "topology_3d": topology_3d,
             "trending_picks": trending_picks,
@@ -1714,12 +2106,19 @@ class MultiAgentOrchestrator:
             "agent_accuracy": self.backtest_agent.compute_per_agent_accuracy(),
             "journal": journal,
             "daily_risk": daily_risk,
-            "risk_banner": self._compute_risk_banner(daily_risk, decision),
+            "risk_banner": self._compute_risk_banner(daily_risk, decision, market_status=market_status),
             "agent_status": agent_status_list,
             "agents_directory": agents_directory,
             "adapters_health": adapters_health,
             "agent_logs": self.storage.get_agent_logs(limit=60),
             "alerts": self.storage.get_alerts(limit=25),
+            "rl_research": {
+                "active_model": self.storage.get_active_rl_model(),
+                "recent_shadow_decisions": self.storage.get_rl_experiences(limit=15, mode="SHADOW"),
+            },
+            "validation": self.get_validation_state(),
+            "strategy_catalogue": get_strategy_catalogue_summary(scoreboard),
+            "system_health": build_system_health(self.storage, orchestrator=self, alerts=self.alerts),
         }
 
     def build_agents_directory(
@@ -1902,3 +2301,147 @@ class MultiAgentOrchestrator:
         for q in dead:
             if q in self.sse_clients:
                 self.sse_clients.remove(q)
+
+    # ═══════════════ WORK 07: LIVE SHADOW & PAPER VALIDATION ORCHESTRATION ═══════════════
+    def get_validation_state(self) -> Dict[str, Any]:
+        return {
+            "live_shadow": {
+                "recent_signals": self.storage.get_shadow_signals(limit=35),
+                "scoreboard": self.shadow_validator.compute_shadow_scoreboard(limit=500),
+            },
+            "paper_trading": {
+                "account": self.paper_engine.get_account_summary(),
+                "active_positions": self.storage.get_paper_positions(
+                    limit=30, statuses=["PENDING", "OPEN", "PARTIALLY_CLOSED"],
+                ),
+                "recent_positions": self.storage.get_paper_positions(limit=40),
+                "recent_events": self.storage.get_paper_position_events(limit=40),
+                "scoreboard": self.paper_engine.compute_paper_scoreboard(limit=500),
+            },
+            "actual_positions_count": len(self.storage.get_active_user_positions()),
+            "strict_isolation": "ACTUAL user_positions remain completely isolated from LIVE_SHADOW and PAPER_ACCOUNT simulations.",
+        }
+
+    def run_live_validation_cycle(
+        self,
+        symbols: Optional[List[str]] = None,
+        exchange: str = "NSE",
+        timeframe: str = "5m",
+        enforce_time_rules: bool = True,
+    ) -> Dict[str, Any]:
+        """Run one cloud-compatible live shadow & paper-trading evaluation cycle across target cash equities."""
+        target_syms = list(symbols or [])
+        if not target_syms:
+            wl = self.storage.get_latest_watchlist().get("items") or []
+            target_syms = [self.active_symbol] + [str(w.get("symbol")) for w in wl[:3] if w.get("symbol")]
+            target_syms = list(dict.fromkeys([s.upper() for s in target_syms if s]))[:4]
+
+        cal = self.market_calendar.evaluate_exchange(exchange)
+        cal_open = bool(cal.get("is_open"))
+        idx_df = None
+        try:
+            idx_res = self.market_adapter.get_historical_data("^NSEI", interval=timeframe, period="5d")
+            if idx_res is not None and not idx_res.empty:
+                idx_df = idx_res
+        except Exception:
+            pass
+
+        signals_recorded = 0
+        paper_submitted = 0
+        transitions = 0
+        for sym in target_syms:
+            df_res = self.market_adapter.get_historical_data_with_meta(
+                sym, interval=timeframe, period="5d", exchange=exchange,
+            )
+            chart_df = df_res.get("df")
+            prov = df_res.get("provider", "yfinance")
+            p_acct = self.paper_engine.get_account_summary()
+            out = self.shadow_validator.evaluate_and_record_signal(
+                df=chart_df,
+                symbol=sym,
+                exchange=exchange,
+                timeframe=timeframe,
+                provider=prov,
+                is_market_open=cal_open,
+                news_items=self.storage.get_recent_news(limit=25),
+                index_df=idx_df,
+                capital_inr=p_acct["equity_inr"],
+                daily_pnl_inr=p_acct["daily_realized_pnl_inr"],
+                trades_today=p_acct["trades_today"],
+                consecutive_losses=p_acct["consecutive_losses"],
+                enforce_time_rules=enforce_time_rules,
+            )
+            if out.get("signal_id") and not out.get("duplicate_skipped"):
+                signals_recorded += 1
+                if out.get("decision") in ("LONG", "SHORT"):
+                    sel = out["selected_setup"]
+                    self.alerts.broadcast(
+                        f"SHADOW {out['decision']} {exchange}:{sym} ({out['strategy_id']}) @ ₹{sel.get('entry_price')} SL ₹{sel.get('stop_loss')} | Freshness {out.get('data_freshness')} [VALIDATION ONLY]",
+                        symbol=sym,
+                        title="DHANVIX Live Shadow Signal",
+                        category="SHADOW_SIGNAL",
+                        dedup_key=f"shadow_sig_{sym}_{out['strategy_id']}_{out.get('data_timestamp')}",
+                    )
+                    p_sub = self.paper_engine.submit_simulated_entry(
+                        sel,
+                        signal_id=out["signal_id"],
+                        rl_model_version=out.get("rl_model_version", "NONE_UNAPPROVED"),
+                        observation_dict=(sel.get("rl_observation") or None),
+                        is_market_open=cal_open,
+                        enforce_time_rules=enforce_time_rules,
+                    )
+                    if p_sub.get("accepted"):
+                        paper_submitted += 1
+            if chart_df is not None and not chart_df.empty:
+                step = self.paper_engine.process_market_bars(sym, chart_df, exchange=exchange)
+                transitions += len(step.get("transitions") or [])
+                for note_evt in step.get("notifications") or []:
+                    self.alerts.broadcast(
+                        note_evt["message"],
+                        symbol=note_evt.get("symbol", sym),
+                        title=note_evt.get("title", "DHANVIX Paper Trade"),
+                        category=note_evt.get("category", "PAPER_EVENT"),
+                        priority=note_evt.get("priority", "default"),
+                        dedup_key=note_evt.get("dedup_key"),
+                    )
+        return {
+            "symbols_checked": target_syms,
+            "signals_recorded": signals_recorded,
+            "paper_submitted": paper_submitted,
+            "paper_transitions": transitions,
+        }
+
+    def monitor_validation_positions(self, timeframe: str = "5m") -> Dict[str, Any]:
+        """Reconcile all pending shadow signals & active paper positions without touching user_positions."""
+        pending_sh = self.storage.get_shadow_signals(limit=50, evaluation_status="PENDING")
+        active_pp = self.storage.get_paper_positions(
+            limit=50, statuses=["PENDING", "OPEN", "PARTIALLY_CLOSED"],
+        )
+        pairs = {
+            (r["symbol"], r.get("exchange", "NSE"))
+            for r in (pending_sh + active_pp)
+            if r.get("symbol")
+        }
+        sh_closed = 0
+        pp_transitions = 0
+        for sym, ex in sorted(pairs):
+            df_res = self.market_adapter.get_historical_data_with_meta(
+                sym, interval=timeframe, period="5d", exchange=ex,
+            )
+            chart_df = df_res.get("df")
+            if chart_df is None or chart_df.empty:
+                continue
+            sh_res = self.shadow_validator.reconcile_shadow_signals(sym, chart_df, exchange=ex)
+            sh_closed += len(sh_res)
+            pp_res = self.paper_engine.process_market_bars(sym, chart_df, exchange=ex)
+            pp_transitions += len(pp_res.get("transitions") or [])
+            for note_evt in pp_res.get("notifications") or []:
+                self.alerts.broadcast(
+                    note_evt["message"],
+                    symbol=note_evt.get("symbol", sym),
+                    title=note_evt.get("title", "DHANVIX Paper Trade"),
+                    category=note_evt.get("category", "PAPER_EVENT"),
+                    priority=note_evt.get("priority", "default"),
+                    dedup_key=note_evt.get("dedup_key"),
+                )
+        return {"pairs_checked": len(pairs), "shadow_resolved": sh_closed, "paper_transitions": pp_transitions}
