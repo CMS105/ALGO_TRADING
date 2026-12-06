@@ -4,7 +4,7 @@
  * Top-Pick Setup Detail Sheet, 3-Step First-Visit Onboarding Modal, and Safe Error Boundary.
  */
 
-import { esc, fmtINR, fmtCompactINR, buildPlainEnglishWhy, JARGON_GLOSSARY } from "/js/branding.js";
+import { esc, fmtINR, fmtCompactINR, buildPlainEnglishWhy, JARGON_GLOSSARY, DHANVIX_FULL_LOGO } from "/js/branding.js";
 
 export function showToast(message, tone = "gold") {
   const stack = document.getElementById("dx-toast-stack");
@@ -152,8 +152,13 @@ export function maybeShowOnboarding(store) {
   const renderStep = () => {
     if (step === 1) {
       body.innerHTML = `
-        <div class="dx-ob-step">STEP 1 OF 3 · WHAT DHANVIX IS &amp; ISN'T</div>
-        <h2>Institutional Decision Support — Not Auto-Trading</h2>
+        <div style="display:flex;align-items:center;gap:14px;margin-bottom:10px;">
+          ${DHANVIX_FULL_LOGO}
+          <div>
+            <div class="dx-ob-step">STEP 1 OF 3 · WHAT DHANVIX IS &amp; ISN'T</div>
+            <h2 style="margin:4px 0 0;">Institutional Decision Support — Not Auto-Trading</h2>
+          </div>
+        </div>
         <p class="dx-ob-copy">
           DHANVIX BY CMS analyzes live NSE Cash Equities (no F&amp;O) across news, chart structure, moving averages, and risk rules.
         </p>

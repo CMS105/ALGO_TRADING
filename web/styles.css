@@ -100,7 +100,26 @@ code {
   color: var(--text-primary);
   min-width: 0;
 }
-.dx-bull-logo { flex-shrink: 0; display: block; }
+.dx-bull-logo {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: block;
+  object-fit: cover;
+  background: #050406;
+  border: 1px solid var(--border-gold);
+  border-radius: 4px;
+}
+.dx-full-logo {
+  width: 96px;
+  height: 96px;
+  display: block;
+  object-fit: cover;
+  background: #050406;
+  border: 1px solid var(--border-gold);
+  border-radius: 6px;
+  margin-bottom: var(--sp-2);
+}
 .dx-brand-text { display: flex; flex-direction: column; min-width: 0; }
 .dx-brand-name {
   font-size: var(--fs-md);
@@ -576,11 +595,11 @@ html[data-mode="pro"] .dx-info-btn { display: none; }
   .dx-header { padding: 6px 10px; gap: 6px; }
   .dx-hdr-left, .dx-hdr-right { gap: 6px; }
   .dx-hamburger { width: 38px; height: 38px; }
-  .dx-bull-logo { width: 26px; height: 26px; }
-  .dx-brand-name { font-size: 12.5px; letter-spacing: 0.03em; }
+  .dx-bull-logo { width: 28px; height: 28px; }
+  .dx-brand-name { font-size: 12px; letter-spacing: 0.02em; }
   #hdr-mode-chip { display: none; }
-  #hdr-market-chip { font-size: 10px; padding: 3px 7px; }
-  .dx-clock { font-size: 10.5px; }
+  #hdr-market-chip { font-size: 9.5px; padding: 3px 6px; white-space: nowrap; }
+  .dx-clock { font-size: 10px; }
 }
 
 /* ═══════════════ TABLET & DESKTOP SCALING (768px -> 1024px -> 1200px+) ═══════════════ */

@@ -6,23 +6,10 @@
 
 export const APP_VERSION = "2.5.0-dhanvix";
 
-/** Inline bespoke SVG DHANVIX Golden Bull Emblem matching official #050406 / #E38B18 / #FCE38E palette */
-export const DHANVIX_BULL_SVG = `
-<svg viewBox="0 0 40 40" width="32" height="32" fill="none" aria-hidden="true" class="dx-bull-logo">
-  <defs>
-    <linearGradient id="dxGoldGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#A55B11"/>
-      <stop offset="45%" stop-color="#E38B18"/>
-      <stop offset="80%" stop-color="#F7BD41"/>
-      <stop offset="100%" stop-color="#FCE38E"/>
-    </linearGradient>
-  </defs>
-  <rect x="1.5" y="1.5" width="37" height="37" rx="9" fill="#110906" stroke="url(#dxGoldGrad)" stroke-width="1.6"/>
-  <path d="M9 14C9.5 10.2 13 8 15.5 8.5C13.5 10.6 13.6 13 15.2 14.5L20 13.4L24.8 14.5C26.4 13 26.5 10.6 24.5 8.5C27 8 30.5 10.2 31 14C29.4 15.6 27.8 16.5 26 17L24.5 25L20 31.5L15.5 25L14 17C12.2 16.5 10.6 15.6 9 14Z" fill="url(#dxGoldGrad)"/>
-  <path d="M16.3 20.2L18.6 21.3L16.7 22.4Z" fill="#050406"/>
-  <path d="M23.7 20.2L21.4 21.3L23.3 22.4Z" fill="#050406"/>
-  <path d="M17.5 27.2H22.5" stroke="#050406" stroke-width="1.5" stroke-linecap="round"/>
-</svg>`;
+/** Official DHANVIX BY CMS Golden Bull Logo assets (cropped header/drawer emblem + full brand mark) */
+export const DHANVIX_BULL_SVG = `<img src="/assets/dhanvix-emblem.png?v=dhanvix28" alt="DHANVIX BY CMS Bull Logo" class="dx-bull-logo" width="36" height="36" decoding="async" />`;
+
+export const DHANVIX_FULL_LOGO = `<img src="/assets/dhanvix-logo.png?v=dhanvix28" alt="DHANVIX by CMS Official Logo" class="dx-full-logo" width="96" height="96" decoding="async" />`;
 
 export function esc(str) {
   return String(str ?? "")
