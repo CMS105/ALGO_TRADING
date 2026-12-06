@@ -8,7 +8,7 @@
 import { DHANVIX_BULL_SVG, APP_VERSION, esc, getDynamicAgentCount } from "/js/branding.js";
 import { store } from "/js/store.js";
 import { DhanvixRouter, NAV_GROUPS } from "/js/router.js";
-import { initTooltips, maybeShowOnboarding, showToast } from "/js/ui.js";
+import { initTooltips, maybeShowOnboarding, showToast, initInteractiveShine } from "/js/ui.js";
 
 function renderNavMenus(router) {
   const navEl = document.getElementById("dx-drawer-nav");
@@ -281,6 +281,7 @@ function boot() {
   setInterval(tickClock, 1000);
 
   initTooltips();
+  initInteractiveShine();
   initFloatingAiSheet();
   store.subscribe(updateChromeFromStore);
   updateChromeFromStore();

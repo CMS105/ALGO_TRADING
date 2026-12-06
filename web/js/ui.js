@@ -236,6 +236,44 @@ export function maybeShowOnboarding(store) {
   renderStep();
 }
 
+/** Subtle magnetic tilt, haptic feedback & sharp gold burst animation on interactive controls */
+export function initInteractiveShine() {
+  document.addEventListener("pointermove", (e) => {
+    const btn = e.target.closest?.(".dx-btn-gold");
+    if (!btn || e.pointerType !== "mouse") return;
+    const r = btn.getBoundingClientRect();
+    const dx = Math.max(-3, Math.min(3, ((e.clientX - r.left) / Math.max(1, r.width) - 0.5) * 6));
+    const dy = Math.max(-2, Math.min(2, ((e.clientY - r.top) / Math.max(1, r.height) - 0.5) * 4));
+    btn.style.setProperty("--dx-mx", `${dx.toFixed(1)}px`);
+    btn.style.setProperty("--dx-my", `${dy.toFixed(1)}px`);
+  });
+
+  document.addEventListener("pointerout", (e) => {
+    const btn = e.target.closest?.(".dx-btn-gold");
+    if (btn) {
+      btn.style.removeProperty("--dx-mx");
+      btn.style.removeProperty("--dx-my");
+    }
+  });
+
+  document.addEventListener("click", (e) => {
+    const interactive = e.target.closest?.(".dx-btn-gold, .dx-btn-outline, .dx-pill, .dx-ai-fab, .dx-mode-badge");
+    if (!interactive || interactive.disabled) return;
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      try { navigator.vibrate(8); } catch (_) {}
+    }
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+    if (typeof e.clientX === "number" && typeof e.clientY === "number" && (e.clientX || e.clientY)) {
+      const fx = document.createElement("span");
+      fx.className = "dx-tap-burst";
+      fx.style.left = `${e.clientX}px`;
+      fx.style.top = `${e.clientY}px`;
+      document.body.appendChild(fx);
+      setTimeout(() => fx.remove(), 380);
+    }
+  });
+}
+
 /** Global Error Boundary wrapper for any view render function */
 export function safeRenderWidget(mountEl, renderFn) {
   if (!mountEl) return;
