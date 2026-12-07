@@ -90,14 +90,16 @@ def _channel_state_from_logs(
     if not recent_logs:
         return "CONFIGURED"
     latest = recent_logs[0]
+    d_st = str(latest.get("delivery_status") or "").upper()
     if latest.get("delivered"):
-        d_st = str(latest.get("delivery_status") or "").upper()
         if d_st in ("DELIVERED", "READ", "SENT"):
             return "OPERATIONAL" if d_st in ("DELIVERED", "READ") else "CONNECTED"
         return "CONNECTED"
+    if d_st in ("RATE_LIMITED", "COOLDOWN"):
+        return "RATE_LIMITED"
     note_low = str(latest.get("status_note") or "").lower()
-    if "blocked" in note_low or "not configured" in note_low:
-        return "CONFIGURED"
+    if d_st in ("DISABLED", "CONFIG_MISSING", "BLOCKED") or "blocked" in note_low or "not configured" in note_low:
+        return "DISABLED" if d_st == "DISABLED" else "CONFIGURED"
     return "FAILED"
 
 
@@ -137,7 +139,14 @@ class NtfyPushAdapter(AlertAdapter):
                 self.storage.log_alert("NTFY", symbol, text, False, note, category=category, priority=priority, delivery_status="DISABLED")
             return {"ok": True, "delivered": False, "blocked": True, "channel": "NTFY", "delivery_status": "DISABLED", "note": note}
 
-        topic = (self.cfg.NTFY_TOPIC or "").strip().lstrip("/")
+        server = (self.cfg.NTFY_SERVER or "https://ntfy.sh").rstrip("/")
+        raw_topic = (self.cfg.NTFY_TOPIC or "").strip()
+        if raw_topic.startswith(("http://", "https://")):
+            if raw_topic.startswith(server + "/"):
+                raw_topic = raw_topic[len(server) + 1 :]
+            else:
+                raw_topic = raw_topic.rstrip("/").rsplit("/", 1)[-1]
+        topic = raw_topic.strip("/")
         if not topic:
             note = "ntfy topic not configured (NTFY_TOPIC); logged locally."
             if self.storage:
@@ -157,7 +166,6 @@ class NtfyPushAdapter(AlertAdapter):
                 self.storage.log_alert("NTFY", symbol, text, False, note, dedup_key=dkey, category=category, priority=priority, delivery_status="COOLDOWN")
             return {"ok": False, "delivered": False, "channel": "NTFY", "delivery_status": "COOLDOWN", "note": note}
 
-        server = (self.cfg.NTFY_SERVER or "https://ntfy.sh").rstrip("/")
         url = f"{server}/{topic}"
         headers = {
             "Title": _ascii_header(title, 120),
@@ -176,7 +184,7 @@ class NtfyPushAdapter(AlertAdapter):
                 ttl = int(getattr(self.cfg, "ALERT_DEDUP_TTL_SECONDS", 900) or 900)
                 if ttl > 0:
                     self._mem_dedup[dkey] = time.time() + ttl
-                note = f"Pushed to ntfy ({topic})"
+                note = "Pushed to ntfy channel"
                 d_stat = "DELIVERED"
             elif resp.status_code == 429:
                 try:
@@ -190,12 +198,16 @@ class NtfyPushAdapter(AlertAdapter):
             else:
                 snippet = (resp.text or "").strip().replace("\n", " ")[:80]
                 note = f"ntfy HTTP {resp.status_code}: {snippet}" if snippet else f"ntfy HTTP {resp.status_code}"
+                if topic:
+                    note = note.replace(topic, "<redacted>")
                 d_stat = "FAILED"
             if self.storage:
                 self.storage.log_alert("NTFY", symbol, text, ok, note, dedup_key=dkey, category=category, priority=priority, delivery_status=d_stat)
             return {"ok": ok, "delivered": ok, "channel": "NTFY", "delivery_status": d_stat, "note": note}
         except Exception as exc:
             note = f"ntfy error: {exc}"
+            if topic:
+                note = note.replace(topic, "<redacted>")
             logger.warning(note)
             if self.storage:
                 self.storage.log_alert("NTFY", symbol, text, False, note, dedup_key=dkey, category=category, priority=priority, delivery_status="FAILED")
@@ -674,10 +686,20 @@ class AlertDispatcher:
         tg_state = _channel_state_from_logs(enabled=tg_enabled, configured=tg_cfg, recent_logs=tg_logs)
         wa_state = _channel_state_from_logs(enabled=wa_enabled, configured=wa_cfg, recent_logs=wa_logs)
 
+        raw_topic = (self.cfg.NTFY_TOPIC or "").strip().lstrip("/")
+        masked_topic = None
+        if raw_topic:
+            masked_topic = f"{raw_topic[:3]}***{raw_topic[-2:]}" if len(raw_topic) > 6 else "***"
+        ntfy_note = None
+        if ntfy_state in ("FAILED", "RATE_LIMITED") and ntfy_logs:
+            raw_note = str(ntfy_logs[0].get("status_note") or "").strip()
+            ntfy_note = raw_note.replace(raw_topic, "<redacted>")[:120] if raw_topic else raw_note[:120]
+
         return {
             "ntfy_configured": ntfy_cfg,
-            "ntfy_topic": (self.cfg.NTFY_TOPIC or "").strip() or None,
+            "ntfy_topic_masked": masked_topic,
             "ntfy_status": ntfy_state,
+            "ntfy_last_note": ntfy_note,
             "telegram_configured": tg_cfg,
             "telegram_recipients": len(tg_ids),
             "telegram_status": tg_state,

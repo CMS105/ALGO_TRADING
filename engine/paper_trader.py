@@ -1,7 +1,9 @@
 """
-engine/paper_trader.py — Paper-Trading Manager (Default Mode — Decision-Support Only).
-Simulates NSE Cash-Segment equity trades with realistic brokerage/STT/stamp/GST,
-tracks daily trade count & daily P&L cap lock, and runs 1R breakeven + 1.5x ATR trailing rules.
+engine/paper_trader.py — Preserved Legacy Paper-Trading Manager (Superseded by core/paper_trading.py).
+
+NOTE: Retained strictly for backwards-compatibility with legacy call sites. All Work 07
+isolated 1X simulated paper-trading workflows, lifecycle transitions, cost accounting, and RL
+feedback logging are implemented in `core.paper_trading.PaperTradingEngine`.
 """
 
 import datetime

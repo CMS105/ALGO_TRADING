@@ -492,10 +492,12 @@ export function mountProChart(mountEl, store) {
   let ro = null;
 
   const indicators = [
-    { key: "ma200", label: "MA 20 / 200", color: "#E38B18", on: true },
+    { key: "ma200", label: "SMA 20 / 50 / 200", color: "#E38B18", on: true },
+    { key: "ema50", label: "EMA 50", color: "#F7BD41", on: true },
     { key: "fib", label: "Fibonacci 0.618", color: "#FCE38E", on: true },
     { key: "vwap", label: "VWAP & EMA 9/21", color: "#A55B11", on: true },
     { key: "rsiVol", label: "RSI(14) + Volume", color: "#E38B18", on: true },
+    { key: "macd", label: "MACD (12,26,9)", color: "#FCE38E", on: true },
     { key: "smc", label: "SMC Zones (OB/FVG)", color: "#16A36A", on: true },
     { key: "patterns", label: "Candlestick Patterns", color: "#16A36A", on: true },
     { key: "pivots", label: "ORB / PDH / PDL", color: "#E05252", on: true },
@@ -524,10 +526,12 @@ export function mountProChart(mountEl, store) {
     const ma = a.ma20_200 || ind.ma20_200 || {};
     const fib = a.fibonacci || ind.fibonacci || {};
     const vals = {
-      ma200: ma.available ? `${ma.ma20}/${ma.ma200} (${ma.posture_valid ? "Valid" : "Steep"})` : `MA20 ₹${ind.ma20 || "—"}`,
+      ma200: ma.available ? `${ma.ma20}/${ind.sma50 || "—"}/${ma.ma200} (${ma.posture_valid ? "Valid" : "Steep"})` : `SMA20 ₹${ind.ma20 || "—"}${ind.sma50 ? ` · SMA50 ₹${ind.sma50}` : ""}`,
+      ema50: ind.ema50 ? `₹${ind.ema50}` : "—",
       fib: fib.levels ? `GP ₹${fib.golden_pocket?.[0]}–${fib.golden_pocket?.[1]}` : "Auto Swing",
       vwap: ind.vwap ? `₹${ind.vwap}` : "—",
       rsiVol: ind.rsi ? `RSI ${ind.rsi}` : "—",
+      macd: ind.macd != null ? `${ind.macd} / ${ind.macd_signal ?? "—"}` : "—",
       smc: `${(a.smc_zones || []).length} Zones`,
       patterns: `${(a.patterns || []).length} Found`,
       pivots: ind.orb_high ? `${ind.orb_low}–${ind.orb_high}` : "—",
@@ -810,7 +814,8 @@ export function mountTechnical(mountEl, store) {
           <div class="dx-canvas-box sm"><canvas id="dx-tech-spark"></canvas></div>
           <div class="dx-stat-grid">
             <div class="dx-stat"><span class="dx-k">VWAP ${infoTip("VWAP")}</span><strong>${ind.vwap ? fmtINR(ind.vwap) : "—"}</strong></div>
-            <div class="dx-stat"><span class="dx-k">RSI(14)</span><strong>${ind.rsi ?? "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">EMA 9 / 21 / 50</span><strong>${ind.ema9 ? `₹${ind.ema9} / ₹${ind.ema21} / ₹${ind.ema50 ?? "—"}` : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">RSI(14) · MACD</span><strong>${ind.rsi ?? "—"} · ${ind.macd != null ? `${ind.macd} (H ${ind.macd_hist ?? "—"})` : "—"}</strong></div>
             <div class="dx-stat"><span class="dx-k">ATR(14) ${infoTip("ATR")}</span><strong>${ind.atr ? fmtINR(ind.atr) : "—"}</strong></div>
             <div class="dx-stat"><span class="dx-k">RelVol ${infoTip("RelVol")}</span><strong>${ind.rel_volume ?? "—"}x</strong></div>
             <div class="dx-stat"><span class="dx-k">15m ORB ${infoTip("ORB")}</span><strong>${ind.orb_high ? `${fmtINR(ind.orb_low)}–${fmtINR(ind.orb_high)}` : "—"}</strong></div>

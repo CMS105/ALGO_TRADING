@@ -453,11 +453,13 @@ class AssistantStorage:
             ):
                 if col_name not in cols_alerts:
                     self.conn.execute(f"ALTER TABLE alert_history ADD COLUMN {col_name} {ddl_suffix}")
-            for mig_ver in ("2026_12_w05_base_schema", "2026_12_w05_cloud_jobs_alerts", "2026_12_w07_shadow_paper_validation"):
+            for mig_ver in ("2026_12_w05_base_schema", "2026_12_w05_cloud_jobs_alerts", "2026_12_w07_shadow_paper_validation", "2026_12_p2_cleanup_legacy_stats"):
                 self.conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations (version, applied_ist) VALUES (?, ?)",
                     (mig_ver, now_ist_str()),
                 )
+            # Clean pre-Work-02 mixed-timeframe backtest rows that poison live scoreboards
+            self.conn.execute("DELETE FROM strategy_stats WHERE timeframe_desc LIKE '%Hybrid 1h+5m%'")
             self.conn.commit()
 
     def upsert_news(self, items: List[Dict[str, Any]]) -> int:
@@ -2131,3 +2133,64 @@ class AssistantStorage:
                 (account_id, int(limit)),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def purge_legacy_strategy_stats(self) -> int:
+        """Remove pre-Work-02 mixed-timeframe ('Hybrid 1h+5m') rows from strategy_stats."""
+        with self.lock:
+            cur = self.conn.execute(
+                "DELETE FROM strategy_stats WHERE timeframe_desc LIKE '%Hybrid 1h+5m%'"
+            )
+            self.conn.commit()
+            return int(cur.rowcount or 0)
+
+    def prune_operational_history(
+        self,
+        agent_logs_days: int = 14,
+        agent_logs_max_rows: int = 15_000,
+        candles_days: int = 120,
+        alerts_days: int = 30,
+        vacuum: bool = False,
+    ) -> Dict[str, int]:
+        """Bound high-growth operational tables safely across both SQLite and PostgreSQL."""
+        now_dt = datetime.datetime.now(IST)
+        logs_cutoff = (now_dt - datetime.timedelta(days=max(1, int(agent_logs_days)))).strftime("%Y-%m-%d")
+        alerts_cutoff = (now_dt - datetime.timedelta(days=max(1, int(alerts_days)))).strftime("%Y-%m-%d")
+        candles_cutoff_ep = int((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=max(1, int(candles_days)))).timestamp())
+
+        with self.lock:
+            c1 = self.conn.execute(
+                "DELETE FROM agent_logs WHERE substr(created_ist, 1, 10) < ?",
+                (logs_cutoff,),
+            )
+            deleted_logs = int(c1.rowcount or 0)
+            if int(agent_logs_max_rows) > 0:
+                c1b = self.conn.execute(
+                    "DELETE FROM agent_logs WHERE id NOT IN (SELECT id FROM agent_logs ORDER BY id DESC LIMIT ?)",
+                    (int(agent_logs_max_rows),),
+                )
+                deleted_logs += int(c1b.rowcount or 0)
+
+            c2 = self.conn.execute(
+                "DELETE FROM candles_cache WHERE ts_epoch < ?",
+                (candles_cutoff_ep,),
+            )
+            deleted_candles = int(c2.rowcount or 0)
+
+            c3 = self.conn.execute(
+                "DELETE FROM alert_history WHERE substr(created_ist, 1, 10) < ?",
+                (alerts_cutoff,),
+            )
+            deleted_alerts = int(c3.rowcount or 0)
+            self.conn.commit()
+
+            if vacuum and not self.is_postgres:
+                try:
+                    self.conn.execute("VACUUM")
+                except Exception:
+                    pass
+
+        return {
+            "agent_logs_deleted": deleted_logs,
+            "candles_cache_deleted": deleted_candles,
+            "alert_history_deleted": deleted_alerts,
+        }

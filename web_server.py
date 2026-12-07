@@ -8,6 +8,7 @@ Run locally or on Render (render.yaml):
 """
 
 import asyncio
+import hmac
 import json
 import mimetypes
 import os
@@ -16,7 +17,7 @@ from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import uvicorn
@@ -68,6 +69,32 @@ app = FastAPI(
     description="NSE Cash-Segment Intraday Assistant (NO F&O in main flow, Paper Mode default)",
     lifespan=lifespan,
 )
+
+
+_PROTECTED_POST_PREFIXES = (
+    "/api/capital",
+    "/api/alerts/",
+    "/api/backtest/",
+    "/api/planner/",
+    "/api/news/",
+    "/api/paper/",
+    "/api/validation/",
+    "/api/assistant/push-daily",
+)
+
+
+@app.middleware("http")
+async def _enforce_optional_api_auth(request: Request, call_next):
+    expected = (os.getenv("DHANVIX_API_TOKEN") or os.getenv("API_AUTH_TOKEN") or getattr(settings, "API_AUTH_TOKEN", "") or "").strip()
+    path = request.url.path or "/"
+    if expected and request.method.upper() == "POST" and any(path.startswith(p) for p in _PROTECTED_POST_PREFIXES):
+        auth_hdr = (request.headers.get("Authorization") or "").strip()
+        bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+        x_key = (request.headers.get("X-API-Key") or "").strip()
+        supplied = bearer or x_key
+        if not supplied or not hmac.compare_digest(supplied, expected):
+            return JSONResponse({"ok": False, "detail": "Unauthorized: missing or invalid API token"}, status_code=401)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -139,6 +166,7 @@ def healthz():
         "database": sys_h["database"],
         "worker": sys_h["worker"],
         "scheduler": sys_h["scheduler"],
+        "rl_worker": sys_h["rl_worker"],
         "channels": sys_h["channels"],
         "market_status": {
             "exchange": ms["exchange"],

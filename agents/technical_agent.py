@@ -146,6 +146,7 @@ def analyze_timeframe(df: pd.DataFrame, timeframe: str = "5m") -> Dict[str, Any]
     ema9 = _ema(close, 9)
     ema21 = _ema(close, 21)
     ema50 = _ema(close, 50)
+    sma50 = close.rolling(50, min_periods=50).mean()
     rsi = _rsi(close, 14)
     atr = _atr(df, 14)
 
@@ -210,6 +211,7 @@ def analyze_timeframe(df: pd.DataFrame, timeframe: str = "5m") -> Dict[str, Any]
         "ema9": round(float(ema9.iloc[-1]), 2),
         "ema21": round(float(ema21.iloc[-1]), 2),
         "ema50": round(float(ema50.iloc[-1]), 2),
+        "sma50": round(float(sma50.dropna().iloc[-1]), 2) if not sma50.dropna().empty else 0.0,
         "ma20": ma20_200.get("ma20", 0.0),
         "ma200": ma20_200.get("ma200", 0.0),
         "rsi": round(float(rsi.iloc[-1]), 2),
@@ -239,9 +241,13 @@ def analyze_timeframe(df: pd.DataFrame, timeframe: str = "5m") -> Dict[str, Any]
             "ema9": [round(float(x), 2) for x in ema9.values],
             "ema21": [round(float(x), 2) for x in ema21.values],
             "ema50": [round(float(x), 2) for x in ema50.values],
+            "sma50": [round(float(x), 2) if pd.notna(x) else None for x in sma50.values],
             "ma20": ma20_200.get("series_ma20", []),
             "ma200": ma20_200.get("series_ma200", []),
             "rsi": [round(float(x), 1) for x in rsi.values],
+            "macd": [round(float(x), 3) for x in macd_line.values],
+            "macd_signal": [round(float(x), 3) for x in macd_sig.values],
+            "macd_hist": [round(float(x), 3) for x in macd_hist.values],
             "bb_upper": [round(float(x), 2) for x in bb_upper.values],
             "bb_lower": [round(float(x), 2) for x in bb_lower.values],
             "supertrend": [round(float(x), 2) for x in st_val.values],

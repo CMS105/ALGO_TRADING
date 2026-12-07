@@ -234,6 +234,7 @@ export function drawIntradayStockChart(canvas, analysis, toggles = {}, hoverIdx 
     analysis,
     {
       vwap: toggles.vwap ?? true,
+      ema50: toggles.ema50 ?? true,
       ma200: toggles.ma200 ?? true,
       fib: toggles.fib ?? true,
       bbst: toggles.bbst ?? false,
@@ -242,6 +243,7 @@ export function drawIntradayStockChart(canvas, analysis, toggles = {}, hoverIdx 
       patterns: toggles.patterns ?? true,
       vp: toggles.vp ?? true,
       rsiVol: toggles.rsiVol ?? true,
+      macd: toggles.macd ?? false,
     },
     { count: (analysis?.candles || []).length || 120, offsetRight: 0 },
     hoverIdx
@@ -273,10 +275,14 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
   const padR = 88;
   const padT = 26;
   const padB = 26;
-  const showSub = enabled.rsiVol !== false;
+  const showRsiVol = enabled.rsiVol !== false;
+  const showMacd = enabled.macd === true;
+  const showSub = showRsiVol || showMacd;
   const gapPane = showSub ? 14 : 0;
   const availH = Math.max(120, h - padT - padB);
-  const subH = showSub ? Math.max(66, Math.floor(availH * 0.24)) : 0;
+  const subH = showSub
+    ? (showRsiVol && showMacd ? Math.max(96, Math.floor(availH * 0.32)) : Math.max(66, Math.floor(availH * 0.24)))
+    : 0;
   const mainH = Math.max(90, availH - subH - gapPane);
   const mainBot = padT + mainH;
   const subTop = mainBot + gapPane;
@@ -293,7 +299,15 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
   const ind = analysis.indicators || {};
   const ser = analysis.series || {};
   if (enabled.ma200 !== false) {
-    [...(ser.ma20 || []).slice(start, end), ...(ser.ma200 || []).slice(start, end)].forEach((v) => {
+    [...(ser.ma20 || []).slice(start, end), ...(ser.sma50 || []).slice(start, end), ...(ser.ma200 || []).slice(start, end)].forEach((v) => {
+      if (v != null && v > 0) {
+        minP = Math.min(minP, v);
+        maxP = Math.max(maxP, v);
+      }
+    });
+  }
+  if (enabled.ema50 !== false) {
+    (ser.ema50 || []).slice(start, end).forEach((v) => {
       if (v != null && v > 0) {
         minP = Math.min(minP, v);
         maxP = Math.max(maxP, v);
@@ -434,11 +448,12 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
     drawLvl(ind.orb_low, col.champagne, "ORB-L");
   }
 
-  const drawSliceLine = (fullArr, strokeCol, width = 1.6) => {
+  const drawSliceLine = (fullArr, strokeCol, width = 1.6, dash = []) => {
     if (!fullArr?.length) return;
     const sub = fullArr.slice(start, end);
     ctx.strokeStyle = strokeCol;
     ctx.lineWidth = width;
+    if (dash.length) ctx.setLineDash(dash);
     ctx.beginPath();
     let started = false;
     sub.forEach((v, i) => {
@@ -448,6 +463,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
       if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
     });
     if (started) ctx.stroke();
+    if (dash.length) ctx.setLineDash([]);
     ctx.lineWidth = 1;
   };
 
@@ -456,6 +472,9 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
     drawSliceLine(ser.ema9, col.champagne, 1.3);
     drawSliceLine(ser.ema21, col.neutral, 1.2);
   }
+  if (enabled.ema50 !== false) {
+    drawSliceLine(ser.ema50, "#F7BD41", 1.7);
+  }
   if (enabled.bbst) {
     drawSliceLine(ser.bb_upper, col.neutral, 1.0);
     drawSliceLine(ser.bb_lower, col.neutral, 1.0);
@@ -463,6 +482,7 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
   }
   if (enabled.ma200 !== false) {
     drawSliceLine(ser.ma20, col.gold, 1.9);
+    drawSliceLine(ser.sma50, col.bronze, 1.5, [4, 3]);
     drawSliceLine(ser.ma200, col.platinum, 2.1);
   }
 
@@ -491,24 +511,29 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
   }
   ctx.restore();
 
-  // Entry / SL / T1 Lines
+  // Entry / SL / T1 / T2 Lines
   const dec = analysis.decision;
   if (dec?.entry) {
-    const drawTradeLvl = (price, cHex, lbl) => {
+    const drawTradeLvl = (price, cHex, lbl, dash = []) => {
       if (!price || price < minP || price > maxP) return;
       const y = toY(price);
       ctx.strokeStyle = cHex;
       ctx.lineWidth = 1.2;
+      if (dash.length) ctx.setLineDash(dash);
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(plotRight, y);
       ctx.stroke();
+      if (dash.length) ctx.setLineDash([]);
       ctx.fillStyle = cHex;
       ctx.fillText(`${lbl} ₹${price}`, padL + 8, y - 4);
     };
     drawTradeLvl(dec.entry, col.gold, "ENTRY");
     drawTradeLvl(dec.sl, col.down, "SL");
     drawTradeLvl(dec.t1, col.up, "T1");
+    if (dec.t2 && Number(dec.t2) !== Number(dec.t1)) {
+      drawTradeLvl(dec.t2, col.up, "T2", [4, 4]);
+    }
   }
 
   // Live Last Price Pill on Right Price Axis (Metallic Gold CTA tag)
@@ -522,56 +547,123 @@ export function drawProInteractiveChart(canvas, analysis, enabled = {}, viewport
     ctx.fillText(`₹${lastC.close.toFixed(2)}`, plotRight + 7, ly + 4);
   }
 
-  // Lower Volume + RSI Sub-Pane
+  // Lower Sub-Pane(s): Volume + RSI(14) and/or MACD(12,26,9)
   if (showSub) {
-    ctx.strokeStyle = col.grid;
-    ctx.beginPath();
-    ctx.moveTo(padL, subTop);
-    ctx.lineTo(plotRight, subTop);
-    ctx.stroke();
+    const paneGap = (showRsiVol && showMacd) ? 8 : 0;
+    const rsiH = showRsiVol ? (showMacd ? Math.floor((subH - paneGap) * 0.52) : subH) : 0;
+    const macdTop = showRsiVol ? (subTop + rsiH + paneGap) : subTop;
+    const macdH = showMacd ? Math.max(24, subBot - macdTop) : 0;
 
-    const maxVol = Math.max(1, ...candles.map((c) => Number(c.volume || 0)));
-    candles.forEach((c, i) => {
-      const x = toX(i);
-      const vh = (Number(c.volume || 0) / maxVol) * (subH * 0.72);
-      ctx.fillStyle = c.close >= c.open ? "rgba(22, 163, 106, 0.30)" : "rgba(224, 82, 82, 0.30)";
-      ctx.fillRect(x - bodyW / 2, subBot - vh, bodyW, Math.max(1, vh));
-    });
-
-    const rsiSlice = (ser.rsi || []).slice(start, end);
-    const toRsiY = (rVal) => subTop + 4 + ((100 - Math.max(0, Math.min(100, rVal))) / 100) * (subH - 8);
-    [70, 30].forEach((lvl) => {
-      const ry = toRsiY(lvl);
-      ctx.strokeStyle = lvl === 70 ? "rgba(224, 82, 82, 0.36)" : "rgba(22, 163, 106, 0.36)";
-      ctx.setLineDash([3, 3]);
+    if (showRsiVol) {
+      const rsiBot = subTop + rsiH;
+      ctx.strokeStyle = col.grid;
       ctx.beginPath();
-      ctx.moveTo(padL, ry);
-      ctx.lineTo(plotRight, ry);
+      ctx.moveTo(padL, subTop);
+      ctx.lineTo(plotRight, subTop);
+      ctx.stroke();
+
+      const maxVol = Math.max(1, ...candles.map((c) => Number(c.volume || 0)));
+      candles.forEach((c, i) => {
+        const x = toX(i);
+        const vh = (Number(c.volume || 0) / maxVol) * (rsiH * 0.72);
+        ctx.fillStyle = c.close >= c.open ? "rgba(22, 163, 106, 0.30)" : "rgba(224, 82, 82, 0.30)";
+        ctx.fillRect(x - bodyW / 2, rsiBot - vh, bodyW, Math.max(1, vh));
+      });
+
+      const rsiSlice = (ser.rsi || []).slice(start, end);
+      const toRsiY = (rVal) => subTop + 4 + ((100 - Math.max(0, Math.min(100, rVal))) / 100) * (rsiH - 8);
+      [70, 30].forEach((lvl) => {
+        const ry = toRsiY(lvl);
+        ctx.strokeStyle = lvl === 70 ? "rgba(224, 82, 82, 0.36)" : "rgba(22, 163, 106, 0.36)";
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(padL, ry);
+        ctx.lineTo(plotRight, ry);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      });
+
+      if (rsiSlice.length) {
+        ctx.strokeStyle = col.gold;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        let started = false;
+        rsiSlice.forEach((v, i) => {
+          if (v == null || Number.isNaN(Number(v))) return;
+          const x = toX(i);
+          const y = toRsiY(Number(v));
+          if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+        });
+        if (started) ctx.stroke();
+        ctx.lineWidth = 1;
+        const lastRsi = rsiSlice[rsiSlice.length - 1];
+        ctx.fillStyle = col.gold;
+        ctx.font = "bold 10.5px 'JetBrains Mono', monospace";
+        ctx.fillText(`RSI ${lastRsi ?? "—"}`, plotRight + 8, subTop + rsiH * 0.56);
+      }
+      ctx.fillStyle = col.neutral;
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillText("VOL + RSI(14)", padL + 6, subTop + 12);
+    }
+
+    if (showMacd) {
+      ctx.strokeStyle = col.grid;
+      ctx.beginPath();
+      ctx.moveTo(padL, macdTop);
+      ctx.lineTo(plotRight, macdTop);
+      ctx.stroke();
+
+      const mLine = (ser.macd || []).slice(start, end);
+      const mSig = (ser.macd_signal || []).slice(start, end);
+      const mHist = (ser.macd_hist || []).slice(start, end);
+      const vals = [...mLine, ...mSig, ...mHist].map((v) => Number(v)).filter((v) => Number.isFinite(v));
+      const maxAbs = Math.max(0.05, ...vals.map((v) => Math.abs(v)));
+      const zeroY = macdTop + macdH * 0.5;
+      const toMacdY = (v) => zeroY - (v / maxAbs) * Math.max(8, macdH * 0.42);
+
+      ctx.strokeStyle = col.grid;
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(padL, zeroY);
+      ctx.lineTo(plotRight, zeroY);
       ctx.stroke();
       ctx.setLineDash([]);
-    });
 
-    if (rsiSlice.length) {
-      ctx.strokeStyle = col.gold;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      let started = false;
-      rsiSlice.forEach((v, i) => {
-        if (v == null || Number.isNaN(Number(v))) return;
+      mHist.forEach((v, i) => {
+        if (v == null || !Number.isFinite(Number(v))) return;
+        const n = Number(v);
         const x = toX(i);
-        const y = toRsiY(Number(v));
-        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+        const y = toMacdY(n);
+        ctx.fillStyle = n >= 0 ? "rgba(22, 163, 106, 0.45)" : "rgba(224, 82, 82, 0.45)";
+        ctx.fillRect(x - bodyW / 2, Math.min(y, zeroY), bodyW, Math.max(1, Math.abs(y - zeroY)));
       });
-      if (started) ctx.stroke();
-      ctx.lineWidth = 1;
-      const lastRsi = rsiSlice[rsiSlice.length - 1];
-      ctx.fillStyle = col.gold;
+
+      const drawSubCurve = (arr, color) => {
+        if (!arr.length) return;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        let started = false;
+        arr.forEach((v, i) => {
+          if (v == null || !Number.isFinite(Number(v))) return;
+          const x = toX(i);
+          const y = toMacdY(Number(v));
+          if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+        });
+        if (started) ctx.stroke();
+        ctx.lineWidth = 1;
+      };
+      drawSubCurve(mSig, col.champagne);
+      drawSubCurve(mLine, col.gold);
+
+      const lastMacd = mLine.length ? mLine[mLine.length - 1] : ind.macd;
+      ctx.fillStyle = col.champagne;
       ctx.font = "bold 10.5px 'JetBrains Mono', monospace";
-      ctx.fillText(`RSI ${lastRsi ?? "—"}`, plotRight + 8, subTop + subH * 0.52);
+      ctx.fillText(lastMacd != null ? `MACD ${Number(lastMacd).toFixed(2)}` : "MACD —", plotRight + 8, zeroY + 4);
+      ctx.fillStyle = col.neutral;
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillText("MACD(12,26,9)", padL + 6, macdTop + 11);
     }
-    ctx.fillStyle = col.neutral;
-    ctx.font = "10px 'JetBrains Mono', monospace";
-    ctx.fillText("VOL + RSI(14)", padL + 6, subTop + 12);
   }
 
   // Interactive Crosshair

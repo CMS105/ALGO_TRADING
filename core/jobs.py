@@ -531,7 +531,12 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
 
     if jtype == JobType.RL_RESEARCH_MAINTENANCE:
         pruned = JobQueueService(orchestrator.storage).prune_old_completed_jobs(older_than_days=7)
-        return f"RL & queue maintenance ok (pruned {pruned} old jobs)"
+        hist_pruned = orchestrator.storage.prune_operational_history()
+        return (
+            f"RL & queue maintenance ok (pruned {pruned} old jobs, "
+            f"logs={hist_pruned['agent_logs_deleted']}, candles={hist_pruned['candles_cache_deleted']}, "
+            f"alerts={hist_pruned['alert_history_deleted']})"
+        )
 
     raise ValueError(f"Unsupported background job_type '{jtype}'")
 
@@ -583,6 +588,7 @@ def build_system_health(
 
     worker_st = _eval_service("worker")
     scheduler_st = _eval_service("scheduler")
+    rl_worker_st = _eval_service("rl_worker")
     api_st = {
         "service": "api",
         "status": "OPERATIONAL",
@@ -628,6 +634,7 @@ def build_system_health(
         "database": db_health,
         "worker": worker_st,
         "scheduler": scheduler_st,
+        "rl_worker": rl_worker_st,
         "jobs": {
             **job_stats.get("counts", {}),
             "last_scan_ist": last_comp.get(JobType.MARKET_SCAN) or (getattr(orchestrator, "scanner_updated_ist", None) if orchestrator else None),

@@ -332,113 +332,122 @@ def test_gap_verification_and_manual_qty_veto(tmp_storage):
     assert any("1% RISK CAP VETO" in v for v in r_excess.data["veto_reasons"])
 
 
-def test_fastapi_endpoints():
+def test_fastapi_endpoints(tmp_storage):
     import web_server as fastapi_app
+    from engine.orchestrator import MultiAgentOrchestrator
 
-    client = TestClient(fastapi_app.app)
-    r_h = client.get("/healthz")
-    assert r_h.status_code == 200
-    assert r_h.json()["segment"] == "NSE_CASH_EQ"
+    orig_orch = fastapi_app.ORCH
+    test_orch = MultiAgentOrchestrator(storage=tmp_storage)
+    test_orch.running = False
+    fastapi_app.ORCH = test_orch
+    try:
+        client = TestClient(fastapi_app.app)
+        r_h = client.get("/healthz")
+        assert r_h.status_code == 200
+        assert r_h.json()["segment"] == "NSE_CASH_EQ"
+        assert "rl_worker" in r_h.json()
 
-    r_home = client.get("/")
-    assert r_home.status_code == 200
-    assert "DHANVIX BY CMS" in r_home.text
+        r_home = client.get("/")
+        assert r_home.status_code == 200
+        assert "DHANVIX BY CMS" in r_home.text
 
-    r_dash = client.get("/api/dashboard")
-    assert r_dash.status_code == 200
-    body = r_dash.json()
-    assert body["mode"] == "DECISION_SUPPORT"
-    assert body["simulated_paper"] is False
-    assert body["live_orders_enabled"] is False
-    assert "risk_banner" in body
-    assert len(body["agent_status"]) == 8
-    assert len(body["agents_directory"]) == 10
-    assert all("currently_doing" in a and "inputs" in a and "outputs" in a for a in body["agents_directory"])
+        r_dash = client.get("/api/dashboard")
+        assert r_dash.status_code == 200
+        body = r_dash.json()
+        assert body["mode"] == "DECISION_SUPPORT"
+        assert body["simulated_paper"] is False
+        assert body["live_orders_enabled"] is False
+        assert "risk_banner" in body
+        assert len(body["agent_status"]) == 8
+        assert len(body["agents_directory"]) == 10
+        assert all("currently_doing" in a and "inputs" in a and "outputs" in a for a in body["agents_directory"])
 
-    r_ag = client.get("/api/agents")
-    assert r_ag.status_code == 200
-    assert r_ag.json()["ok"] is True
-    assert len(r_ag.json()["agents"]) == 10
-    ag_names = {a["agent_name"] for a in r_ag.json()["agents"]}
-    assert "assistant_agent" in ag_names and "aiml_agent" in ag_names
+        r_ag = client.get("/api/agents")
+        assert r_ag.status_code == 200
+        assert r_ag.json()["ok"] is True
+        assert len(r_ag.json()["agents"]) == 10
+        ag_names = {a["agent_name"] for a in r_ag.json()["agents"]}
+        assert "assistant_agent" in ag_names and "aiml_agent" in ag_names
 
-    # Editable capital + 5x leverage endpoint & 5m Telegram pulse endpoint
-    r_cap = client.post("/api/capital", json={"capital_inr": 10000.0, "leverage_x": 5.0})
-    assert r_cap.status_code == 200
-    assert r_cap.json()["ok"] is True
-    assert r_cap.json()["profile"]["buying_power_inr"] == 50000.0
+        # Editable capital + 5x leverage endpoint & 5m Telegram pulse endpoint
+        r_cap = client.post("/api/capital", json={"capital_inr": 10000.0, "leverage_x": 5.0})
+        assert r_cap.status_code == 200
+        assert r_cap.json()["ok"] is True
+        assert r_cap.json()["profile"]["buying_power_inr"] == 50000.0
 
-    r_pulse = client.post("/api/alerts/pulse-now")
-    assert r_pulse.status_code == 200
-    assert r_pulse.json()["ok"] is True and "5m" in r_pulse.json()["message"]
+        r_pulse = client.post("/api/alerts/pulse-now")
+        assert r_pulse.status_code == 200
+        assert r_pulse.json()["ok"] is True and "5m" in r_pulse.json()["message"]
 
-    r_tg_off = client.post("/api/alerts/telegram-auto", json={"enabled": False})
-    assert r_tg_off.status_code == 200 and r_tg_off.json()["telegram_live_enabled"] is False
-    client.post("/api/alerts/telegram-auto", json={"enabled": True})
-    client.post("/api/capital", json={"capital_inr": 100000.0, "leverage_x": 5.0})
+        r_tg_off = client.post("/api/alerts/telegram-auto", json={"enabled": False})
+        assert r_tg_off.status_code == 200 and r_tg_off.json()["telegram_live_enabled"] is False
+        client.post("/api/alerts/telegram-auto", json={"enabled": True})
+        client.post("/api/capital", json={"capital_inr": 100000.0, "leverage_x": 5.0})
 
-    r_tr = client.get("/api/trending")
-    assert r_tr.status_code == 200
-    assert r_tr.json()["ok"] is True
-    assert isinstance(r_tr.json()["trending_picks"], list)
+        r_tr = client.get("/api/trending")
+        assert r_tr.status_code == 200
+        assert r_tr.json()["ok"] is True
+        assert isinstance(r_tr.json()["trending_picks"], list)
 
-    r_ping = client.get("/ping")
-    assert r_ping.status_code == 200
-    assert r_ping.json()["ok"] is True
+        r_ping = client.get("/ping")
+        assert r_ping.status_code == 200
+        assert r_ping.json()["ok"] is True
 
-    # Simulated derivatives & paper order routes are completely removed
-    assert client.get("/api/derivatives/state").status_code == 404
-    assert client.post("/api/order", json={"symbol": "RELIANCE", "side": "BUY"}).status_code in (404, 405)
+        # Simulated derivatives & paper order routes are completely removed
+        assert client.get("/api/derivatives/state").status_code == 404
+        assert client.post("/api/order", json={"symbol": "RELIANCE", "side": "BUY"}).status_code in (404, 405)
 
-    # Read-only Risk Agent evaluation & sizing endpoint
-    r_eval = client.post(
-        "/api/risk/evaluate",
-        json={"symbol": "RELIANCE", "side": "LONG", "price": 1350.0, "stop_loss": 1340.0, "target": 1375.0},
-    )
-    assert r_eval.status_code == 200
-    assert r_eval.json()["ok"] is True
-    assert r_eval.json()["qty"] >= 1
+        # Read-only Risk Agent evaluation & sizing endpoint
+        r_eval = client.post(
+            "/api/risk/evaluate",
+            json={"symbol": "RELIANCE", "side": "LONG", "price": 1350.0, "stop_loss": 1340.0, "target": 1375.0},
+        )
+        assert r_eval.status_code == 200
+        assert r_eval.json()["ok"] is True
+        assert r_eval.json()["qty"] >= 1
 
-    r_veto = client.post(
-        "/api/risk/evaluate",
-        json={"symbol": "RELIANCE", "side": "LONG", "price": 1350.0, "stop_loss": 1340.0, "target": 1375.0, "requested_qty": 500},
-    )
-    assert r_veto.status_code == 200
-    assert r_veto.json()["ok"] is False
+        r_veto = client.post(
+            "/api/risk/evaluate",
+            json={"symbol": "RELIANCE", "side": "LONG", "price": 1350.0, "stop_loss": 1340.0, "target": 1375.0, "requested_qty": 500},
+        )
+        assert r_veto.status_code == 200
+        assert r_veto.json()["ok"] is False
 
-    r_al = client.post("/api/alerts/send", json={"channel": "BOTH", "symbol": "TCS", "message": "Test msg"})
-    assert r_al.status_code == 200
-    assert len(r_al.json()["outcomes"]) == 2
+        r_al = client.post("/api/alerts/send", json={"channel": "BOTH", "symbol": "TCS", "message": "Test msg"})
+        assert r_al.status_code == 200
+        assert len(r_al.json()["outcomes"]) == 2
 
-    r_ntfy = client.post("/api/alerts/send", json={"channel": "NTFY", "symbol": "SUZLON", "message": "Test iPhone push", "priority": "high"})
-    assert r_ntfy.status_code == 200
-    assert len(r_ntfy.json()["outcomes"]) == 1
-    assert r_ntfy.json()["outcomes"][0]["channel"] == "NTFY"
+        r_ntfy = client.post("/api/alerts/send", json={"channel": "NTFY", "symbol": "SUZLON", "message": "Test iPhone push", "priority": "high"})
+        assert r_ntfy.status_code == 200
+        assert len(r_ntfy.json()["outcomes"]) == 1
+        assert r_ntfy.json()["outcomes"][0]["channel"] == "NTFY"
 
-    r_picks = client.get("/api/assistant/daily-picks?capital=10000&max_price=500")
-    assert r_picks.status_code == 200
-    pjson = r_picks.json()
-    assert pjson["ok"] is True
-    assert pjson["capital_inr"] == 10000.0
-    ltps = [x["ltp"] for x in pjson["picks"]]
-    assert ltps == sorted(ltps)
-    assert all(x["ltp"] <= 500.0 for x in pjson["picks"])
+        r_picks = client.get("/api/assistant/daily-picks?capital=10000&max_price=500")
+        assert r_picks.status_code == 200
+        pjson = r_picks.json()
+        assert pjson["ok"] is True
+        assert pjson["capital_inr"] == 10000.0
+        ltps = [x["ltp"] for x in pjson["picks"]]
+        assert ltps == sorted(ltps)
+        assert all(x["ltp"] <= 500.0 for x in pjson["picks"])
 
-    r_chat = client.post(
-        "/api/assistant/chat",
-        json={"question": "now it is 9:24 am and 10k capital which stock to buy for intraday entry target sl"},
-    )
-    assert r_chat.status_code == 200
-    cjson = r_chat.json()
-    assert cjson["ok"] is True
-    assert cjson["parsed"]["capital_inr"] == 10000.0
-    assert cjson["parsed"]["query_hhmm"] == "09:24"
-    assert cjson["more_info"] is False
-    assert isinstance(cjson["answer"], str) and len(cjson["answer"]) > 20
+        r_chat = client.post(
+            "/api/assistant/chat",
+            json={"question": "now it is 9:24 am and 10k capital which stock to buy for intraday entry target sl"},
+        )
+        assert r_chat.status_code == 200
+        cjson = r_chat.json()
+        assert cjson["ok"] is True
+        assert cjson["parsed"]["capital_inr"] == 10000.0
+        assert cjson["parsed"]["query_hhmm"] == "09:24"
+        assert cjson["more_info"] is False
+        assert isinstance(cjson["answer"], str) and len(cjson["answer"]) > 20
 
-    r_push = client.post("/api/assistant/push-daily?capital=10000&max_price=500")
-    assert r_push.status_code == 200
-    assert r_push.json()["ok"] is True
+        r_push = client.post("/api/assistant/push-daily?capital=10000&max_price=500")
+        assert r_push.status_code == 200
+        assert r_push.json()["ok"] is True
+    finally:
+        fastapi_app.ORCH = orig_orch
 
 
 def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):

@@ -196,6 +196,7 @@ class AlertConfig:
                     seen.add(cid)
                     out.append(cid)
         return out
+
     def allowed_whatsapp_recipients(self) -> List[str]:
         """Parse & normalize E.164 recipient digits from WHATSAPP_RECIPIENTS."""
         out: List[str] = []
@@ -206,11 +207,6 @@ class AlertConfig:
                 seen.add(digits)
                 out.append(digits)
         return out
-
-    WHATSAPP_PHONE: str = ""
-    WHATSAPP_API_KEY: str = ""
-    WHATSAPP_CLOUD_TOKEN: str = ""
-    WHATSAPP_PHONE_NUMBER_ID_LEGACY: str = ""
 
 
 @dataclass
@@ -274,6 +270,7 @@ class AppConfig:
     HOST: str = os.getenv("HOST", "0.0.0.0")
     PORT: int = int(os.getenv("PORT", "8765"))
     DB_PATH: str = os.getenv("DB_PATH", os.path.join(DATA_DIR, "nse_assistant.db"))
+    API_AUTH_TOKEN: str = os.getenv("DHANVIX_API_TOKEN", os.getenv("API_AUTH_TOKEN", "")).strip()
     trading: TradingConfig = field(default_factory=TradingConfig)
     alerts: AlertConfig = field(default_factory=AlertConfig)
     ai: AIConfig = field(default_factory=AIConfig)
