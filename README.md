@@ -274,6 +274,24 @@ docker compose ps
 docker compose logs -f
 ```
 
+### AWS EC2 Staging & Acceptance Deployment
+
+For staging validation on an AWS EC2 Ubuntu instance (recommended minimum: `t3.small` 2 GB RAM + 2 GB swapfile):
+
+```bash
+# 1. Start the 5-service staging stack (PostgreSQL + API + Worker + Scheduler + RL Worker)
+docker compose -f docker-compose.staging.yml up -d --build
+
+# 2. Verify container health
+docker compose -f docker-compose.staging.yml ps
+
+# 3. Run the automated staging acceptance suite against PostgreSQL
+DATABASE_URL=postgresql://dhanvix:dhanvix_staging_pass@127.0.0.1:5432/dhanvix_staging \
+  python scripts/acceptance_test.py
+```
+
+Keep `ALLOW_LIVE_ORDERS=false`, `AUTO_EXECUTE=false`, and `TRADING_MODE=DECISION_SUPPORT` in `.env`. All services share the persistent `dhanvix_staging_pg` PostgreSQL volume and `dhanvix_staging_data` artifact volume.
+
 All services that share jobs or state must use the same persistent database configuration. Do not rely on an ephemeral container filesystem for production data.
 
 ---

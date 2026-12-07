@@ -101,6 +101,7 @@ class CloudRLWorkerRunner:
                 worker_id=self.worker_id,
                 job_queue_id=int(job["job_id"]) if str(job.get("job_id", "")).isdigit() else None,
                 force=bool(payload.get("force", False)),
+                dev_override=bool(payload.get("dev_override", False)),
                 min_experiences=int(payload.get("min_experiences") or 12),
                 epochs=int(payload.get("epochs") or 12),
                 symbol=str(payload.get("symbol") or "RELIANCE"),

@@ -262,7 +262,8 @@ class BacktestConfig:
     RISK_PER_TRADE_PCT: float = float(os.getenv("BACKTEST_RISK_PCT", "1.0"))
     MAX_HOLDING_MINUTES: int = int(os.getenv("BACKTEST_MAX_HOLDING_MINUTES", "50"))
     MIN_BARS_REQUIRED: int = int(os.getenv("BACKTEST_MIN_BARS", "60"))
-    MIN_STATISTICAL_SAMPLE: int = int(os.getenv("BACKTEST_MIN_SAMPLE", "30"))
+    MIN_STATISTICAL_SAMPLE: int = int(os.getenv("BACKTEST_MIN_SAMPLE", "100"))
+    STRATEGY_AUTO_DISABLE_ENABLED: bool = os.getenv("STRATEGY_AUTO_DISABLE_ENABLED", "false").strip().lower() in ("1", "true", "yes")
     SLIPPAGE_BPS_PER_SIDE: float = float(os.getenv("BACKTEST_SLIPPAGE_BPS", "5.0"))
 
 
@@ -285,7 +286,10 @@ class WorkerConfig:
     RL_INFERENCE_REMOTE: bool = os.getenv("RL_INFERENCE_REMOTE", "false").strip().lower() in ("1", "true", "yes")
     RL_INFERENCE_TIMEOUT_SECONDS: float = float(os.getenv("RL_INFERENCE_TIMEOUT_SECONDS", "6"))
     RL_ARTIFACT_DIR: str = os.getenv("RL_ARTIFACT_DIR", os.path.join(DATA_DIR, "rl_models"))
-    RL_MIN_EXPERIENCES_FOR_TRAIN: int = int(os.getenv("RL_MIN_EXPERIENCES_FOR_TRAIN", "12"))
+    RL_MIN_EXPERIENCES_FOR_TRAIN: int = int(os.getenv("RL_MIN_EXPERIENCES_FOR_TRAIN", "300"))
+    RL_MIN_OOS_TRADES: int = int(os.getenv("RL_MIN_OOS_TRADES", "100"))
+    RL_PROMOTION_COST_MULT: float = float(os.getenv("RL_PROMOTION_COST_MULT", "2.0"))
+    RL_DEV_OVERRIDE: bool = os.getenv("DEV_OVERRIDE_RL_TRAIN", "false").strip().lower() in ("1", "true", "yes")
     VALIDATION_MAX_SYMBOLS: int = int(os.getenv("VALIDATION_MAX_SYMBOLS", "12"))
     VALIDATION_BSE_MAX_SYMBOLS: int = int(os.getenv("VALIDATION_BSE_MAX_SYMBOLS", "4"))
     MAX_JOB_RETRIES: int = int(os.getenv("MAX_JOB_RETRIES", "3"))

@@ -168,3 +168,54 @@ def extract_state_vector(obs: Optional[Dict[str, Any]], expected_dim: int = OBSE
         if arr.shape == (expected_dim,) and np.isfinite(arr).all():
             return arr
     return None
+
+
+def validate_experience_record(row: Dict[str, Any]) -> Tuple[str, str]:
+    """
+    Validate a finalized RL experience against Part A data-quality rules.
+    Returns ('TRAINABLE', '') or ('INVALID', '<reason>'). Never deletes records.
+    """
+    from config import settings
+
+    act = str(row.get("selected_action") or "NO_TRADE").upper().strip()
+    obs = row.get("observation")
+    if obs is None and isinstance(row.get("observation_json"), str):
+        try:
+            import json
+            obs = json.loads(row["observation_json"] or "{}")
+        except Exception:
+            obs = {}
+    if extract_state_vector(obs) is None:
+        return "INVALID", "INVALID_OBSERVATION_VECTOR"
+
+    rew = row.get("final_reward")
+    if rew is None or not math.isfinite(float(rew)):
+        return "INVALID", "NON_FINITE_REWARD"
+
+    if act == "NO_TRADE":
+        return "TRAINABLE", ""
+
+    entry = float(row.get("entry_price") or 0.0)
+    sl = float(row.get("stop_loss") or 0.0)
+    qty = int(row.get("qty_shares") or 0)
+    costs = float(row.get("transaction_costs_inr") or 0.0)
+    mae = row.get("mae_r")
+    mfe = row.get("mfe_r")
+    net_pnl = float(row.get("net_pnl_inr") or 0.0)
+    r_mult = float(row.get("r_multiple") or 0.0)
+
+    if qty < int(getattr(settings.trading, "MIN_ORDER_QTY", 10)):
+        return "INVALID", f"QTY_BELOW_MIN ({qty} < {settings.trading.MIN_ORDER_QTY})"
+    if entry < float(getattr(settings.trading, "MIN_STOCK_PRICE_INR", 50.0)):
+        return "INVALID", f"PRICE_BELOW_MIN ({entry:.2f} < {settings.trading.MIN_STOCK_PRICE_INR})"
+    if (entry * qty) < float(getattr(settings.trading, "MIN_NOTIONAL_INR", 5000.0)):
+        return "INVALID", f"NOTIONAL_BELOW_MIN ({entry * qty:.2f} < {settings.trading.MIN_NOTIONAL_INR})"
+    if entry <= 0 or sl <= 0 or (abs(entry - sl) / entry * 100.0) < (float(getattr(settings.trading, "MIN_STOP_PCT", 0.5)) - 1e-4):
+        return "INVALID", "STOP_BELOW_MIN_0_5_PCT"
+    if costs <= 0.0:
+        return "INVALID", "MISSING_TRANSACTION_COSTS"
+    if mae is None or mfe is None or not (math.isfinite(float(mae)) and math.isfinite(float(mfe))) or float(mae) < 0.0 or float(mfe) < 0.0:
+        return "INVALID", "INVALID_MAE_MFE"
+    if net_pnl != 0.0 and r_mult == 0.0:
+        return "INVALID", "ZERO_R_MULTIPLE_WITH_NONZERO_PNL"
+    return "TRAINABLE", ""

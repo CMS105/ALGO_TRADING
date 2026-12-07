@@ -532,6 +532,9 @@ export function renderRlGovernanceCard(gov) {
   const cmpByVer = Object.fromEntries(comparisons.map((c) => [c.model_version, c.vs_approved || {}]));
   const hbs = g.worker_health || {};
   const dh = g.data_health || {};
+  const dq = g.data_quality || {};
+  const pt = g.promotion_thresholds || {};
+  const invReasons = Object.entries(dq.invalid_reasons || {});
 
   return `
     <section class="dx-card" id="dx-rl-gov-card" style="margin-bottom:14px;">
@@ -552,6 +555,11 @@ export function renderRlGovernanceCard(gov) {
         <span>Worker Health: <strong>${esc((hbs.worker || {}).status || "UNKNOWN")}</strong> · Scheduler: <strong>${esc((hbs.scheduler || {}).status || "UNKNOWN")}</strong> · RL Worker: <strong>${esc((hbs.rl_worker || {}).status || "UNKNOWN")}</strong></span>
         <span>Data Health: <strong>${dh.scanner_symbols_count ?? 0} symbols</strong> (Updated ${esc(dh.scanner_updated_ist || "N/A")})</span>
       </div>
+      <div class="dx-kv-strip" style="margin-top:6px;">
+        <span><strong>Data Quality:</strong> Trainable <strong>${dq.trainable_count ?? 0}</strong> (Paper ${dq.paper_trainable ?? 0} · Shadow ${dq.shadow_trainable ?? 0}) · Invalid <strong>${dq.invalid_count ?? 0}</strong></span>
+        <span>Min Train Threshold: <strong>${pt.min_trainable_experiences ?? 300}</strong> · Min OOS Trades: <strong>${pt.min_oos_trades ?? 100}</strong> (2x Costs, 95% CI &gt; 0)</span>
+      </div>
+      ${invReasons.length ? `<div class="dx-muted-sm" style="margin-top:4px;">Invalid Reasons: ${invReasons.map(([k, v]) => `${esc(k)} (${v})`).join(" · ")}</div>` : ""}
       ${detAlerts.length ? `
         <div class="dx-alert neg" style="margin-top:10px;padding:8px 10px;border:1px solid rgba(239,68,68,0.4);border-radius:6px;">
           <strong>Performance Deterioration Alerts (${detAlerts.length}):</strong>

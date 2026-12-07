@@ -60,10 +60,10 @@ def _seed_rl_experiences(storage: AssistantStorage, count: int, *, mode: str = "
                 "market_regime": "TRENDING_UP" if i % 2 == 0 else "RANGING",
                 "observation": obs,
                 "selected_action": "LONG" if i % 2 == 0 else "SHORT",
-                "entry_price": 100.0,
-                "stop_loss": 99.0,
-                "target_1": 102.0,
-                "qty_shares": 10,
+                "entry_price": 500.0,
+                "stop_loss": 495.0 if i % 2 == 0 else 505.0,
+                "target_1": 510.0 if i % 2 == 0 else 490.0,
+                "qty_shares": 12,
                 "status": "OPEN",
             }
         )
@@ -72,7 +72,7 @@ def _seed_rl_experiences(storage: AssistantStorage, count: int, *, mode: str = "
         storage.finalize_rl_experience(
             decision_id=did,
             outcome_status="TARGET_1" if pnl > 0 else "STOP_LOSS",
-            exit_price=102.0 if pnl > 0 else 99.0,
+            exit_price=510.0 if pnl > 0 else 495.0,
             exit_timestamp=ts,
             gross_pnl_inr=pnl + 20.0,
             net_pnl_inr=pnl,
@@ -81,6 +81,7 @@ def _seed_rl_experiences(storage: AssistantStorage, count: int, *, mode: str = "
             mfe_r=1.8 if pnl > 0 else 0.1,
             reward_components={"pnl_r_component": rew},
             final_reward=rew,
+            r_multiple=rew,
         )
 
 
@@ -149,16 +150,16 @@ def test_rl_insufficient_data_skips_and_training_recovery_rollback(tmp_path, mon
     model_dir = str(tmp_path / "rl_models")
     storage = AssistantStorage(db_path=db)
 
-    # Insufficient data (< 6) must SKIP and never fabricate a model
+    # Insufficient data (< 300) must SKIP_INSUFFICIENT_DATA and never fabricate a model
     _seed_rl_experiences(storage, 3, mode="PAPER")
     skip_res = run_cloud_rl_training_cycle(storage, force=False, min_experiences=12, model_dir=model_dir)
-    assert skip_res["status"] == "SKIPPED"
+    assert skip_res["status"] == "SKIPPED_INSUFFICIENT_DATA"
     assert skip_res["auto_promoted"] is False
     assert storage.get_rl_models() == []
 
-    # Seed enough mixed PAPER + SHADOW experiences -> chronological split + model artifact persisted
+    # Seed mixed PAPER + SHADOW experiences -> chronological split + model artifact persisted (with dev_override=True)
     _seed_rl_experiences(storage, 18, mode="SHADOW")
-    res1 = run_cloud_rl_training_cycle(storage, force=True, min_experiences=12, epochs=6, model_dir=model_dir)
+    res1 = run_cloud_rl_training_cycle(storage, force=True, dev_override=True, min_experiences=12, epochs=6, model_dir=model_dir)
     assert res1["status"] == "COMPLETED"
     assert res1["auto_promoted"] is False
     v1 = res1["model_version"]
@@ -180,7 +181,7 @@ def test_rl_insufficient_data_skips_and_training_recovery_rollback(tmp_path, mon
 
     # Train a second version & verify candidate-vs-approved comparison + rollback
     time.sleep(1.05)
-    res2 = run_cloud_rl_training_cycle(storage, force=True, min_experiences=12, epochs=6, model_dir=model_dir)
+    res2 = run_cloud_rl_training_cycle(storage, force=True, dev_override=True, min_experiences=12, epochs=6, model_dir=model_dir)
     assert res2["status"] == "COMPLETED"
     v2 = res2["model_version"]
     assert v2 != v1
@@ -205,7 +206,7 @@ def test_rl_training_does_not_block_inference(tmp_path):
     queue = JobQueueService(storage)
 
     # Enqueue a training job AND an inference job; run_once(wait_for_training=False) must execute inference immediately
-    tr = queue.enqueue_job(JobType.RL_TRAINING, payload={"force": True, "epochs": 6, "min_experiences": 12})
+    tr = queue.enqueue_job(JobType.RL_TRAINING, payload={"force": True, "dev_override": True, "epochs": 6, "min_experiences": 12})
     ts_range = pd.date_range("2026-12-01 09:15", periods=40, freq="5min", tz="Asia/Kolkata")
     bars = [
         {"timestamp": ts.isoformat(), "Open": 100.0 + i * 0.1, "High": 101.0 + i * 0.1, "Low": 99.5 + i * 0.1, "Close": 100.5 + i * 0.1, "Volume": 10000}

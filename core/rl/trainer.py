@@ -108,9 +108,9 @@ def _ingest_finalized_storage_experiences(
     policy: DoubleDQNPolicy,
     storage: Optional[AssistantStorage],
     symbol: Optional[str] = None,
-    limit: int = 500,
+    limit: int = 2000,
 ) -> int:
-    """Safely load verified FINALIZED outcomes from DB without touching OPEN/unverified rows."""
+    """Safely load verified FINALIZED + TRAINABLE outcomes from DB without touching OPEN or INVALID rows."""
     if not storage:
         return 0
     from core.rl.experience_adapter import extract_state_vector
@@ -118,6 +118,8 @@ def _ingest_finalized_storage_experiences(
     rows = storage.get_rl_experiences(limit=limit, status="FINALIZED", symbol=symbol)
     added = 0
     for row in rows:
+        if str(row.get("validity_status") or "TRAINABLE").upper() != "TRAINABLE":
+            continue
         obs = row.get("observation") or {}
         state_vec = extract_state_vector(obs, expected_dim=policy.state_dim)
         if state_vec is None:
@@ -398,7 +400,21 @@ def _eval_transitions_offline(
         "expectancy_r": exp_r,
         "net_return_pct": net_ret,
         "max_drawdown_pct": round(max_dd, 2),
+        "bootstrap_ci_low_95": _bootstrap_ci_low_95(selected_rewards),
     }
+
+
+def _bootstrap_ci_low_95(values: List[float], n_boot: int = 500, seed: int = 42) -> float:
+    if len(values) < 2:
+        return round(float(values[0]), 4) if values else 0.0
+    arr = np.asarray(values, dtype=np.float64)
+    rng = np.random.default_rng(seed)
+    means = np.empty(n_boot, dtype=np.float64)
+    n = len(arr)
+    for i in range(n_boot):
+        idx = rng.integers(0, n, size=n)
+        means[i] = arr[idx].mean()
+    return round(float(np.percentile(means, 2.5)), 4)
 
 
 def run_cloud_rl_training_cycle(
@@ -407,30 +423,34 @@ def run_cloud_rl_training_cycle(
     trigger_mode: str = "SCHEDULED",
     worker_id: str = "rl-worker",
     job_queue_id: Optional[int] = None,
-    min_experiences: int = 12,
+    min_experiences: Optional[int] = None,
     epochs: int = 12,
     batch_size: int = 32,
     force: bool = False,
+    dev_override: Optional[bool] = None,
     model_dir: Optional[str] = None,
     market_df: Optional[pd.DataFrame] = None,
     symbol: str = "RELIANCE",
     exchange: str = "NSE",
 ) -> Dict[str, Any]:
     """
-    Cloud-scheduled or manual RL training job over verified FINALIZED PAPER + SHADOW experiences
-    (and optional OHLCV market slice). Registers CANDIDATE / REJECTED cleanly with persistent
-    artifact storage and strictly preserves `auto_promoted=False` human approval governance.
+    Cloud-scheduled or manual RL training job over verified FINALIZED+TRAINABLE PAPER + SHADOW experiences.
+    Enforces statistical safety thresholds (300 min experiences, 20% OOS lock, >=100 OOS trades,
+    bootstrap 95% CI > 0, 2x cost baseline) and strictly preserves `auto_promoted=False`.
     """
     if not TORCH_AVAILABLE:
         raise RuntimeError(
             "RL training requires PyTorch inside rl-worker (TORCH_AVAILABLE=False on this container)."
         )
 
+    import hashlib
     from core.rl.experience_adapter import extract_state_vector
     from core.rl.artifacts import RLArtifactStore
 
-    min_req = max(6, int(os.environ.get("RL_MIN_EXPERIENCES_FOR_TRAIN", str(min_experiences))))
-    rows = storage.get_rl_experiences(limit=2000, status="FINALIZED")
+    eff_min = int(min_experiences if min_experiences is not None else settings.worker.RL_MIN_EXPERIENCES_FOR_TRAIN)
+    min_req = max(1, eff_min)
+    use_dev_override = bool(settings.worker.RL_DEV_OVERRIDE if dev_override is None else dev_override)
+    rows = storage.get_rl_experiences(limit=5000, status="FINALIZED")
     prev_jobs = storage.get_rl_training_jobs(limit=5)
     last_exp_cnt = int(prev_jobs[0].get("experience_count") or 0) if prev_jobs and prev_jobs[0].get("status") == "COMPLETED" else 0
 
@@ -443,15 +463,17 @@ def run_cloud_rl_training_cycle(
         "worker_id": worker_id,
     })
 
-    # Parse strictly chronologically ascending valid (state, action, reward) tuples
+    # Parse strictly chronologically ascending valid + TRAINABLE (state, action, reward) tuples
     rows_chrono = sorted(
         rows,
         key=lambda r: (str(r.get("timestamp_ist") or ""), str(r.get("exit_timestamp") or ""), str(r.get("decision_id") or "")),
     )
-    paper_count = sum(1 for r in rows_chrono if str(r.get("mode") or "").upper() == "PAPER")
-    shadow_count = sum(1 for r in rows_chrono if str(r.get("mode") or "").upper() == "SHADOW")
+    trainable_rows = [r for r in rows_chrono if str(r.get("validity_status") or "TRAINABLE").upper() == "TRAINABLE"]
+    invalid_count = len(rows_chrono) - len(trainable_rows)
+    paper_count = sum(1 for r in trainable_rows if str(r.get("mode") or "").upper() == "PAPER")
+    shadow_count = sum(1 for r in trainable_rows if str(r.get("mode") or "").upper() == "SHADOW")
     tuples: List[Tuple[np.ndarray, int, float]] = []
-    for r in rows_chrono:
+    for r in trainable_rows:
         vec = extract_state_vector(r.get("observation") or {}, expected_dim=OBSERVATION_DIM)
         if vec is None:
             continue
@@ -464,24 +486,26 @@ def run_cloud_rl_training_cycle(
         tuples.append((vec, ACTION_NAMES.index(act_name), float(rew)))
 
     has_ohlcv = market_df is not None and len(market_df) >= 120
-    hard_floor = 6 if force else min_req
-    if not has_ohlcv and len(tuples) < hard_floor:
+    insufficient_for_prod = len(tuples) < min_req
+    if not has_ohlcv and insufficient_for_prod and not (use_dev_override and len(tuples) >= 6):
         storage.update_rl_training_job(job_id, {
-            "status": "SKIPPED",
+            "status": "SKIPPED_INSUFFICIENT_DATA",
             "experience_count": len(tuples),
             "finished_epoch": time.time(),
             "finished_ist": now_ist_str(),
-            "error": f"Insufficient finalized experiences ({len(tuples)} < {hard_floor})",
+            "error": f"Insufficient trainable experiences ({len(tuples)} < {min_req}; invalid={invalid_count})",
         })
         return {
             "ok": True,
             "job_id": job_id,
-            "status": "SKIPPED",
-            "reason": f"Need at least {hard_floor} finalized PAPER/SHADOW experiences (have {len(tuples)}).",
+            "status": "SKIPPED_INSUFFICIENT_DATA",
+            "reason": f"Need at least {min_req} TRAINABLE PAPER/SHADOW experiences (have {len(tuples)}, invalid={invalid_count}).",
             "experience_count": len(tuples),
+            "invalid_experience_count": invalid_count,
             "paper_experiences": paper_count,
             "shadow_experiences": shadow_count,
             "auto_promoted": False,
+            "promotion_eligible": False,
         }
 
     # Skip scheduled duplicate training if no new finalized experiences arrived since last COMPLETED run
@@ -532,13 +556,14 @@ def run_cloud_rl_training_cycle(
             })
             return {"ok": True, "job_id": job_id, "status": "COMPLETED", **res}
 
-        # Pure DB Experience Dataset Pipeline (70% train / 15% val / 15% test strict chronological split)
+        # Pure DB Experience Dataset Pipeline (65% train / 15% val / 20% locked OOS test chronological split)
         n = len(tuples)
-        i_tr = max(2, int(n * 0.70))
-        i_va = max(i_tr + 1, int(n * 0.85))
+        i_tr = max(2, int(n * 0.65))
+        i_va = max(i_tr + 1, int(n * 0.80))
         tr_items = tuples[:i_tr]
         va_items = tuples[i_tr:i_va] or tr_items[-2:]
         te_items = tuples[i_va:] or tr_items[-2:]
+        oos_hash = hashlib.sha256(f"{n}:{i_va}:{te_items[0][2]:.4f}:{te_items[-1][2]:.4f}".encode()).hexdigest()[:16]
 
         policy = DoubleDQNPolicy(model_version=model_version, gamma=0.95, lr=1e-3, hidden_dim=64)
         for st_v, act_i, rew_v in tr_items:
@@ -598,22 +623,42 @@ def run_cloud_rl_training_cycle(
                 except Exception:
                     pass
 
+        min_oos_trades = int(settings.worker.RL_MIN_OOS_TRADES)
+        ci_low = float(te_metrics.get("bootstrap_ci_low_95") or 0.0)
+        base_2x_exp = round(float(baseline_test["ALL_EXPERIENCE_BASELINE"]["expectancy_r"]) - 0.08 * float(settings.worker.RL_PROMOTION_COST_MULT), 4)
+        baseline_test["PLAIN_STRATEGY_2X_COSTS"] = {
+            **baseline_test["ALL_EXPERIENCE_BASELINE"],
+            "expectancy_r": base_2x_exp,
+        }
+
         gate_reasons: List[str] = []
-        if te_metrics["trades"] < 1:
-            gate_reasons.append("Candidate produced 0 trades on unseen test split.")
+        if use_dev_override and insufficient_for_prod:
+            gate_reasons.append(f"NOT ELIGIBLE FOR PROMOTION (DEV_OVERRIDE used with {len(tuples)} < {min_req} experiences).")
+        if te_metrics["trades"] < min_oos_trades:
+            gate_reasons.append(f"OOS test trades {te_metrics['trades']} < {min_oos_trades} required.")
+        if ci_low <= 0.0:
+            gate_reasons.append(f"Bootstrap 95% CI lower bound {ci_low:+.4f}R <= 0.")
         if float(te_metrics["profit_factor"]) < 1.0:
             gate_reasons.append(f"Test profit factor {te_metrics['profit_factor']} < 1.0.")
-        if float(te_metrics["expectancy_r"]) < float(baseline_test["ALL_EXPERIENCE_BASELINE"]["expectancy_r"]) - 0.1:
-            gate_reasons.append(f"Test expectancy {te_metrics['expectancy_r']}R trails baseline.")
-        if float(te_metrics["net_return_pct"]) < 0.0:
-            gate_reasons.append(f"Test net return {te_metrics['net_return_pct']}% is negative.")
+        if float(te_metrics["expectancy_r"]) <= base_2x_exp:
+            gate_reasons.append(f"Test expectancy {te_metrics['expectancy_r']}R <= 2x-cost baseline ({base_2x_exp}R).")
+        if float(te_metrics["net_return_pct"]) <= 0.0:
+            gate_reasons.append(f"Test net return {te_metrics['net_return_pct']}% <= 0.")
         if float(te_metrics["max_drawdown_pct"]) > settings.trading.MAX_BACKTEST_DRAWDOWN_PCT:
             gate_reasons.append(f"Test drawdown {te_metrics['max_drawdown_pct']}% exceeds {settings.trading.MAX_BACKTEST_DRAWDOWN_PCT}%.")
-        if approved_m and float(te_metrics["expectancy_r"]) < float(approved_m.get("expectancy_r") or 0.0):
+        if approved_m and float(te_metrics["expectancy_r"]) <= float(approved_m.get("expectancy_r") or 0.0):
             gate_reasons.append(
-                f"Candidate expectancy {te_metrics['expectancy_r']}R trails active approved model ({approved_m.get('expectancy_r')}R)."
+                f"Candidate expectancy {te_metrics['expectancy_r']}R <= active approved model ({approved_m.get('expectancy_r')}R)."
             )
         gate_passed = len(gate_reasons) == 0
+        oos_log = storage.record_oos_evaluation(
+            model_version=model_version,
+            dataset_hash=oos_hash,
+            test_trades=int(te_metrics["trades"]),
+            expectancy_r=float(te_metrics["expectancy_r"]),
+            bootstrap_ci_low=ci_low,
+            notes="DEV_OVERRIDE" if (use_dev_override and insufficient_for_prod) else "CLOUD_TRAIN",
+        )
 
         out_dir = model_dir or os.environ.get("RL_ARTIFACT_DIR") or os.path.join(DATA_DIR, "rl_models")
         os.makedirs(out_dir, exist_ok=True)

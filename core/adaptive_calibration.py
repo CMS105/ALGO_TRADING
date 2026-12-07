@@ -33,7 +33,8 @@ def compute_live_calibration_profile(storage: Optional[AssistantStorage]) -> Dic
     if storage is None:
         return {"strategies": {}, "symbols": {}, "disabled_strategies": [], "total_samples": 0}
 
-    min_sample = max(30, int(settings.backtest.MIN_STATISTICAL_SAMPLE))
+    min_sample = max(100, int(settings.backtest.MIN_STATISTICAL_SAMPLE))
+    auto_disable_enabled = bool(getattr(settings.backtest, "STRATEGY_AUTO_DISABLE_ENABLED", False))
     paper_closed = storage.get_paper_positions(limit=500, statuses=["CLOSED"], account_id="default_paper")
     shadow_rows = storage.get_shadow_signals(limit=500)
     shadow_fin = [s for s in shadow_rows if str(s.get("evaluation_status") or "").upper() == "FINALIZED"]
@@ -108,9 +109,9 @@ def compute_live_calibration_profile(storage: Optional[AssistantStorage]) -> Dic
         pf = round(pos_pnl / neg_pnl, 2) if neg_pnl > 0 else (2.0 if pos_pnl > 0 else 0.0)
         exp_r = round(sum(x["r"] for x in recs) / max(1, n), 4)
         cal_wr = _shrunk_win_rate(wins, n)
-        # Never auto-disable on small samples (<30 trades) and never disable all production strategies
-        auto_off = bool(n >= min_sample and (pf < 0.85 or exp_r < -0.15))
-        if auto_off and len(disabled) < max(1, len(strat_buckets) - 1):
+        # Auto-disable remains OFF by default; >=100 trades emits recommendation only unless explicitly enabled
+        disable_recommended = bool(n >= min_sample and (pf < 0.85 or exp_r < -0.15))
+        if auto_disable_enabled and disable_recommended and len(disabled) < max(1, len(strat_buckets) - 1):
             disabled.add(sid)
         elif sid in disabled and n >= min_sample and pf >= 1.15 and exp_r > 0.05:
             disabled.discard(sid)
@@ -123,6 +124,7 @@ def compute_live_calibration_profile(storage: Optional[AssistantStorage]) -> Dic
             "profit_factor": pf,
             "expectancy_r": exp_r,
             "enabled": sid not in disabled,
+            "disable_recommended": disable_recommended,
             "source": "live_paper_shadow",
         }
 

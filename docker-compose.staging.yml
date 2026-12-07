@@ -1,0 +1,144 @@
+# DHANVIX BY CMS — Staging Multi-Service Stack (API + Worker + Scheduler + RL Worker + Persistent PostgreSQL)
+# Launch:
+#   docker compose -f docker-compose.staging.yml up -d --build
+# Acceptance check:
+#   python scripts/acceptance_test.py
+
+x-logging: &staging-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dhanvix-staging-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-dhanvix_staging}
+      POSTGRES_USER: ${POSTGRES_USER:-dhanvix}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dhanvix_staging_pass}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - dhanvix_staging_pg:/var/lib/postgresql/data
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dhanvix} -d ${POSTGRES_DB:-dhanvix_staging}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *staging-logging
+    restart: unless-stopped
+
+  api:
+    build: .
+    container_name: dhanvix-staging-api
+    command: python -u web_server.py
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${API_BIND_IP:-127.0.0.1}:${PORT:-8765}:8765"
+    environment:
+      APP_ENV: staging
+      SERVICE_ROLE: api
+      ALLOW_LIVE_ORDERS: "false"
+      TRADING_MODE: DECISION_SUPPORT
+      ENABLE_EMBEDDED_WORKERS: "false"
+      RL_INFERENCE_REMOTE: "true"
+      RL_INFERENCE_TIMEOUT_SECONDS: "6"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-dhanvix}:${POSTGRES_PASSWORD:-dhanvix_staging_pass}@postgres:5432/${POSTGRES_DB:-dhanvix_staging}
+    volumes:
+      - dhanvix_staging_data:/app/data_store
+    mem_limit: 448m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=4)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    logging: *staging-logging
+    restart: unless-stopped
+
+  worker:
+    build: .
+    container_name: dhanvix-staging-worker
+    command: python -u worker.py
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: staging
+      SERVICE_ROLE: worker
+      WORKER_ID: staging-worker-1
+      ALLOW_LIVE_ORDERS: "false"
+      TRADING_MODE: DECISION_SUPPORT
+      RL_INFERENCE_REMOTE: "true"
+      RL_INFERENCE_TIMEOUT_SECONDS: "6"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-dhanvix}:${POSTGRES_PASSWORD:-dhanvix_staging_pass}@postgres:5432/${POSTGRES_DB:-dhanvix_staging}
+    volumes:
+      - dhanvix_staging_data:/app/data_store
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD", "python", "-c", "open('/proc/1/cmdline','rb').read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: *staging-logging
+    restart: unless-stopped
+
+  scheduler:
+    build: .
+    container_name: dhanvix-staging-scheduler
+    command: python -u scheduler.py
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: staging
+      SERVICE_ROLE: scheduler
+      ALLOW_LIVE_ORDERS: "false"
+      TRADING_MODE: DECISION_SUPPORT
+      DATABASE_URL: postgresql://${POSTGRES_USER:-dhanvix}:${POSTGRES_PASSWORD:-dhanvix_staging_pass}@postgres:5432/${POSTGRES_DB:-dhanvix_staging}
+    volumes:
+      - dhanvix_staging_data:/app/data_store
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "python", "-c", "open('/proc/1/cmdline','rb').read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: *staging-logging
+    restart: unless-stopped
+
+  rl-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.rl-worker
+    container_name: dhanvix-staging-rl-worker
+    command: python -u rl_worker.py
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: staging
+      SERVICE_ROLE: rl_worker
+      RL_WORKER_ID: staging-rl-worker-1
+      ALLOW_LIVE_ORDERS: "false"
+      TRADING_MODE: DECISION_SUPPORT
+      RL_INFERENCE_REMOTE: "false"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-dhanvix}:${POSTGRES_PASSWORD:-dhanvix_staging_pass}@postgres:5432/${POSTGRES_DB:-dhanvix_staging}
+    volumes:
+      - dhanvix_staging_data:/app/data_store
+    mem_limit: 640m
+    healthcheck:
+      test: ["CMD", "python", "-c", "open('/proc/1/cmdline','rb').read()"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+    logging: *staging-logging
+    restart: unless-stopped
+
+volumes:
+  dhanvix_staging_pg:
+  dhanvix_staging_data:

@@ -228,6 +228,18 @@ class AssistantStorage:
                     finalized_ist TEXT
                 );
 
+                CREATE TABLE IF NOT EXISTS rl_oos_evaluations (
+                    eval_id TEXT PRIMARY KEY,
+                    model_version TEXT NOT NULL,
+                    dataset_hash TEXT NOT NULL,
+                    eval_ist TEXT NOT NULL,
+                    test_trades INTEGER DEFAULT 0,
+                    expectancy_r REAL DEFAULT 0.0,
+                    bootstrap_ci_low REAL DEFAULT 0.0,
+                    hit_count INTEGER DEFAULT 1,
+                    notes TEXT DEFAULT ''
+                );
+
                 CREATE TABLE IF NOT EXISTS rl_models (
                     model_version TEXT PRIMARY KEY,
                     algorithm TEXT NOT NULL,
@@ -1667,7 +1679,7 @@ class AssistantStorage:
         now_s = now_ist_str()
         with self.lock:
             existing = self.conn.execute(
-                "SELECT status, entry_price, stop_loss, qty_shares FROM rl_experiences WHERE decision_id = ?",
+                "SELECT status, selected_action, observation_json, entry_price, stop_loss, qty_shares FROM rl_experiences WHERE decision_id = ?",
                 (str(decision_id),),
             ).fetchone()
             if not existing:
@@ -1683,6 +1695,25 @@ class AssistantStorage:
                 eff_r = round(float(net_pnl_inr) / max(0.01, risk_d), 4) if risk_d > 0 else 0.0
             else:
                 eff_r = round(float(r_multiple), 4)
+
+            if validity_status == "TRAINABLE":
+                from core.rl.experience_adapter import validate_experience_record
+
+                validity_status, validity_reason = validate_experience_record(
+                    {
+                        "selected_action": existing["selected_action"],
+                        "observation_json": existing["observation_json"],
+                        "entry_price": existing["entry_price"],
+                        "stop_loss": existing["stop_loss"],
+                        "qty_shares": existing["qty_shares"],
+                        "transaction_costs_inr": transaction_costs_inr,
+                        "mae_r": mae_r,
+                        "mfe_r": mfe_r,
+                        "net_pnl_inr": net_pnl_inr,
+                        "r_multiple": eff_r,
+                        "final_reward": final_reward,
+                    }
+                )
 
             cur = self.conn.execute(
                 """
@@ -1761,6 +1792,82 @@ class AssistantStorage:
             d["reward_components"] = json.loads(d.pop("reward_components_json", "{}") or "{}")
             out.append(d)
         return out
+
+    def record_oos_evaluation(
+        self,
+        model_version: str,
+        dataset_hash: str,
+        test_trades: int,
+        expectancy_r: float,
+        bootstrap_ci_low: float,
+        notes: str = "",
+    ) -> Dict[str, Any]:
+        import uuid
+        from loguru import logger
+
+        with self.lock:
+            prev = self.conn.execute(
+                "SELECT COUNT(*) AS cnt FROM rl_oos_evaluations WHERE model_version = ?",
+                (str(model_version),),
+            ).fetchone()
+            hit_count = int(prev["cnt"] if prev else 0) + 1
+            if hit_count > 1:
+                logger.warning(
+                    f"[OOS_LOCK] Model '{model_version}' evaluated on OOS test set {hit_count} times!"
+                )
+            eid = f"oos_{uuid.uuid4().hex[:12]}"
+            eval_ist = now_ist_str()
+            self.conn.execute(
+                """
+                INSERT INTO rl_oos_evaluations
+                (eval_id, model_version, dataset_hash, eval_ist, test_trades, expectancy_r, bootstrap_ci_low, hit_count, notes)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (eid, str(model_version), str(dataset_hash), eval_ist, int(test_trades), float(expectancy_r), float(bootstrap_ci_low), hit_count, str(notes or "")),
+            )
+            self.conn.commit()
+        return {"eval_id": eid, "hit_count": hit_count, "oos_reused_warning": hit_count > 1}
+
+    def get_oos_evaluations(self, limit: int = 30) -> List[Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT * FROM rl_oos_evaluations ORDER BY eval_ist DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_rl_data_quality_summary(self) -> Dict[str, Any]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT mode, status, validity_status, validity_reason FROM rl_experiences"
+            ).fetchall()
+        trainable = 0
+        invalid = 0
+        paper_trainable = 0
+        shadow_trainable = 0
+        reasons: Dict[str, int] = {}
+        for r in rows:
+            if str(r["status"] or "").upper() != "FINALIZED":
+                continue
+            vs = str(r["validity_status"] or "TRAINABLE").upper()
+            md = str(r["mode"] or "SHADOW").upper()
+            if vs == "TRAINABLE":
+                trainable += 1
+                if md == "PAPER":
+                    paper_trainable += 1
+                elif md == "SHADOW":
+                    shadow_trainable += 1
+            else:
+                invalid += 1
+                rk = str(r["validity_reason"] or "UNKNOWN_INVALID")
+                reasons[rk] = reasons.get(rk, 0) + 1
+        return {
+            "trainable_count": trainable,
+            "invalid_count": invalid,
+            "paper_trainable": paper_trainable,
+            "shadow_trainable": shadow_trainable,
+            "invalid_reasons": reasons,
+        }
 
     def register_rl_model(self, model_info: Dict[str, Any]) -> str:
         """Register a trained RL model version without ever auto-promoting it to APPROVED."""

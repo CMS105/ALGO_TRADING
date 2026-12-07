@@ -58,7 +58,7 @@ def _seed_finalized_experiences(st: AssistantStorage, count: int = 16) -> None:
             "entry_price": 1200.0,
             "stop_loss": 1190.0 if act == "LONG" else 1210.0,
             "target_1": 1220.0 if act == "LONG" else 1180.0,
-            "qty_shares": 8,
+            "qty_shares": 12,
             "status": "OPEN",
         })
         win = (i % 3 != 2)
@@ -111,6 +111,7 @@ def test_cloud_rl_training_ingests_paper_and_shadow_and_persists_db_artifact(tmp
         min_experiences=10,
         epochs=6,
         force=True,
+        dev_override=True,
         model_dir=art_dir,
     )
     assert res["ok"] is True and res["status"] == "COMPLETED"
@@ -230,13 +231,12 @@ def test_multi_agent_consensus_and_explainability_never_overrides_risk():
     assert len(c_veto["agent_reports"]) == 8
 
 
-def test_adaptive_calibration_improves_ranking_and_disables_weak_strategy(tmp_path):
+def test_adaptive_calibration_improves_ranking_and_disables_weak_strategy(tmp_path, monkeypatch):
     from core.adaptive_calibration import compute_live_calibration_profile
 
     st = AssistantStorage(str(tmp_path / "cal_loop.db"))
-    # Seed >= MIN_STATISTICAL_SAMPLE (30) closed trades: wins on GOOD_STRAT/RELIANCE, losses on BAD_STRAT/TATAMOTORS
     now_s = "2026-12-07T11:30:00+05:30"
-    sample_n = max(32, int(settings.backtest.MIN_STATISTICAL_SAMPLE) + 2)
+    sample_n = max(102, int(settings.backtest.MIN_STATISTICAL_SAMPLE) + 2)
     for i in range(sample_n):
         st.create_paper_position({
             "position_id": f"win_{i}",
@@ -283,9 +283,15 @@ def test_adaptive_calibration_improves_ranking_and_disables_weak_strategy(tmp_pa
             "exit_reason": "STOP_LOSS",
         })
 
+    # By default STRATEGY_AUTO_DISABLE_ENABLED=False -> recommendation only, never auto-disabled
     prof = compute_live_calibration_profile(st)
-    assert "BAD_STRAT" in prof["disabled_strategies"]
-    assert "GOOD_STRAT" not in prof["disabled_strategies"]
+    assert prof["strategies"]["BAD_STRAT"]["disable_recommended"] is True
+    assert "BAD_STRAT" not in prof["disabled_strategies"]
+    # When explicitly enabled -> BAD_STRAT is disabled
+    monkeypatch.setattr(settings.backtest, "STRATEGY_AUTO_DISABLE_ENABLED", True)
+    prof2 = compute_live_calibration_profile(st)
+    assert "BAD_STRAT" in prof2["disabled_strategies"]
+    assert "GOOD_STRAT" not in prof2["disabled_strategies"]
     assert prof["symbols"]["NSE:RELIANCE"]["rank_score_delta"] > 0
     assert prof["symbols"]["NSE:TATAMOTORS"]["rank_score_delta"] < 0
     st.conn.close()

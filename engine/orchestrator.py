@@ -2781,6 +2781,15 @@ class MultiAgentOrchestrator:
                 "scanner_updated_ist": self.scanner_updated_ist or None,
                 "scanner_symbols_count": len(self.scanner_stocks),
             },
+            "data_quality": self.storage.get_rl_data_quality_summary(),
+            "oos_evaluations": self.storage.get_oos_evaluations(limit=15),
+            "promotion_thresholds": {
+                "min_trainable_experiences": settings.worker.RL_MIN_EXPERIENCES_FOR_TRAIN,
+                "min_oos_trades": settings.worker.RL_MIN_OOS_TRADES,
+                "cost_multiplier": settings.worker.RL_PROMOTION_COST_MULT,
+                "strategy_auto_disable_enabled": settings.backtest.STRATEGY_AUTO_DISABLE_ENABLED,
+                "min_statistical_sample": settings.backtest.MIN_STATISTICAL_SAMPLE,
+            },
             "experience_stats": {
                 "total_finalized": len(finalized),
                 "paper_finalized": paper_fin,
