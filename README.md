@@ -11,7 +11,6 @@ DHANVIX is a research, market-monitoring, technical-analysis and risk-management
 ## Live application
 
 - **DHANVIX Quant Cockpit:** https://nse-quant-3d-cockpit.onrender.com
-- **3D Bull Studio:** https://nse-quant-3d-cockpit.onrender.com/preview.html
 
 The Render web service uses the free plan configuration in this repository. Free web services may spin down after inactivity and take time to wake up. A live URL does not imply an always-on service or a licensed real-time exchange feed.
 
@@ -68,7 +67,6 @@ Agent outputs are decision-support evidence, not guarantees. A signal can correc
 
 ### 3D visualization and interface
 - 3D Cash Watchlist / Neural Cockpit visualization.
-- Interactive 3D Bull Studio at `/preview.html`.
 - Responsive route-based interface with Home, Signals, Pro Chart, SMC Chart, Technical Analysis, Planner, Scanner, Risk Desk, News, Assistant, Backtest, Journal, Agents, Logs, Alerts, Settings and About views (availability depends on the deployed build).
 - Dark Obsidian and Light Ivory themes, Beginner/Pro presentation modes and mobile navigation.
 
@@ -322,5 +320,43 @@ DHANVIX is under active development. Features and integrations can differ betwee
 - [Changelog](./CHANGELOG.md)
 - [Design system](./DESIGN.md)
 - [Technical audit notes](./AUDIT.md)
+
+
+---
+
+## Future development roadmap
+
+The following items are planned or in progress. They are not presented as completed features; availability will depend on implementation, testing, data access and deployment validation.
+
+### 1. Frontend quality assurance
+- Complete browser-based end-to-end testing of all application routes on desktop and mobile.
+- Validate chart interactions, navigation, responsive layouts, loading states and error handling using Playwright or an equivalent browser test runner.
+
+### 2. Quantitative research and portfolio analytics
+- Extend the research engine with additional risk and performance measures, including Sharpe ratio, Sortino ratio, Calmar ratio, Value at Risk (VaR), Conditional Value at Risk (CVaR), correlation and regression analysis.
+- Validate calculations against independently reproducible datasets and document assumptions, sample sizes and limitations.
+
+### 3. Reinforcement-learning governance
+- Add controlled training and evaluation workflows for the optional RL research worker.
+- Introduce model evaluation records, versioning, approval gates and explicit manual promotion controls.
+- Keep RL outputs in research/shadow mode; do not allow automatic promotion to live trading.
+
+### 4. Market-data and strategy coverage
+- Maintain and refresh verified NSE/BSE instrument reference data, with tests for symbol mapping and exchange separation.
+- Improve market-data quality monitoring and prepare an integration boundary for an appropriately licensed broker or exchange-data provider.
+- Keep strategies that require unavailable order-book, market-depth or time-and-sales data clearly marked as unavailable until suitable data access exists.
+
+### 5. Market calendar and operational readiness
+- Incorporate and verify the official 2027 NSE/BSE trading holiday calendar when published.
+- Complete real-browser UI validation, live PostgreSQL validation, Docker Compose build/start testing and resource monitoring on the target Linux environment.
+- Prepare persistent database backups, restore testing, HTTPS, monitoring and recovery procedures for AWS staging.
+
+### 6. Cloud deployment and reliability
+- Validate the API, background worker, scheduler and optional RL worker as separate services.
+- Verify persistent shared state, restart behavior, health checks, logs, memory limits and recovery after instance restarts.
+- Automate repeatable, reviewed deployments from GitHub after staging acceptance.
+
+**Roadmap principle:** DHANVIX will remain a decision-support and paper-trading platform by default. Live order execution, if ever considered, requires a separately reviewed broker integration, explicit authorization, comprehensive testing and applicable regulatory/compliance review.
+
 
 **Built by CMS105 — DHANVIX BY CMS.**
