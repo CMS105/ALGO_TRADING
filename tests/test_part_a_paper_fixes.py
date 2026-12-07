@@ -312,6 +312,38 @@ def test_a6_cost_aware_gate_3x_cost_and_net_rr_1_5(tmp_path):
     assert r_ok["accepted"] is True
 
 
+def test_a7_universe_filter_price_50_turnover_and_min_stop_0_5_pct():
+    from core.strategy_engine import evaluate_strategy_setup
+
+    ts = pd.date_range("2026-12-01 09:15", periods=40, freq="5min", tz="Asia/Kolkata")
+    # 1. Price < 50 INR (e.g. IDEA @ 12 INR) must be rejected by UNIVERSE_FILTER
+    df_cheap = pd.DataFrame(
+        [{"Open": 12.0, "High": 12.1, "Low": 11.9, "Close": 12.0, "Volume": 100_000} for _ in ts],
+        index=ts,
+    )
+    s_cheap = evaluate_strategy_setup(df_cheap, symbol="IDEA", strategy_name="ORB_MOMENTUM", now_dt=ts[-1].to_pydatetime(), is_market_open=True)
+    assert s_cheap.direction == "NO_TRADE"
+    assert "UNIVERSE_FILTER" in s_cheap.explanation
+
+    # 2. Low-turnover symbol (price 200, vol 500 -> 75 * 100k = 7.5M < 50M) must be rejected
+    df_ill = pd.DataFrame(
+        [{"Open": 200.0, "High": 201.0, "Low": 199.0, "Close": 200.0, "Volume": 500} for _ in ts],
+        index=ts,
+    )
+    s_ill = evaluate_strategy_setup(df_ill, symbol="ILLIQ", strategy_name="ORB_MOMENTUM", now_dt=ts[-1].to_pydatetime(), is_market_open=True)
+    assert s_ill.direction == "NO_TRADE"
+    assert "UNIVERSE_FILTER" in s_ill.explanation
+
+    # 3. Valid high-turnover symbol with tight manual SL (< 0.5%) must be rejected by min stop 0.5%
+    df_ok = pd.DataFrame(
+        [{"Open": 500.0, "High": 501.0 + i * 0.2, "Low": 499.0 + i * 0.2, "Close": 500.5 + i * 0.2, "Volume": 10_000} for i, _ in enumerate(ts)],
+        index=ts,
+    )
+    s_sl = evaluate_strategy_setup(df_ok, symbol="SBIN", strategy_name="ORB_MOMENTUM", now_dt=ts[-1].to_pydatetime(), is_market_open=True, manual_sl_override=507.8)
+    assert s_sl.direction == "NO_TRADE"
+
+
+
 
 
 
