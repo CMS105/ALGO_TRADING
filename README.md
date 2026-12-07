@@ -36,6 +36,69 @@ The Render web service uses the free plan configuration in this repository. Free
 
 **Chart-data limitation:** The current free-source market-data adapter uses Yahoo Finance/yfinance for OHLCV and quote/history requests, with public NSE/BSE sources for selected exchange context and announcements. These sources are not a substitute for a licensed exchange feed or broker-provided tick-by-tick data. Availability, latency, historical depth, corporate-action treatment and intraday coverage can vary. DHANVIX tracks provider and data freshness; users should check the displayed data status before relying on a chart or analysis. Do not interpret a delayed public quote as real-time execution data.
 
+
+### Strategy research catalogue
+
+DHANVIX combines a small baseline strategy set with a broader 12-setup research catalogue. These are rule-based hypotheses for Indian cash-equity intraday research—not recommendations and not claims of proven profitability. The catalogue records the intended market regime, session, timeframe, entry concept, invalidation condition, data dependencies and evidence status.
+
+#### Baseline strategy set
+
+| Strategy | Core idea | Typical confirmation |
+|---|---|---|
+| VWAP / EMA Pullback | Join an established intraday trend after a pullback toward VWAP or a short EMA | EMA 9/21 direction, price reclaim/hold around VWAP, RSI and relative-volume confirmation |
+| ORB Momentum | Trade a confirmed break from an opening or short-term consolidation range | Completed range, candle close beyond range, volume expansion and broader index direction |
+| Supertrend / Volume Reversal | Evaluate a Supertrend direction change with participation confirmation | Supertrend flip, relative volume and VWAP alignment |
+
+#### Extended 12-setup catalogue
+
+| # | Setup | Research hypothesis | Main filter / invalidation |
+|---:|---|---|---|
+| 1 | Relative Strength / Weakness vs Nifty | Prefer stocks outperforming a rising benchmark or underperforming a falling benchmark | Benchmark agreement and liquidity; invalidate if the index diverges or price returns inside the breakout range |
+| 2 | Day High / Low Breach with Index Agreement | Trade a break of the developing session high/low in the direction of the index | Relative-volume expansion; avoid late chasing and invalidate on a close back inside the range |
+| 3 | 5 EMA Alert-Candle | Use an alert candle around EMA 5 and trigger on a break of its opposite extreme | Explicit alert-candle high/low and stop; test the 5m and 15m variants separately |
+| 4 | Inside-Candle Breakout | Trade expansion from a candle contained within the prior mother candle | Break of the inside-bar boundary; opposite boundary is the invalidation reference |
+| 5 | Post-12:30 Consolidation Breakout | Look for an afternoon expansion after a tight midday range | Volume expansion and directional alignment; invalidate if price re-enters the box |
+| 6 | 15-Minute Opening Range Breakout | Trade a break of the completed 09:15–09:30 IST range | Test trend-day filters separately; failed close back inside the range invalidates the setup |
+| 7 | Full-Gap Opening Range Breakout | Look for opening-range continuation when the open is beyond the previous day's high/low | Gap direction and OR breakout must agree; gap fill invalidates continuation |
+| 8 | Last-Hour / Closing Momentum | Participate in a sustained late-session trend | VWAP/EMA and volume alignment; same-session exit rules apply |
+| 9 | Market Profile / Value-Area Trading | Evaluate rejection or reclaim around verified VAH/VAL levels | Requires genuine Market Profile/TPO inputs; remains unavailable when those inputs are absent |
+| 10 | M and W Reversal Patterns | Evaluate double-top/double-bottom structures after neckline confirmation | No signal before a confirmed neckline break; invalidate on a reclaim of the pattern extreme |
+| 11 | Trap / Stop-Hunt Reversal | Evaluate a failed breakout followed by a decisive close back through the level | Objective false-break level and wick-based invalidation |
+| 12 | Order-Book / Tape Scalping | Research bid/ask depth imbalance and trade-flow velocity near key levels | Requires timestamped L2 depth and tick data; disabled when those data are unavailable |
+
+**Implementation and lifecycle status:** The catalogue metadata and causal evaluators are in `core/strategy_catalogue.py` and `core/strategy_catalogue_rules.py`. A strategy being present in the catalogue or having an evaluator does not mean it is approved for use. The application distinguishes research, backtesting, validation, shadow testing, approved, disabled and data-unavailable states. The Market Profile setup must remain unavailable without verified profile data; the order-book/tape setup is not implemented and must remain unavailable without genuine L2/tick data. Never synthesize either data type from ordinary OHLCV candles.
+
+#### Chart patterns and price-action structures
+
+The pattern layer also detects or evaluates ORB breakouts/breakdowns, bull/bear flags, pennants, double tops/bottoms, head-and-shoulders and inverse head-and-shoulders, cup-and-handle, ascending/descending triangles, bullish/bearish engulfing candles, hammer/shooting-star candles, inside bars and gap-fill/continuation structures. SMC overlays include swing structure (HH/HL/LH/LL), Break of Structure (BOS), Change of Character (CHoCH), order blocks, fair-value gaps, liquidity sweeps, breaker blocks and premium/discount zones.
+
+These are descriptive features and candidate conditions. A detected pattern is not a standalone trade instruction; confirmation, data quality, risk approval and out-of-sample testing still apply.
+
+#### How the strategies are researched and evaluated
+
+The research workflow is designed to reduce hindsight bias and overfitting:
+
+1. **Define the hypothesis before testing:** document market regime, timeframe, session window, entry trigger, stop/invalidation, exit logic and required data.
+2. **Use time-ordered data:** construct signals only from information available at that bar. Do not use future candles to confirm a swing or pattern.
+3. **Separate development and evaluation:** use chronological training/development, validation and untouched out-of-sample periods; use walk-forward tests when enough history is available.
+4. **Model realistic frictions:** include brokerage, STT, exchange transaction charges, GST, stamp duty, spread, slippage, partial fills and liquidity constraints where data permits.
+5. **Measure more than win rate:** report trade count, expectancy in R, average win/loss, profit factor, maximum drawdown, exposure, turnover and performance by symbol, regime, session and year.
+6. **Check robustness:** compare parameter variants, benchmark-relative results and buy-and-hold or simple baseline comparisons; test sensitivity to costs and missing data.
+7. **Paper/shadow test before approval:** record live-time signals without placing orders, compare expected and observed fills, monitor drift and require explicit human approval. No strategy is promoted automatically.
+
+A backtest is only as credible as its data and assumptions. Survivorship bias, look-ahead bias, overfitting, corporate actions, stale instruments, missing candles and optimistic fills can materially distort results. Results from US-market academic studies do not establish an edge in Indian equities; every rule must be re-tested on the relevant NSE/BSE universe and period.
+
+#### Research foundations and source transparency
+
+The strategy ideas are drawn from a mixture of peer-reviewed technical-analysis research, exchange data documentation, established indicator/market-structure concepts and practitioner-originated Indian intraday hypotheses. The exact thresholds, combinations, session filters, risk rules and code in DHANVIX are project-specific implementations and should not be attributed to any paper unless that paper explicitly specifies them.
+
+- **Lo, Mamaysky & Wang (2000), “Foundations of Technical Analysis: Computational Algorithms, Statistical Inference, and Empirical Implementation,” *The Journal of Finance*.** Research on systematic/algorithmic recognition of chart patterns and whether patterns add information. It motivates objective, reproducible pattern definitions; it does not validate DHANVIX's individual pattern thresholds or Indian intraday profitability. [NBER working paper](https://www.nber.org/papers/w7613) · [Journal of Finance version](https://doi.org/10.1111/0022-1082.00265)
+- **Brock, Lakonishok & LeBaron (1992), “Simple Technical Trading Rules and the Stochastic Properties of Stock Returns,” *The Journal of Finance*.** Examines moving-average and trading-range-break rules on historical Dow Jones data using statistical tests. It is relevant background for trend and breakout hypotheses, not evidence that those rules work today in NSE/BSE cash equities. [Journal article](https://doi.org/10.1111/j.1540-6261.1992.tb04681.x)
+- **NSE Data & Analytics — Historical Data Dissemination, Capital Market Segment.** Describes exchange historical datasets such as bhavcopy, index data, security masters, order-book snapshots and trades. This is a reference for the types of primary-market data needed for stronger research; access, licensing and completeness must be checked before use. [NSE historical-data documentation](https://nsearchives.nseindia.com/web/sites/default/files/inline-files/Data_details_CM_1.pdf)
+- **Practitioner-originated Indian intraday material.** The 12-setup catalogue records practitioner/community attributions (including Indian intraday research summaries and technique notes) alongside an evidence-quality label. These are treated as hypothesis sources, not peer-reviewed proof. Where the repository does not contain a verifiable public bibliographic reference, the attribution is intentionally kept broad rather than inventing a citation.
+
+**Important distinction:** Research references inform the design of hypotheses and testing discipline. They do not certify the strategies, imply endorsement by the cited authors/exchanges, or guarantee performance. DHANVIX's own backtests and paper/shadow records must provide the evidence for any future approval.
+
 ### Multi-agent analysis
 The cash-equity analysis pipeline is organized into eight specialist agents:
 
