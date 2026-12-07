@@ -153,6 +153,9 @@ class AlertConfig:
     TELEGRAM_CHAT_ID2: str = os.getenv("TELEGRAM_CHAT_ID2", os.getenv("TELEGRAM_CHAT_ID_2", ""))
     TELEGRAM_CHAT_ID3: str = os.getenv("TELEGRAM_CHAT_ID3", os.getenv("TELEGRAM_CHAT_ID_3", ""))
     TELEGRAM_CHAT_IDS: str = os.getenv("TELEGRAM_CHAT_IDS", "")
+    TELEGRAM_ALLOWED_CHAT_IDS: str = os.getenv("TELEGRAM_ALLOWED_CHAT_IDS", "")
+    TELEGRAM_WEBHOOK_SECRET: str = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
+    TELEGRAM_ALERT_COOLDOWN_SECONDS: int = int(os.getenv("TELEGRAM_ALERT_COOLDOWN_SECONDS", "300"))
     ALERT_DEDUP_TTL_SECONDS: int = int(os.getenv("ALERT_DEDUP_TTL_SECONDS", "900"))
     ALERT_MAX_RETRIES: int = int(os.getenv("ALERT_MAX_RETRIES", "2"))
 
@@ -195,6 +198,20 @@ class AlertConfig:
                 if cid and cid not in seen:
                     seen.add(cid)
                     out.append(cid)
+        return out
+
+    def allowed_telegram_chat_ids(self) -> List[str]:
+        """Authorized Telegram sender chat IDs (TELEGRAM_ALLOWED_CHAT_IDS or all configured chat IDs)."""
+        raw_allow = (self.TELEGRAM_ALLOWED_CHAT_IDS or "").strip()
+        if not raw_allow:
+            return self.all_telegram_chat_ids()
+        out: List[str] = []
+        seen = set()
+        for item in raw_allow.replace(";", ",").replace(" ", ",").split(","):
+            cid = item.strip()
+            if cid and cid not in seen:
+                seen.add(cid)
+                out.append(cid)
         return out
 
     def allowed_whatsapp_recipients(self) -> List[str]:
@@ -261,6 +278,10 @@ class WorkerConfig:
     STALE_HEARTBEAT_SECONDS: int = int(os.getenv("STALE_HEARTBEAT_SECONDS", "60"))
     RL_INFERENCE_REMOTE: bool = os.getenv("RL_INFERENCE_REMOTE", "false").strip().lower() in ("1", "true", "yes")
     RL_INFERENCE_TIMEOUT_SECONDS: float = float(os.getenv("RL_INFERENCE_TIMEOUT_SECONDS", "6"))
+    RL_ARTIFACT_DIR: str = os.getenv("RL_ARTIFACT_DIR", os.path.join(DATA_DIR, "rl_models"))
+    RL_MIN_EXPERIENCES_FOR_TRAIN: int = int(os.getenv("RL_MIN_EXPERIENCES_FOR_TRAIN", "12"))
+    VALIDATION_MAX_SYMBOLS: int = int(os.getenv("VALIDATION_MAX_SYMBOLS", "12"))
+    VALIDATION_BSE_MAX_SYMBOLS: int = int(os.getenv("VALIDATION_BSE_MAX_SYMBOLS", "4"))
     MAX_JOB_RETRIES: int = int(os.getenv("MAX_JOB_RETRIES", "3"))
     RETRY_BACKOFF_BASE_SECONDS: int = int(os.getenv("RETRY_BACKOFF_BASE_SECONDS", "15"))
 

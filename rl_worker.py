@@ -81,7 +81,26 @@ class CloudRLWorkerRunner:
         return frame.dropna(how="all")
 
     def _execute(self, job: Dict[str, Any]) -> str:
+        jtype = str(job.get("job_type") or JobType.RL_INFERENCE)
         payload = job.get("payload") or {}
+        if jtype == JobType.RL_TRAINING:
+            from core.rl.trainer import run_cloud_rl_training_cycle
+
+            frame = self._restore_frame(payload.get("bars"))
+            res = run_cloud_rl_training_cycle(
+                self.orchestrator.storage,
+                trigger_mode=str(payload.get("trigger_mode") or "SCHEDULED"),
+                worker_id=self.worker_id,
+                job_queue_id=int(job["job_id"]) if str(job.get("job_id", "")).isdigit() else None,
+                force=bool(payload.get("force", False)),
+                min_experiences=int(payload.get("min_experiences") or 12),
+                epochs=int(payload.get("epochs") or 12),
+                symbol=str(payload.get("symbol") or "RELIANCE"),
+                exchange=str(payload.get("exchange") or "NSE"),
+                market_df=frame,
+            )
+            return json.dumps(res, default=str, separators=(",", ":"))
+
         params = dict(payload.get("params") or {})
         frame = self._restore_frame(payload.get("bars"))
         if frame is None or frame.empty:
@@ -108,10 +127,10 @@ class CloudRLWorkerRunner:
             return 0
 
         self._heartbeat("OPERATIONAL")
-        self.queue.recover_stuck_jobs(job_types=(JobType.RL_INFERENCE,))
+        self.queue.recover_stuck_jobs(job_types=(JobType.RL_INFERENCE, JobType.RL_TRAINING))
         job = self.queue.claim_next_job(
             self.worker_id,
-            job_types=(JobType.RL_INFERENCE,),
+            job_types=(JobType.RL_INFERENCE, JobType.RL_TRAINING),
         )
         if not job:
             return 0

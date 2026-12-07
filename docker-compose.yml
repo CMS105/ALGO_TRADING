@@ -77,6 +77,8 @@ services:
       APP_ENV: production
       SERVICE_ROLE: worker
       WORKER_ID: cloud-worker-1
+      RL_INFERENCE_REMOTE: "true"
+      RL_INFERENCE_TIMEOUT_SECONDS: "6"
       OMP_NUM_THREADS: "1"
       MKL_NUM_THREADS: "1"
       OPENBLAS_NUM_THREADS: "1"

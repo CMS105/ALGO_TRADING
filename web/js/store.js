@@ -318,19 +318,17 @@ class DhanvixStore {
   }
 
   async runValidationCycle(timeframe = "5m") {
-    const res = await fetch(`/api/validation/run-cycle?timeframe=${encodeURIComponent(timeframe)}`, { method: "POST" });
-    const json = await res.json();
+    const json = await this._apiJson(`/api/validation/run-cycle?timeframe=${encodeURIComponent(timeframe)}`, { method: "POST" });
     if (json.state) this._persistSnapshot(json.state);
     return json;
   }
 
   async resetPaperAccount(capitalInr = 100000, leverageX = 1.0) {
-    const res = await fetch("/api/paper/reset", {
+    const json = await this._apiJson("/api/paper/reset", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ capital_inr: Number(capitalInr), leverage_x: Number(leverageX) }),
     });
-    const json = await res.json();
     if (json.state) this._persistSnapshot(json.state);
     return json;
   }
@@ -343,6 +341,75 @@ class DhanvixStore {
   async pushDailyIphone(capital, maxPrice = 500) {
     const res = await fetch(`/api/assistant/push-daily?capital=${encodeURIComponent(capital)}&max_price=${encodeURIComponent(maxPrice)}`, { method: "POST" });
     return res.json();
+  }
+
+  _authHeaders(extra = {}) {
+    const headers = { ...extra };
+    try {
+      const tok = window.localStorage.getItem("dx_api_token") || "";
+      if (tok) headers["X-API-Key"] = tok;
+    } catch (_) {}
+    return headers;
+  }
+
+  async _apiJson(url, opts = {}) {
+    const res = await fetch(url, {
+      ...opts,
+      headers: this._authHeaders(opts.headers || {}),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401) {
+        const entered = window.prompt("Enter DHANVIX API token to authorize this action:");
+        if (entered && entered.trim()) {
+          window.localStorage.setItem("dx_api_token", entered.trim());
+          return this._apiJson(url, opts);
+        }
+      }
+      throw new Error(json.detail || `HTTP ${res.status}`);
+    }
+    return json;
+  }
+
+  async fetchOpportunities(limit = 30) {
+    return this._apiJson(`/api/opportunities?limit=${encodeURIComponent(limit)}`);
+  }
+
+  async fetchPaperPerformance(filters = {}) {
+    const q = new URLSearchParams();
+    if (filters.exchange) q.set("exchange", filters.exchange);
+    if (filters.strategy) q.set("strategy", filters.strategy);
+    if (filters.symbol) q.set("symbol", filters.symbol);
+    if (filters.outcome) q.set("outcome", filters.outcome);
+    return this._apiJson(`/api/paper/performance?${q.toString()}`);
+  }
+
+  async fetchRlGovernance() {
+    return this._apiJson("/api/rl/models");
+  }
+
+  async triggerRlTraining(payload = {}) {
+    return this._apiJson("/api/rl/train", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async promoteRlModel(modelVersion, approvedBy = "operator", notes = "") {
+    return this._apiJson("/api/rl/promote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model_version: modelVersion, approved_by: approvedBy, notes, approve: true }),
+    });
+  }
+
+  async rollbackRlModel(targetVersion, reason = "Manual operator rollback") {
+    return this._apiJson("/api/rl/rollback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target_version: targetVersion, reason, approve: true }),
+    });
   }
 
   async askAssistant(question, capital, maxPrice = 500, detailed = false) {
@@ -359,24 +426,6 @@ class DhanvixStore {
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  async runValidationCycle(timeframe = "5m") {
-    const res = await fetch(`/api/validation/run-cycle?timeframe=${encodeURIComponent(timeframe)}`, { method: "POST" });
-    const json = await res.json();
-    if (json.state) this._persistSnapshot(json.state);
-    return json;
-  }
-
-  async resetPaperAccount(capitalInr = 100000, leverageX = 1.0) {
-    const res = await fetch("/api/paper/reset", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ capital_inr: Number(capitalInr), leverage_x: Number(leverageX) }),
-    });
-    const json = await res.json();
-    if (json.state) this._persistSnapshot(json.state);
-    return json;
   }
 }
 

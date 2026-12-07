@@ -6,6 +6,7 @@
 
 import { esc, fmtINR, fmtCompactINR, infoTip, getDynamicAgentCount, JARGON_GLOSSARY, APP_VERSION, humanizeTag, cleanEngineSummary } from "/js/branding.js";
 import { showToast, safeRenderWidget } from "/js/ui.js";
+import { renderRlGovernanceCard, bindRlGovernanceEvents } from "/js/views_paper.js";
 
 const MIN_WINRATE_SAMPLE = 30;
 
@@ -506,6 +507,17 @@ export function mountJournal(mountEl, store) {
 /* ═══════════════ ROUTE 15: AGENTS (DYNAMIC COUNT) ═══════════════ */
 export function mountAgents(mountEl, store) {
   let selAgent = "news_agent";
+  let rlGov = null;
+
+  const loadGov = async () => {
+    try {
+      rlGov = await store.fetchRlGovernance();
+    } catch (_) {
+      rlGov = null;
+    }
+    render();
+  };
+
   const render = () => safeRenderWidget(mountEl, () => {
     const dir = store.state?.agents_directory || [];
     const logs = store.state?.agent_logs || [];
@@ -523,6 +535,7 @@ export function mountAgents(mountEl, store) {
       </div>
 
       ${renderRlHealthPanel(store.state?.rl_research || {})}
+      ${renderRlGovernanceCard(rlGov)}
       <div class="dx-2col">
         <section class="dx-card">
           <div class="dx-ag-list">
@@ -553,8 +566,9 @@ export function mountAgents(mountEl, store) {
       </div>
     `;
     mountEl.querySelectorAll("[data-ag-sel]").forEach((b) => { b.onclick = () => { selAgent = b.dataset.agSel; render(); }; });
+    bindRlGovernanceEvents(mountEl, store, loadGov);
   });
-  render();
+  loadGov();
   const unsub = store.subscribe(render);
   return { unmount: () => unsub() };
 }

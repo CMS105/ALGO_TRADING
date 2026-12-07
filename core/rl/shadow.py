@@ -76,6 +76,14 @@ class RLShadowEngine:
         if self._cached_policy is not None and self._cached_version == ver:
             return self._cached_policy
         path = active.get("artifact_path") or ""
+        if (not path or not os.path.exists(path)):
+            try:
+                from core.rl.artifacts import RLArtifactStore
+                materialized = RLArtifactStore(self.storage).materialize_checkpoint(ver, preferred_path=path or None)
+                if materialized:
+                    path = materialized
+            except Exception:
+                pass
         if path and os.path.exists(path):
             self._cached_policy = DoubleDQNPolicy.load(path)
             self._cached_version = ver

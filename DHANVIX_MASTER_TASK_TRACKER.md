@@ -3,8 +3,8 @@
 **Workspace Repository:** `c:\Users\dell\OneDrive\Desktop\YT STREAMING\nse-quant-ladder`
 **GitHub Remote:** `https://github.com/CMS105/ALGO_TRADING.git` (referenced previously as `Intraday-Trading-indian-market-AI-automated-bot`)
 **Target Deployment Architecture:** AWS EC2 Ubuntu -> Docker Compose (`api`, `worker`, `scheduler`, `rl-worker`) -> Persistent PostgreSQL
-**Audited Git Base:** `main` at `445c4d2` (+ local uncommitted audit/remediation changes for review before push/deploy)
-**Last Updated (IST):** `2026-12-07 18:35 IST`
+**Audited Git Base:** `main` at `8dc7d18` (plus local README & Paper/RL Cloud Readiness Audit updates)
+**Last Updated (IST):** `2026-12-07 19:15 IST`
 
 > **Allowed Status Enum:** `NOT STARTED` | `IN PROGRESS` | `BLOCKED` | `IMPLEMENTED` | `VERIFIED`
 
@@ -26,6 +26,8 @@
 | **AUD-DOCS-AWS** | AWS EC2 Ubuntu + Docker Compose + Persistent PostgreSQL deployment & backup documentation | P1 | `NOT STARTED` | Authored `DEPLOYMENT_AWS.md` (swapfile, 2 GB RAM budget, Security Groups, Nginx TLS, Compose external vs `--profile local-pg`, `/api/system-health` verification, `pg_dump`/`pg_restore`) and updated `README.md` | `DEPLOYMENT_AWS.md`, `README.md` | Document consistency cross-check against `docker-compose.yml` & `.env.example` | Verified all paths, ports, env vars match implementation | None | **VERIFIED** |
 | **W01–W07-RL-OPS** | Calendar (2025–2026), Backtest engine, 12-setup Catalogue, Double-DQN RL Worker, Shadow & Paper validation | P2 | `IN PROGRESS` | Audited existing modules: deterministic core (`test_strategy_engine`), calendar (`test_market_calendar`), backtester (`test_backtest_engine`), work 05/06/07 suites (`test_rl_engine`, `test_work06_strategy_rl`, `test_work07_shadow_paper`) verified intact | No breaking rewrites | Full pytest run (`138` tests across all 13 test modules) | `138 passed in 320.99s` (0 failed, 0 skipped) | No trained/approved RL policy in live DB (`rl_models: 0`); `STRAT_09`/`STRAT_12` remain `DATA_UNAVAILABLE` without L2/TPO; 2027 holiday calendar circular needed before Jan 2027 | **VERIFIED** |
 | **DEPLOY-EC2** | Live AWS EC2 provisioning, RDS/Postgres `DATABASE_URL` cutover, TLS & post-deploy smoke run | P1 | `BLOCKED` | Deferred intentionally per user directive ("production deployment is intentionally postponed until development and validation are complete") | — | Not executed locally | Not run (awaiting EC2 host / user approval) | Requires EC2 Ubuntu host, `.env` secrets, domain/TLS, and approval to push & deploy | **BLOCKED** |
+| **AUD-PAPER-CLOUD** | End-to-end audit of continuous cloud Paper Trading pipeline, lifecycle, P&L, PG persistence & deduplication | P0 | `IN PROGRESS` | Audited `paper_trading.py`, `shadow_validation.py`, `orchestrator.py`, `worker.py`, `scheduler.py`, `storage.py`, `docker-compose.yml` (`72` targeted tests run cleanly) | `DHANVIX_MASTER_TASK_TRACKER.md` (read-only audit; zero trading code modified) | `pytest -v test_work07_shadow_paper.py test_work06_strategy_rl.py test_rl_engine.py test_rl_worker_routing.py test_rl_optional_dependency.py test_audit_fixes.py` | `72 passed` (`113.26s`, Windows SQLite/local Torch) | **Cloud Blocker:** `worker` lacks `RL_INFERENCE_REMOTE=true` in `docker-compose.yml` + `shadow_validation.py:278` treats `UNAVAILABLE_DEPENDENCY` as RL `NO_TRADE` veto; `VARIANT_C_ATR_TRAIL` never sets `breakeven_moved`; no multi-container DB unique lock across `api`+`worker`; `ConfluenceAgent` signals (`signals_journal`) bypass `PaperTradingEngine`; `run_live_validation_cycle` scans `NSE` only (`<=4` syms); `reset_paper_account()` leaves open `paper_positions` | **BLOCKED** |
+| **AUD-RL-CLOUD** | End-to-end audit of `rl_worker.py`, `core/rl/*` training, experience ingestion, model governance & 4-service stack | P0 | `IN PROGRESS` | Audited `rl_worker.py`, `core/rl/{observation,reward,environment,policy,shadow,trainer}.py`, `core/jobs.py`, `web_server.py`, Dockerfiles & Compose | `DHANVIX_MASTER_TASK_TRACKER.md` (read-only audit; zero trading code modified) | Same `72`-test verification run + code-path trace | `72 passed` (unit level only) | **Missing / Broken for Cloud:** Zero runtime callers of `train_and_evaluate_rl_candidate()`; `RL_RESEARCH_MAINTENANCE` only prunes logs; `_ingest_finalized_storage_experiences` skips 100% of live `SHADOW` (`list` vs `dict`) and `PAPER` (`missing schema_version`) rows; `rl_models` starts empty (no promoted model); no `/api/rl/*` train/promote/rollback endpoints or UI controls; Render worker disk unshared across containers | **BLOCKED** |
 
 ---
 
@@ -37,3 +39,41 @@
   1. `docker` / `docker compose` CLI is not installed on this Windows host (image builds & container startup not run locally).
   2. Live PostgreSQL server is not installed/running on this Windows host (PostgreSQL compatibility verified via strict SQL dialect/mocked `psycopg` harness covering all 24 tables & 12 indexes).
   3. Playwright / Chromium headless runner is not installed in Python locally (frontend verified via FastAPI `TestClient`, static route/DOM checks, and `node --check`).
+
+---
+
+## 3. Paper Trading & RL Cloud Readiness Audit (`2026-12-07 19:15 IST`)
+
+**Final Cloud Readiness Verdict:** **`PARTIALLY READY`** (Architectural core and unit logic exist, **but NOT READY for unattended continuous cloud operation** without fixing critical cloud-wiring blockers below. `ALLOW_LIVE_ORDERS=false` and `TRADING_MODE=DECISION_SUPPORT` remain strictly enforced.)
+
+### 3A. Evidence-Backed Blockers Discovered During Inspection
+1. **Cloud Worker Paper-Trading Starvation (`docker-compose.yml` + `core/rl/shadow.py:463` + `core/shadow_validation.py:278`):**
+   - `Dockerfile` omits PyTorch (`TORCH_AVAILABLE=False`), and `docker-compose.yml` sets `RL_INFERENCE_REMOTE=true` **only** on `api`, omitting it on `worker` (which defaults to `false` in `config.py:262`).
+   - When `worker` executes `LIVE_VALIDATION` or `SYMBOL_ANALYSIS`, `RLShadowEngine` runs locally without PyTorch and returns `model_version="UNAVAILABLE_DEPENDENCY"` and `selected_action="NO_TRADE"`. `ShadowValidationEngine` (`shadow_validation.py:278`) checks `if rl_ver != "NONE_UNAPPROVED":`, misclassifies `"UNAVAILABLE_DEPENDENCY"` as an active RL decision, and forces `NO_TRADE` (`RL_VETO_OR_NO_TRADE`) — preventing deterministic setups from opening any cloud paper trades.
+2. **Broken Live RL Experience Ingestion (`core/rl/trainer.py:118-123`):**
+   - `_ingest_finalized_storage_experiences()` skips **every** live `mode="PAPER"` row (whose `StrategySetup.rl_observation` lacks `schema_version == "2.0.0"`) and **every** live `mode="SHADOW"` row (whose `RLObservation.to_dict()` stores `"features"` as a `list` while `"feature_dict"` holds the named dict, failing `isinstance(feats, dict)`).
+3. **Absent Cloud RL Training Loop & Governance Surface (`rl_worker.py`, `core/jobs.py:532`, `web_server.py`):**
+   - `rl_worker.py` only consumes `JobType.RL_INFERENCE` (shadow inference). Scheduled `RL_RESEARCH_MAINTENANCE` (`core/jobs.py:532-539`) only prunes old jobs/logs/candles/alerts and invokes zero training.
+   - `train_and_evaluate_rl_candidate()` has zero callers outside `tests/`, `rl_models` starts empty (so `rl_worker` idles on `WAITING FOR APPROVED MODEL`), and no `/api/rl/*` API routes or UI controls exist for triggering offline training or manual promotion/rollback (`promote_rl_model` requires Python CLI invocation).
+4. **Paper Engine Lifecycle & Multi-Container Consistency (`core/paper_trading.py`, `core/storage.py:1916`, `engine/orchestrator.py`):**
+   - `ExitVariant.VARIANT_C_ATR_TRAIL` never sets `breakeven_moved = True` automatically in `PaperTradingEngine.process_market_bars` (trailing check at `L735` requires `be_moved`, which only `VARIANT_B_PARTIAL_1R_BE` sets at `L813`).
+   - Duplicate prevention (`paper_trading.py:348`, `shadow_validation.py:328`) checks `SELECT` before `INSERT` using only an in-process `threading.Lock`, leaving a race condition when `api` and `worker` share PostgreSQL without a DB unique constraint.
+   - `ConfluenceAgent` signals (`signals_journal`) do not create `PaperTradingEngine` positions; `run_live_validation_cycle` (`L2624`) evaluates at most `4` symbols hardcoded to `exchange="NSE"`; `reset_paper_account()` (`storage.py:1916`) resets `paper_accounts` without closing active `paper_positions` or resetting `paper_equity_curve`.
+
+### 3B. Targeted Audit Test Run (`2026-12-07 19:15 IST`)
+- **Command:** `python -B -m pytest -v nse-quant-ladder/tests/test_work07_shadow_paper.py nse-quant-ladder/tests/test_work06_strategy_rl.py nse-quant-ladder/tests/test_rl_engine.py nse-quant-ladder/tests/test_rl_worker_routing.py nse-quant-ladder/tests/test_rl_optional_dependency.py nse-quant-ladder/tests/test_audit_fixes.py`
+- **Observed Result:** **`72 passed, 0 failed, 0 skipped` in `113.26s (0:01:53)`** (executed on Windows host with local `torch` + isolated SQLite fixtures; multi-container Docker / live PostgreSQL integration remains untested locally).
+
+---
+
+## 4. Implementation Update (`fix/paper-trading-rl-cloud-readiness` · `2026-12-07`)
+
+All blocking gaps identified in Section 3A have been implemented and verified in local unit/API integration tests:
+- **Worker & RL Routing (`docker-compose.yml`, `core/shadow_validation.py`):** Enabled `RL_INFERENCE_REMOTE=true` on `worker`, fixed deterministic fallback on `UNAVAILABLE_DEPENDENCY` / `WORKER_UNAVAILABLE` / `NONE_UNAPPROVED`.
+- **Unified Paper Pipeline & Lifecycle (`core/signal_pipeline.py`, `core/paper_trading.py`, `core/storage.py`, `engine/orchestrator.py`):** Converged `ConfluenceAgent` and `ShadowValidationEngine` into unified paper submission; fixed `VARIANT_C_ATR_TRAIL` +1R breakeven activation; made `reset_paper_account` atomically cancel active paper positions and reset `paper_equity_curve`; added DB partial unique active index `idx_paper_pos_unique_active` and PostgreSQL advisory lock helper; expanded live validation to NSE + BSE with `^NSEI`/`^BSESN` index context.
+- **Calendar Extension (`core/market_calendar_data.json`, `core/market_calendar.py`):** Added 2027–2028 Indian market holiday schedules (keeping uncovered years like 2030 fail-closed `UNKNOWN`) and `sync_live_holidays()`.
+- **RL Experience, Scheduled Training & Governance (`core/rl/experience_adapter.py`, `core/rl/artifacts.py`, `core/rl/trainer.py`, `core/jobs.py`, `rl_worker.py`, `worker.py`, `web_server.py`):** Standardized 26-D `schema_version="2.0.0"` experience serialization across `PAPER` and `SHADOW`; fixed `_ingest_finalized_storage_experiences` for list/dict observations; added `JobType.RL_TRAINING` processed solely by `rl-worker`; stored SHA-256 verified model blobs in `rl_model_artifacts`; implemented authenticated `/api/rl/*` governance endpoints (`approve=true` mandatory).
+- **8-Agent Explainability & Frontend Dashboards (`core/multi_agent.py`, `core/adaptive_calibration.py`, `web/js/views_paper.js`, `web/js/router.js`, `web/js/store.js`, `web/js/views_system.js`, `web/app.js`):** Added `#/live-opportunities` and `#/paper-trading` (KPIs, 10 DB-backed Canvas charts, filterable history, open positions), removed duplicate methods in `store.js`, integrated Beta-Binomial empirical calibration + strategy auto-gating (`compute_live_calibration_profile`) from closed paper/shadow outcomes into ranking, and added RL Governance UI inside Agents.
+- **Telegram Monitoring & Webhooks (`core/telegram_monitor.py`, `adapters/alert_adapter.py`, `web_server.py`):** Added `TELEGRAM_ALLOWED_CHAT_IDS` allowlist enforcement, `/webhooks/telegram`, `update_id` deduplication, `telegram_messages` logging, concise finalized alerts, structured commands (`BOUGHT`, `SOLD`, `STATUS`, `MY POSITIONS`, `CLOSE`, `HELP`) isolated to `user_positions`, and hysteresis/cooldown risk state transitions.
+- **Architecture Documentation (`DHANVIX_RL_ARCHITECTURE_AND_LEARNING_GUIDE.pdf`, `DHANVIX_SYSTEM_ARCHITECTURE_AND_IMPROVEMENT_ROADMAP.pdf`):** Generated verified technical guides covering RL state/reward/training/calibration mechanics and full system roadmap.
+- **Local Verification Caveat:** `docker` and live `psql` are not installed on this Windows workstation, so containerized Docker Compose startup and live PostgreSQL server execution require verification on staging/Linux CI before merge.

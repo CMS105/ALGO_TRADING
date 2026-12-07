@@ -15,6 +15,7 @@ import concurrent.futures
 import datetime
 import inspect
 import json
+import os
 import queue
 import re
 import threading
@@ -41,12 +42,20 @@ from config import CASH_UNIVERSE, SYMBOL_TO_SECTOR, settings
 from core.jobs import build_system_health
 from core.market_calendar import MarketCalendarService, default_market_calendar
 from core.market_data import FreshnessStatus, assess_dataframe_quality
+from core.multi_agent import build_multi_agent_consensus
 from core.nse_universe import get_nse_universe
 from core.paper_trading import PaperTradingEngine
+from core.rl.artifacts import RLArtifactStore
 from core.rl.shadow import RLShadowEngine
 from core.shadow_validation import ShadowValidationEngine
+from core.signal_pipeline import normalize_confluence_signal
 from core.storage import AssistantStorage, IST, now_ist_str
 from core.strategy_catalogue import get_strategy_catalogue_summary
+from core.telegram_monitor import (
+    evaluate_user_positions,
+    format_finalized_trade_alert,
+    handle_authorized_telegram_message,
+)
 
 
 AGENT_LABELS = {
@@ -187,7 +196,7 @@ class MultiAgentOrchestrator:
         threading.Thread(target=self._news_loop_24x7, daemon=True, name="news-24x7").start()
         threading.Thread(target=self._planner_and_market_loop, daemon=True, name="planner-loop").start()
         threading.Thread(target=self._held_positions_monitor_loop, daemon=True, name="held-positions-monitor").start()
-        self.alerts.start_telegram_bot(self._handle_telegram_query)
+        self.alerts.start_telegram_bot(self._handle_telegram_query, meta_handler=self.handle_telegram_inbound_event)
 
     def start_market_data_refresh_loop(self) -> bool:
         """Start a lightweight scanner/trending warmup for API-only deployments."""
@@ -1208,9 +1217,21 @@ class MultiAgentOrchestrator:
                 "provider": chart_meta.get("provider", "yfinance"),
                 "is_realtime": False,
             }
+            from core.adaptive_calibration import get_cached_or_compute_calibration
+
             stats = self.storage.get_strategy_stats()
-            disabled = {s["strategy"] for s in stats if not s["enabled"]}
+            cal_prof = get_cached_or_compute_calibration(self.storage)
+            disabled = {s["strategy"] for s in stats if not s["enabled"]} | set(cal_prof.get("disabled_strategies") or ())
             sb_map = {s["strategy"]: s for s in stats}
+            for sid_k, s_meta in (cal_prof.get("strategies") or {}).items():
+                if isinstance(s_meta, dict):
+                    merged = dict(sb_map.get(sid_k) or {"strategy": sid_k})
+                    merged["enabled"] = bool(s_meta.get("enabled", True)) and merged.get("enabled", True)
+                    merged["eval_metrics"] = {
+                        "win_rate_pct": s_meta.get("win_rate_pct"),
+                        "trades": int(s_meta.get("trades") or 0),
+                    }
+                    sb_map[sid_k] = merged
             daily = self._compute_real_daily_risk()
 
             conf_res = self.confluence_agent.evaluate(
@@ -1279,6 +1300,14 @@ class MultiAgentOrchestrator:
             validation_res: Dict[str, Any] = {}
             if tf in ("5m", "15m"):
                 try:
+                    idx_df = None
+                    try:
+                        idx_sym = "^BSESN" if ex == "BSE" else "^NSEI"
+                        idx_raw = self.market_adapter.get_historical_data(idx_sym, interval=tf, period="5d")
+                        if idx_raw is not None and not idx_raw.empty:
+                            idx_df = idx_raw
+                    except Exception:
+                        idx_df = None
                     p_acct = self.paper_engine.get_account_summary()
                     validation_res = self.shadow_validator.evaluate_and_record_signal(
                         df=chart_df,
@@ -1288,6 +1317,7 @@ class MultiAgentOrchestrator:
                         provider=chart_meta.get("provider", "yfinance"),
                         is_market_open=cal_open,
                         news_items=self.storage.get_recent_news(limit=25),
+                        index_df=idx_df,
                         capital_inr=p_acct["equity_inr"],
                         daily_pnl_inr=p_acct["daily_realized_pnl_inr"],
                         trades_today=p_acct["trades_today"],
@@ -1308,7 +1338,7 @@ class MultiAgentOrchestrator:
                     sel_setup = validation_res.get("selected_setup")
                     if sel_setup and validation_res.get("decision") in ("LONG", "SHORT") and not validation_res.get("duplicate_skipped"):
                         p_res = self.paper_engine.submit_simulated_entry(
-                            sel_setup,
+                            {**sel_setup, "source_agent": "shadow_validation", "signal_source": "SHADOW"},
                             signal_id=validation_res.get("signal_id") or "",
                             rl_model_version=validation_res.get("rl_model_version", "NONE_UNAPPROVED"),
                             observation_dict=(sel_setup.get("rl_observation") or None),
@@ -1316,6 +1346,22 @@ class MultiAgentOrchestrator:
                             enforce_time_rules=enforce_time_rules,
                         )
                         validation_res["paper_submission"] = p_res
+                        if p_res.get("accepted"):
+                            self.alerts.broadcast(
+                                format_finalized_trade_alert({
+                                    **sel_setup,
+                                    "symbol": sym,
+                                    "exchange": ex,
+                                    "direction": validation_res["decision"],
+                                    "strategy_id": validation_res.get("strategy_id"),
+                                    "explanation": validation_res.get("explanation"),
+                                }),
+                                symbol=sym,
+                                channels=["TELEGRAM"],
+                                title=f"DHANVIX Signal {ex}:{sym}",
+                                category="FINALIZED_SIGNAL",
+                                dedup_key=f"tg_sig_{ex}_{sym}_{validation_res.get('signal_id')}",
+                            )
                 except Exception as exc:
                     logger.warning(f"Live shadow/paper evaluation skipped for {ex}:{sym}: {exc}")
                     rl_shadow_res["explanation"] = f"RL shadow skipped: {exc}"
@@ -1332,6 +1378,19 @@ class MultiAgentOrchestrator:
                 self.latest_quotes[sym]["symbol"] = sym
                 self.latest_quotes[sym]["ltp"] = float(tf_metrics["ltp"])
 
+            multi_agent_consensus = build_multi_agent_consensus(
+                symbol=sym,
+                exchange=ex,
+                direction=str(d.get("direction") or d.get("trade_decision") or "NO_TRADE"),
+                indicators=tf_metrics,
+                factor_votes=d.get("factor_votes") or {},
+                risk_assessment={"approved": bool(d.get("risk_approved")), "veto_reasons": d.get("risk_vetoes") or []},
+                rl_output=rl_shadow_res,
+                strategy_setup={"strategy": d.get("strategy"), "risk_reward": d.get("rr"), "market_regime": d.get("market_regime")},
+                calibrated_probability=d.get("calibrated_probability"),
+            )
+            d["multi_agent"] = multi_agent_consensus
+
             if d.get("signal_active"):
                 recent_sigs = self.storage.get_signals_journal(limit=100)
                 already = any(
@@ -1344,11 +1403,40 @@ class MultiAgentOrchestrator:
                 )
                 if not already:
                     sig_payload = {**d, "confidence": conf_res.confidence, "reasons": conf_res.reasons}
-                    self.storage.save_signal(sig_payload)
+                    saved_sig_id = self.storage.save_signal(sig_payload)
+                    norm_conf = normalize_confluence_signal(
+                        sym,
+                        {
+                            "confidence": conf_res.confidence,
+                            "reasons": conf_res.reasons,
+                            "decision": {**d, "rl_shadow": rl_shadow_res},
+                            "indicators": tf_metrics,
+                            "timeframe": tf,
+                            "updated_ist": now_ist_str(),
+                        },
+                        exchange=ex,
+                        signal_id=saved_sig_id,
+                    )
+                    conf_paper_res = None
+                    if norm_conf is not None and tf in ("5m", "15m"):
+                        conf_paper_res = self.paper_engine.submit_signal(
+                            norm_conf.to_shadow_compatible_dict(),
+                            is_market_open=cal_open,
+                            enforce_time_rules=enforce_time_rules,
+                        )
+                        if isinstance(validation_res, dict) and conf_paper_res.get("accepted"):
+                            validation_res["confluence_paper_submission"] = conf_paper_res
                     self.alerts.broadcast(
-                        f"{d['direction']} {ex}:{sym} ({d['strategy']} v{d.get('strategy_version', '1.0.0')}) | "
-                        f"Entry ₹{d['entry']} SL ₹{d['sl']} T1 ₹{d['t1']} T2 ₹{d['t2']} | R:R 1:{d['rr']}",
+                        format_finalized_trade_alert({
+                            **sig_payload,
+                            "exchange": ex,
+                            "rl_action": rl_shadow_res.get("selected_action"),
+                            "explanation": conf_res.summary,
+                        }),
                         symbol=sym,
+                        title=f"DHANVIX Signal {ex}:{sym}",
+                        category="FINALIZED_SIGNAL",
+                        dedup_key=f"conf_sig_{ex}_{sym}_{d['direction']}_{saved_sig_id}",
                     )
 
             analysis_bundle = {
@@ -1365,6 +1453,7 @@ class MultiAgentOrchestrator:
                 "aiml": aiml_res.data,
                 "rl_shadow": rl_shadow_res,
                 "validation": validation_res,
+                "multi_agent": multi_agent_consensus,
                 "fibonacci": tf_metrics.get("fibonacci", {}),
                 "ma20_200": tf_metrics.get("ma20_200", {}),
                 "market_phase": tf_metrics.get("market_phase", {}),
@@ -2291,10 +2380,12 @@ class MultiAgentOrchestrator:
         else:
             rl_worker_status = "STALE" if heartbeat_state != "FAILED" else "FAILED"
 
-        # The model file belongs to the worker's filesystem, not necessarily the API
-        # container. Only trust an artifact check reported by a fresh worker heartbeat.
+        # Artifact is available if confirmed either by live worker heartbeat OR durable DB artifact store.
+        artifact_in_db = bool(
+            active_rl_model and RLArtifactStore(self.storage).get_rl_model_artifact(str(active_rl_model.get("model_version") or ""))
+        )
         active_model_artifact_exists = bool(
-            active_rl_model and heartbeat_fresh and rl_worker_meta.get("active_model_available")
+            active_rl_model and ((heartbeat_fresh and rl_worker_meta.get("active_model_available")) or artifact_in_db)
         )
 
         if active_rl_model and active_model_artifact_exists:
@@ -2363,6 +2454,8 @@ class MultiAgentOrchestrator:
             "processed_inference_jobs": int(rl_worker_meta.get("processed_count") or 0),
             "last_shadow_decision_ist": last_shadow_ts,
             "recent_shadow_decision_count": len(recent_rl_decisions),
+            "training_jobs": self.storage.get_rl_training_jobs(limit=8),
+            "artifact_backed_in_db": artifact_in_db,
             "inference_mode": "SHADOW ONLY - NO ORDERS",
             "model_auto_promotion": False,
         }
@@ -2621,6 +2714,310 @@ class MultiAgentOrchestrator:
             "strict_isolation": "ACTUAL user_positions remain completely isolated from LIVE_SHADOW and PAPER_ACCOUNT simulations.",
         }
 
+    def handle_telegram_inbound_event(
+        self,
+        *,
+        text: str,
+        chat_id: str,
+        update_id: Optional[str] = None,
+        sender_name: str = "",
+    ) -> Dict[str, Any]:
+        return handle_authorized_telegram_message(
+            text=text,
+            chat_id=chat_id,
+            storage=self.storage,
+            orchestrator=self,
+            update_id=update_id,
+            sender_name=sender_name,
+        )
+
+    def get_rl_governance_payload(self) -> Dict[str, Any]:
+        models = self.storage.get_rl_models(limit=30)
+        active = self.storage.get_active_rl_model()
+        jobs = self.storage.get_rl_training_jobs(limit=25)
+        finalized = self.storage.get_rl_experiences(limit=500, status="FINALIZED")
+        paper_fin = sum(1 for x in finalized if str(x.get("mode") or "").upper() == "PAPER")
+        shadow_fin = sum(1 for x in finalized if str(x.get("mode") or "").upper() == "SHADOW")
+        return {
+            "active_model": active,
+            "models": models,
+            "training_jobs": jobs,
+            "experience_stats": {
+                "total_finalized": len(finalized),
+                "paper_finalized": paper_fin,
+                "shadow_finalized": shadow_fin,
+                "min_for_scheduled_train": settings.worker.RL_MIN_EXPERIENCES_FOR_TRAIN,
+            },
+            "auto_promotion": False,
+        }
+
+    def get_opportunities_payload(self, limit: int = 30) -> Dict[str, Any]:
+        """Rank live multi-exchange (NSE & BSE) opportunities from real cached analyses, shadows, and scanner signals."""
+        market_status = self.market_calendar.get_market_status(latest_data_ist=self.scanner_updated_ist)
+        items: List[Dict[str, Any]] = []
+        seen_keys = set()
+
+        # 1. Include fresh analysis cache items with multi-agent consensus
+        with self.lock:
+            cached_bundles = list(self.analysis_cache.items())
+            scanner_rows = list(self.scanner_stocks)
+
+        for key, bundle in cached_bundles:
+            if not isinstance(bundle, dict) or bundle.get("error"):
+                continue
+            sym = str(bundle.get("symbol") or key.split(":")[-1]).upper()
+            ex = str(bundle.get("exchange") or ("BSE" if key.startswith("BSE:") else "NSE")).upper()
+            dec = bundle.get("decision") or {}
+            ind = bundle.get("indicators") or {}
+            direction = str(dec.get("direction") or dec.get("trade_decision") or "NO_TRADE").upper()
+            if direction not in ("LONG", "SHORT"):
+                continue
+            ma = bundle.get("multi_agent") or build_multi_agent_consensus(
+                symbol=sym,
+                exchange=ex,
+                direction=direction,
+                indicators=ind,
+                factor_votes=dec.get("factor_votes") or {},
+                risk_assessment={"approved": bool(dec.get("risk_approved")), "veto_reasons": dec.get("risk_vetoes") or []},
+                rl_output=bundle.get("rl_shadow") or {},
+                strategy_setup={"strategy": dec.get("strategy"), "risk_reward": dec.get("rr"), "market_regime": dec.get("market_regime")},
+                calibrated_probability=dec.get("calibrated_probability"),
+            )
+            dk = f"{ex}:{sym}:{direction}"
+            seen_keys.add(dk)
+            items.append({
+                "symbol": sym,
+                "exchange": ex,
+                "direction": direction,
+                "strategy": dec.get("strategy") or "CONFLUENCE_CORE",
+                "ltp": round(float(ind.get("ltp") or dec.get("entry") or 0.0), 2),
+                "entry_price": round(float(dec.get("entry") or ind.get("ltp") or 0.0), 2),
+                "stop_loss": round(float(dec.get("sl") or 0.0), 2),
+                "target_1": round(float(dec.get("t1") or 0.0), 2),
+                "target_2": round(float(dec.get("t2") or dec.get("t1") or 0.0), 2),
+                "risk_reward": float(dec.get("rr") or 0.0),
+                "confidence": dec.get("calibrated_probability") if dec.get("calibrated_probability") is not None else bundle.get("confidence"),
+                "agreeing_factors": int(dec.get("agreeing_factors") or 0),
+                "market_regime": dec.get("market_regime") or "UNVERIFIED",
+                "risk_approved": bool(dec.get("risk_approved")),
+                "signal_active": bool(dec.get("signal_active")),
+                "rl_recommendation": ma.get("rl_recommendation"),
+                "supporting_agents": ma.get("supporting_agents") or [],
+                "disagreeing_agents": ma.get("disagreeing_agents") or [],
+                "rejection_reason": ma.get("rejection_reason") or "",
+                "agent_reports": ma.get("agent_reports") or [],
+                "updated_ist": bundle.get("updated_ist") or "",
+                "source": "MULTI_AGENT_ANALYSIS",
+            })
+
+        # 2. Include recent actionable shadow signals (NSE & BSE)
+        for sh in self.storage.get_shadow_signals(limit=40):
+            dec_dir = str(sh.get("decision") or "NO_TRADE").upper()
+            if dec_dir not in ("LONG", "SHORT"):
+                continue
+            sym = str(sh.get("symbol") or "").upper()
+            ex = str(sh.get("exchange") or "NSE").upper()
+            dk = f"{ex}:{sym}:{dec_dir}"
+            if dk in seen_keys:
+                continue
+            seen_keys.add(dk)
+            obs = sh.get("observation") or {}
+            entry_p = float(sh.get("entry_trigger") or 0.0)
+            sl_p = float(sh.get("stop_loss") or 0.0)
+            t1_p = float(sh.get("target_1") or 0.0)
+            risk_u = max(0.05, abs(entry_p - sl_p))
+            rr_val = round(abs(t1_p - entry_p) / risk_u, 2) if entry_p and t1_p else 0.0
+            items.append({
+                "symbol": sym,
+                "exchange": ex,
+                "direction": dec_dir,
+                "strategy": sh.get("strategy_id") or "CORE",
+                "ltp": entry_p,
+                "entry_price": round(entry_p, 2),
+                "stop_loss": round(sl_p, 2),
+                "target_1": round(t1_p, 2),
+                "target_2": round(float(sh.get("target_2") or t1_p), 2),
+                "risk_reward": rr_val,
+                "confidence": None,
+                "agreeing_factors": 0,
+                "market_regime": sh.get("market_regime") or "UNVERIFIED",
+                "risk_approved": sh.get("validation_status") in ("ELIGIBLE", "PENDING", "OPEN"),
+                "signal_active": sh.get("evaluation_status") == "PENDING",
+                "rl_recommendation": {
+                    "model_version": sh.get("rl_model_version"),
+                    "selected_action": dec_dir,
+                    "explanation": sh.get("decision_explanation") or "",
+                },
+                "supporting_agents": ["technical_strategy_agent", "risk_management_agent"],
+                "disagreeing_agents": [],
+                "rejection_reason": "" if sh.get("validation_status") == "ELIGIBLE" else str(sh.get("validation_status") or ""),
+                "updated_ist": sh.get("created_ist") or "",
+                "source": "SHADOW_VALIDATION",
+                "data_freshness": sh.get("data_freshness") or "",
+            })
+
+        # 3. Rank with empirical accuracy calibration + risk approval + RL agreement + R:R
+        from core.adaptive_calibration import get_cached_or_compute_calibration
+
+        cal_prof = get_cached_or_compute_calibration(self.storage)
+        sym_cal = cal_prof.get("symbols") or {}
+        strat_cal = cal_prof.get("strategies") or {}
+        for item in items:
+            sk = f"{item['exchange']}:{item['symbol']}"
+            s_cal = sym_cal.get(sk) or {}
+            st_cal = strat_cal.get(str(item.get("strategy") or "").upper()) or {}
+            item["empirical_edge_delta"] = float(s_cal.get("rank_score_delta") or 0.0)
+            item["strategy_calibrated_wr"] = st_cal.get("calibrated_win_rate_pct")
+            item["strategy_profit_factor"] = st_cal.get("profit_factor")
+
+        items.sort(
+            key=lambda x: (
+                1 if x.get("risk_approved") else 0,
+                1 if x.get("signal_active") else 0,
+                round(
+                    int(x.get("agreeing_factors") or 0) * 10.0
+                    + float(x.get("risk_reward") or 0.0) * 5.0
+                    + float(x.get("empirical_edge_delta") or 0.0)
+                    + (float(x.get("confidence") or 50.0) - 50.0) * 0.25,
+                    3,
+                ),
+            ),
+            reverse=True,
+        )
+        return {
+            "market_status": market_status,
+            "opportunities": items[:max(1, int(limit))],
+            "total_ranked": len(items),
+            "scanner_count": len(scanner_rows),
+            "nse_count": sum(1 for x in items if x["exchange"] == "NSE"),
+            "bse_count": sum(1 for x in items if x["exchange"] == "BSE"),
+            "calibration_samples": cal_prof.get("total_samples", 0),
+            "simulated_paper_only": True,
+        }
+
+    def get_paper_dashboard_payload(
+        self,
+        *,
+        strategy: Optional[str] = None,
+        symbol: Optional[str] = None,
+        exchange: Optional[str] = None,
+        outcome: Optional[str] = None,
+        limit: int = 300,
+    ) -> Dict[str, Any]:
+        """Compute complete, database-backed paper trading telemetry, analytics, and chart series."""
+        scoreboard = self.paper_engine.compute_paper_scoreboard(limit=max(200, limit))
+        all_rows = self.storage.get_paper_positions(limit=limit, account_id="default_paper")
+        filtered = []
+        for r in all_rows:
+            if strategy and str(r.get("strategy_id") or "").upper() != strategy.upper():
+                continue
+            if symbol and str(r.get("symbol") or "").upper() != symbol.upper():
+                continue
+            if exchange and str(r.get("exchange") or "NSE").upper() != exchange.upper():
+                continue
+            if outcome:
+                net = float(r.get("net_pnl_inr") or 0.0)
+                st_u = str(r.get("status") or "").upper()
+                if outcome.upper() == "WIN" and not (st_u == "CLOSED" and net > 0):
+                    continue
+                if outcome.upper() == "LOSS" and not (st_u == "CLOSED" and net <= 0):
+                    continue
+                if outcome.upper() in ("OPEN", "PENDING", "CLOSED", "REJECTED") and st_u != outcome.upper():
+                    continue
+            filtered.append(r)
+
+        closed = [r for r in filtered if str(r.get("status") or "").upper() == "CLOSED"]
+        open_pos = [r for r in filtered if str(r.get("status") or "").upper() in ("PENDING", "OPEN", "PARTIALLY_CLOSED")]
+
+        wins = [r for r in closed if float(r.get("net_pnl_inr") or 0.0) > 0.0]
+        losses = [r for r in closed if float(r.get("net_pnl_inr") or 0.0) <= 0.0]
+        avg_win = round(sum(float(r.get("net_pnl_inr") or 0.0) for r in wins) / len(wins), 2) if wins else 0.0
+        avg_loss = round(sum(float(r.get("net_pnl_inr") or 0.0) for r in losses) / len(losses), 2) if losses else 0.0
+        raw_win_rate = round(len(wins) / len(closed) * 100.0, 2) if closed else 0.0
+
+        # Analytics breakdowns for the 10 dashboard visualizations (strictly computed from DB rows)
+        exit_dist: Dict[str, int] = {}
+        side_perf: Dict[str, Dict[str, Any]] = {"LONG": {"trades": 0, "net_pnl_inr": 0.0, "wins": 0}, "SHORT": {"trades": 0, "net_pnl_inr": 0.0, "wins": 0}}
+        variant_perf: Dict[str, Dict[str, Any]] = {}
+        hourly_perf: Dict[str, Dict[str, Any]] = {}
+        for r in closed:
+            er = str(r.get("exit_reason") or "CLOSED")
+            exit_dist[er] = exit_dist.get(er, 0) + 1
+            d_u = "SHORT" if str(r.get("direction") or "").upper() == "SHORT" else "LONG"
+            net_v = float(r.get("net_pnl_inr") or 0.0)
+            side_perf[d_u]["trades"] += 1
+            side_perf[d_u]["net_pnl_inr"] = round(side_perf[d_u]["net_pnl_inr"] + net_v, 2)
+            if net_v > 0:
+                side_perf[d_u]["wins"] += 1
+
+            ev = str(r.get("exit_variant") or "DEFAULT")
+            vp = variant_perf.setdefault(ev, {"trades": 0, "net_pnl_inr": 0.0, "wins": 0})
+            vp["trades"] += 1
+            vp["net_pnl_inr"] = round(vp["net_pnl_inr"] + net_v, 2)
+            if net_v > 0:
+                vp["wins"] += 1
+
+            ts = str(r.get("filled_ist") or r.get("opened_ist") or "")
+            hr = ts[11:13] if len(ts) >= 13 and ts[10] in ("T", " ") else "09"
+            hp = hourly_perf.setdefault(f"{hr}:00", {"trades": 0, "net_pnl_inr": 0.0, "wins": 0})
+            hp["trades"] += 1
+            hp["net_pnl_inr"] = round(hp["net_pnl_inr"] + net_v, 2)
+            if net_v > 0:
+                hp["wins"] += 1
+
+        eq_curve = scoreboard.get("equity_curve") or []
+        acct = scoreboard.get("account") or {}
+        overall = scoreboard.get("overall") or {}
+        return {
+            "simulated": True,
+            "allow_live_orders": settings.trading.ALLOW_LIVE_ORDERS,
+            "account": acct,
+            "kpis": {
+                **overall,
+                "open_positions_count": len(open_pos),
+                "winning_trades": len(wins),
+                "losing_trades": len(losses),
+                "raw_win_rate_pct": raw_win_rate,
+                "avg_win_inr": avg_win,
+                "avg_loss_inr": avg_loss,
+                "cash_available_inr": acct.get("cash_available_inr", 0.0),
+                "equity_inr": acct.get("equity_inr", 0.0),
+                "unrealized_pnl_inr": acct.get("unrealized_pnl_inr", 0.0),
+                "daily_realized_pnl_inr": acct.get("daily_realized_pnl_inr", 0.0),
+                "trades_today": acct.get("trades_today", 0),
+                "daily_loss_locked": bool(acct.get("daily_loss_locked")),
+                "cooldown_active": bool(acct.get("cooldown_active")),
+            },
+            "open_positions": open_pos,
+            "trade_history": filtered,
+            "closed_trades": closed,
+            "equity_curve": eq_curve,
+            "charts": {
+                "equity_curve": eq_curve,
+                "drawdown_curve": [{"t": p.get("timestamp_ist"), "dd_pct": float(p.get("drawdown_pct") or 0.0)} for p in eq_curve],
+                "daily_pnl": sorted(
+                    [
+                        {
+                            "date": k,
+                            "net_pnl_inr": round(sum(float(x.get("net_pnl_inr") or 0.0) for x in closed if str(x.get("closed_ist") or "").startswith(k)), 2),
+                        }
+                        for k in {str(x.get("closed_ist") or "")[:10] for x in closed if x.get("closed_ist")}
+                    ],
+                    key=lambda item: item["date"],
+                ),
+                "by_strategy": scoreboard.get("by_strategy") or {},
+                "by_rl_model": scoreboard.get("by_rl_model_version") or {},
+                "by_symbol": scoreboard.get("by_symbol") or {},
+                "by_exchange": scoreboard.get("by_exchange") or {},
+                "exit_reasons": exit_dist,
+                "long_vs_short": side_perf,
+                "by_exit_variant": variant_perf,
+                "hourly_performance": dict(sorted(hourly_perf.items())),
+                "by_regime": scoreboard.get("by_market_regime") or {},
+                "rl_vs_baseline": self.storage.get_rl_training_jobs(limit=5),
+            },
+        }
+
     def run_live_validation_cycle(
         self,
         symbols: Optional[List[str]] = None,
@@ -2628,86 +3025,123 @@ class MultiAgentOrchestrator:
         timeframe: str = "5m",
         enforce_time_rules: bool = True,
     ) -> Dict[str, Any]:
-        """Run one cloud-compatible live shadow & paper-trading evaluation cycle across target cash equities."""
-        target_syms = list(symbols or [])
-        if not target_syms:
+        """Run one cloud-compatible live shadow & paper-trading evaluation cycle across NSE & BSE cash equities."""
+        exchange_targets: Dict[str, List[str]] = {}
+        if symbols:
+            exchange_targets[str(exchange or "NSE").upper()] = [str(s).upper() for s in symbols if s]
+        else:
             wl = self.storage.get_latest_watchlist().get("items") or []
-            target_syms = [self.active_symbol] + [str(w.get("symbol")) for w in wl[:3] if w.get("symbol")]
-            target_syms = list(dict.fromkeys([s.upper() for s in target_syms if s]))[:4]
+            nse_cap = max(4, settings.worker.VALIDATION_MAX_SYMBOLS)
+            nse_pool = [self.active_symbol] + [str(w.get("symbol")) for w in wl if w.get("symbol") and str(w.get("exchange", "NSE")).upper() == "NSE"]
+            with self.lock:
+                nse_pool.extend([str(s.get("symbol")) for s in self.scanner_stocks[:10] if s.get("symbol")])
+            nse_pool.extend(list(CASH_UNIVERSE[:nse_cap]))
+            exchange_targets["NSE"] = list(dict.fromkeys([s.upper() for s in nse_pool if s]))[:nse_cap]
 
-        cal = self.market_calendar.evaluate_exchange(exchange)
-        cal_open = bool(cal.get("is_open"))
-        idx_df = None
-        try:
-            idx_res = self.market_adapter.get_historical_data("^NSEI", interval=timeframe, period="5d")
-            if idx_res is not None and not idx_res.empty:
-                idx_df = idx_res
-        except Exception:
-            pass
+            bse_cap = max(0, settings.worker.VALIDATION_BSE_MAX_SYMBOLS)
+            if bse_cap > 0 and str(exchange or "NSE").upper() == "NSE":
+                bse_pool = [str(w.get("symbol")) for w in wl if w.get("symbol") and str(w.get("exchange", "")).upper() == "BSE"]
+                try:
+                    from core.instruments import build_instrument_registry
+                    reg = getattr(self, "instrument_registry", None) or build_instrument_registry()
+                    self.instrument_registry = reg
+                    bse_insts = reg.list_instruments(exchange="BSE", eligible_only=True)
+                    bse_pool.extend([inst.symbol for inst in bse_insts[:bse_cap]])
+                except Exception:
+                    pass
+                bse_targets = list(dict.fromkeys([s.upper() for s in bse_pool if s]))[:bse_cap]
+                if bse_targets:
+                    exchange_targets["BSE"] = bse_targets
 
         signals_recorded = 0
         paper_submitted = 0
         transitions = 0
-        for sym in target_syms:
-            df_res = self.market_adapter.get_historical_data_with_meta(
-                sym, interval=timeframe, period="5d", exchange=exchange,
-            )
-            chart_df = df_res.get("df")
-            prov = df_res.get("provider", "yfinance")
-            p_acct = self.paper_engine.get_account_summary()
-            out = self.shadow_validator.evaluate_and_record_signal(
-                df=chart_df,
-                symbol=sym,
-                exchange=exchange,
-                timeframe=timeframe,
-                provider=prov,
-                is_market_open=cal_open,
-                news_items=self.storage.get_recent_news(limit=25),
-                index_df=idx_df,
-                capital_inr=p_acct["equity_inr"],
-                daily_pnl_inr=p_acct["daily_realized_pnl_inr"],
-                trades_today=p_acct["trades_today"],
-                consecutive_losses=p_acct["consecutive_losses"],
-                enforce_time_rules=enforce_time_rules,
-            )
-            if out.get("signal_id") and not out.get("duplicate_skipped"):
-                signals_recorded += 1
-                if out.get("decision") in ("LONG", "SHORT"):
-                    sel = out["selected_setup"]
-                    self.alerts.broadcast(
-                        f"SHADOW {out['decision']} {exchange}:{sym} ({out['strategy_id']}) @ ₹{sel.get('entry_price')} SL ₹{sel.get('stop_loss')} | Freshness {out.get('data_freshness')} [VALIDATION ONLY]",
-                        symbol=sym,
-                        title="DHANVIX Live Shadow Signal",
-                        category="SHADOW_SIGNAL",
-                        dedup_key=f"shadow_sig_{sym}_{out['strategy_id']}_{out.get('data_timestamp')}",
-                    )
-                    p_sub = self.paper_engine.submit_simulated_entry(
-                        sel,
-                        signal_id=out["signal_id"],
-                        rl_model_version=out.get("rl_model_version", "NONE_UNAPPROVED"),
-                        observation_dict=(sel.get("rl_observation") or None),
-                        is_market_open=cal_open,
-                        enforce_time_rules=enforce_time_rules,
-                    )
-                    if p_sub.get("accepted"):
-                        paper_submitted += 1
-            if chart_df is not None and not chart_df.empty:
-                step = self.paper_engine.process_market_bars(sym, chart_df, exchange=exchange)
-                transitions += len(step.get("transitions") or [])
-                for note_evt in step.get("notifications") or []:
-                    self.alerts.broadcast(
-                        note_evt["message"],
-                        symbol=note_evt.get("symbol", sym),
-                        title=note_evt.get("title", "DHANVIX Paper Trade"),
-                        category=note_evt.get("category", "PAPER_EVENT"),
-                        priority=note_evt.get("priority", "default"),
-                        dedup_key=note_evt.get("dedup_key"),
-                    )
+        checked_all: List[str] = []
+
+        for ex_name, target_syms in exchange_targets.items():
+            cal = self.market_calendar.evaluate_exchange(ex_name)
+            cal_open = bool(cal.get("is_open"))
+            idx_df = None
+            try:
+                idx_sym = "^BSESN" if ex_name == "BSE" else "^NSEI"
+                idx_res = self.market_adapter.get_historical_data(idx_sym, interval=timeframe, period="5d")
+                if idx_res is not None and not idx_res.empty:
+                    idx_df = idx_res
+            except Exception:
+                pass
+
+            for sym in target_syms:
+                checked_all.append(f"{ex_name}:{sym}")
+                df_res = self.market_adapter.get_historical_data_with_meta(
+                    sym, interval=timeframe, period="5d", exchange=ex_name,
+                )
+                chart_df = df_res.get("df")
+                prov = df_res.get("provider", "yfinance")
+                p_acct = self.paper_engine.get_account_summary()
+                out = self.shadow_validator.evaluate_and_record_signal(
+                    df=chart_df,
+                    symbol=sym,
+                    exchange=ex_name,
+                    timeframe=timeframe,
+                    provider=prov,
+                    is_market_open=cal_open,
+                    news_items=self.storage.get_recent_news(limit=25),
+                    index_df=idx_df,
+                    capital_inr=p_acct["equity_inr"],
+                    daily_pnl_inr=p_acct["daily_realized_pnl_inr"],
+                    trades_today=p_acct["trades_today"],
+                    consecutive_losses=p_acct["consecutive_losses"],
+                    enforce_time_rules=enforce_time_rules,
+                )
+                if out.get("signal_id") and not out.get("duplicate_skipped"):
+                    signals_recorded += 1
+                    if out.get("decision") in ("LONG", "SHORT"):
+                        sel = out["selected_setup"]
+                        p_sub = self.paper_engine.submit_simulated_entry(
+                            {**sel, "source_agent": "shadow_validation", "signal_source": "SHADOW"},
+                            signal_id=out["signal_id"],
+                            rl_model_version=out.get("rl_model_version", "NONE_UNAPPROVED"),
+                            observation_dict=(sel.get("rl_observation") or None),
+                            is_market_open=cal_open,
+                            enforce_time_rules=enforce_time_rules,
+                        )
+                        if p_sub.get("accepted"):
+                            paper_submitted += 1
+                            self.alerts.broadcast(
+                                format_finalized_trade_alert({
+                                    **sel,
+                                    "symbol": sym,
+                                    "exchange": ex_name,
+                                    "direction": out["decision"],
+                                    "strategy_id": out.get("strategy_id"),
+                                    "explanation": out.get("explanation"),
+                                }),
+                                symbol=sym,
+                                channels=["TELEGRAM"],
+                                title=f"DHANVIX Signal {ex_name}:{sym}",
+                                category="FINALIZED_SIGNAL",
+                                dedup_key=f"tg_val_{ex_name}_{sym}_{out['signal_id']}",
+                            )
+                if chart_df is not None and not chart_df.empty:
+                    step = self.paper_engine.process_market_bars(sym, chart_df, exchange=ex_name)
+                    transitions += len(step.get("transitions") or [])
+                    for note_evt in step.get("notifications") or []:
+                        self.alerts.broadcast(
+                            note_evt["message"],
+                            symbol=note_evt.get("symbol", sym),
+                            title=note_evt.get("title", "DHANVIX Paper Trade"),
+                            category=note_evt.get("category", "PAPER_EVENT"),
+                            priority=note_evt.get("priority", "default"),
+                            dedup_key=note_evt.get("dedup_key"),
+                        )
+
+        user_pos_eval = evaluate_user_positions(self.storage, self)
         return {
-            "symbols_checked": target_syms,
+            "symbols_checked": checked_all if len(exchange_targets) > 1 else exchange_targets.get(exchange, checked_all),
             "signals_recorded": signals_recorded,
             "paper_submitted": paper_submitted,
             "paper_transitions": transitions,
+            "user_positions_checked": user_pos_eval.get("checked", 0),
         }
 
     def monitor_validation_positions(self, timeframe: str = "5m") -> Dict[str, Any]:
@@ -2743,4 +3177,10 @@ class MultiAgentOrchestrator:
                     priority=note_evt.get("priority", "default"),
                     dedup_key=note_evt.get("dedup_key"),
                 )
-        return {"pairs_checked": len(pairs), "shadow_resolved": sh_closed, "paper_transitions": pp_transitions}
+        user_eval = evaluate_user_positions(self.storage, self)
+        return {
+            "pairs_checked": len(pairs),
+            "shadow_resolved": sh_closed,
+            "paper_transitions": pp_transitions,
+            "user_positions_checked": user_eval.get("checked", 0),
+        }

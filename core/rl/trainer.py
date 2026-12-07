@@ -5,7 +5,9 @@ baseline comparison, and promotion gate governance for DHANVIX.
 
 from __future__ import annotations
 
+import datetime
 import os
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -14,7 +16,7 @@ import pandas as pd
 from config import DATA_DIR, settings
 from core.backtesting import IndiaEquityCostConfig
 from core.rl.environment import CashEquityTradingEnv, split_chronological_slices
-from core.rl.observation import OBSERVATION_SCHEMA_VERSION
+from core.rl.observation import OBSERVATION_DIM, OBSERVATION_SCHEMA_VERSION
 from core.rl.policy import (
     ACTION_COUNT,
     ACTION_NAMES,
@@ -106,21 +108,20 @@ def _ingest_finalized_storage_experiences(
     policy: DoubleDQNPolicy,
     storage: Optional[AssistantStorage],
     symbol: Optional[str] = None,
-    limit: int = 200,
+    limit: int = 500,
 ) -> int:
-    """Safely load verified FINALIZED outcomes from SQLite without touching OPEN/unverified rows."""
+    """Safely load verified FINALIZED outcomes from DB without touching OPEN/unverified rows."""
     if not storage:
         return 0
+    from core.rl.experience_adapter import extract_state_vector
+
     rows = storage.get_rl_experiences(limit=limit, status="FINALIZED", symbol=symbol)
     added = 0
     for row in rows:
         obs = row.get("observation") or {}
-        if obs.get("schema_version") != OBSERVATION_SCHEMA_VERSION:
+        state_vec = extract_state_vector(obs, expected_dim=policy.state_dim)
+        if state_vec is None:
             continue
-        feats = obs.get("features") or {}
-        if not isinstance(feats, dict) or len(feats) != policy.state_dim:
-            continue
-        state_vec = np.array([float(feats[k]) for k in feats], dtype=np.float32)
         act_name = str(row.get("selected_action") or "NO_TRADE").upper()
         if act_name not in ACTION_NAMES:
             continue
@@ -128,9 +129,13 @@ def _ingest_finalized_storage_experiences(
         reward_val = row.get("final_reward")
         if reward_val is None:
             continue
+        next_obs_raw = row.get("next_observation") or obs.get("next_observation")
+        next_vec = extract_state_vector(next_obs_raw, expected_dim=policy.state_dim)
+        if next_vec is None:
+            next_vec = np.zeros_like(state_vec)
         done_mask = np.zeros(ACTION_COUNT, dtype=bool)
         done_mask[int(RLAction.NO_TRADE)] = True
-        policy.replay.push(state_vec, act_idx, float(reward_val), np.zeros_like(state_vec), True, done_mask)
+        policy.replay.push(state_vec, act_idx, float(reward_val), next_vec, True, done_mask)
         added += 1
     return added
 
@@ -265,12 +270,23 @@ def train_and_evaluate_rl_candidate(
 
     # Also compare against currently approved model on unseen test set if present
     active_info = storage.get_active_rl_model() if storage else None
-    if active_info and os.path.exists(active_info.get("artifact_path", "")):
-        try:
-            active_pol = DoubleDQNPolicy.load(active_info["artifact_path"])
-            baseline_test[f"APPROVED_{active_pol.model_version}"] = evaluate_policy_on_env(active_pol, test_env)
-        except Exception:
-            pass
+    if active_info:
+        active_path = active_info.get("artifact_path", "")
+        if storage and (not active_path or not os.path.exists(active_path)):
+            try:
+                from core.rl.artifacts import RLArtifactStore
+                active_path = RLArtifactStore(storage).materialize_checkpoint(
+                    active_info["model_version"],
+                    preferred_path=active_path or None,
+                ) or ""
+            except Exception:
+                pass
+        if active_path and os.path.exists(active_path):
+            try:
+                active_pol = DoubleDQNPolicy.load(active_path)
+                baseline_test[f"APPROVED_{active_pol.model_version}"] = evaluate_policy_on_env(active_pol, test_env)
+            except Exception:
+                pass
 
     gate_passed, gate_reasons, baseline_deltas = evaluate_promotion_gates(
         val_metrics=val_summary,
@@ -279,8 +295,22 @@ def train_and_evaluate_rl_candidate(
         min_eval_trades=min_eval_trades,
     )
 
-    out_dir = model_dir or os.path.join(DATA_DIR, "rl_models")
+    out_dir = model_dir or os.environ.get("RL_ARTIFACT_DIR") or os.path.join(DATA_DIR, "rl_models")
     artifact_path = policy.save(os.path.join(out_dir, f"{model_version}.pt"))
+    if storage:
+        try:
+            from core.rl.artifacts import RLArtifactStore
+            with open(artifact_path, "rb") as _af:
+                raw_ckpt = _af.read()
+            RLArtifactStore(storage, out_dir).save_checkpoint_bytes(
+                model_version=model_version,
+                raw_bytes=raw_ckpt,
+                algorithm=policy.algorithm_name,
+                schema_version=OBSERVATION_SCHEMA_VERSION,
+                metadata={"gate_passed": gate_passed, "symbol": symbol, "exchange": exchange},
+            )
+        except Exception:
+            pass
     notes = "Passed all promotion gates (awaiting explicit operator approval)." if gate_passed else "; ".join(gate_reasons)
 
     if storage:
@@ -321,3 +351,295 @@ def train_and_evaluate_rl_candidate(
         "baseline_test": baseline_test,
         "baseline_comparison": baseline_deltas,
     }
+
+
+def _eval_transitions_offline(
+    policy: DoubleDQNPolicy,
+    items: List[Tuple[np.ndarray, int, float]],
+) -> Dict[str, Any]:
+    """Chronological out-of-sample evaluation over finalized historical paper/shadow tuples."""
+    if not items:
+        return {"trades": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "expectancy_r": 0.0, "net_return_pct": 0.0, "max_drawdown_pct": 0.0}
+    selected_rewards: List[float] = []
+    wins = 0
+    pos_sum = 0.0
+    neg_sum = 0.0
+    equity = 100.0
+    peak = 100.0
+    max_dd = 0.0
+    for state_vec, exp_act, exp_rew in items:
+        legal_mask = np.zeros(ACTION_COUNT, dtype=bool)
+        legal_mask[int(RLAction.NO_TRADE)] = True
+        if exp_act in (int(RLAction.LONG), int(RLAction.SHORT)):
+            legal_mask[int(exp_act)] = True
+        act_idx, _ = policy.select_action(state_vec, legal_mask=legal_mask, epsilon=0.0)
+        if act_idx == int(RLAction.NO_TRADE):
+            continue
+        r = float(exp_rew)
+        selected_rewards.append(r)
+        if r > 0:
+            wins += 1
+            pos_sum += r
+        else:
+            neg_sum += abs(r)
+        equity = max(1.0, equity + r * 1.0)
+        peak = max(peak, equity)
+        max_dd = max(max_dd, round((peak - equity) / max(1.0, peak) * 100.0, 2))
+    n = len(selected_rewards)
+    wr = round((wins / n) * 100.0, 2) if n else 0.0
+    pf = round(pos_sum / neg_sum, 2) if neg_sum > 0 else (round(pos_sum, 2) if pos_sum > 0 else 0.0)
+    exp_r = round(sum(selected_rewards) / n, 4) if n else 0.0
+    net_ret = round(equity - 100.0, 2)
+    return {
+        "trades": n,
+        "wins": wins,
+        "win_rate_pct": wr,
+        "profit_factor": pf,
+        "expectancy_r": exp_r,
+        "net_return_pct": net_ret,
+        "max_drawdown_pct": round(max_dd, 2),
+    }
+
+
+def run_cloud_rl_training_cycle(
+    storage: AssistantStorage,
+    *,
+    trigger_mode: str = "SCHEDULED",
+    worker_id: str = "rl-worker",
+    job_queue_id: Optional[int] = None,
+    min_experiences: int = 12,
+    epochs: int = 12,
+    batch_size: int = 32,
+    force: bool = False,
+    model_dir: Optional[str] = None,
+    market_df: Optional[pd.DataFrame] = None,
+    symbol: str = "RELIANCE",
+    exchange: str = "NSE",
+) -> Dict[str, Any]:
+    """
+    Cloud-scheduled or manual RL training job over verified FINALIZED PAPER + SHADOW experiences
+    (and optional OHLCV market slice). Registers CANDIDATE / REJECTED cleanly with persistent
+    artifact storage and strictly preserves `auto_promoted=False` human approval governance.
+    """
+    if not TORCH_AVAILABLE:
+        raise RuntimeError(
+            "RL training requires PyTorch inside rl-worker (TORCH_AVAILABLE=False on this container)."
+        )
+
+    from core.rl.experience_adapter import extract_state_vector
+    from core.rl.artifacts import RLArtifactStore
+
+    min_req = max(6, int(os.environ.get("RL_MIN_EXPERIENCES_FOR_TRAIN", str(min_experiences))))
+    rows = storage.get_rl_experiences(limit=2000, status="FINALIZED")
+    prev_jobs = storage.get_rl_training_jobs(limit=5)
+    last_exp_cnt = int(prev_jobs[0].get("experience_count") or 0) if prev_jobs and prev_jobs[0].get("status") == "COMPLETED" else 0
+
+    job_id = storage.create_rl_training_job({
+        "job_queue_id": job_queue_id,
+        "trigger_mode": trigger_mode,
+        "status": "RUNNING",
+        "experience_count": len(rows),
+        "new_experience_count": max(0, len(rows) - last_exp_cnt),
+        "worker_id": worker_id,
+    })
+
+    # Parse chronologically sorted valid (state, action, reward) tuples
+    rows_chrono = list(reversed(rows))
+    tuples: List[Tuple[np.ndarray, int, float]] = []
+    for r in rows_chrono:
+        vec = extract_state_vector(r.get("observation") or {}, expected_dim=OBSERVATION_DIM)
+        if vec is None:
+            continue
+        act_name = str(r.get("selected_action") or "NO_TRADE").upper()
+        if act_name not in ACTION_NAMES:
+            continue
+        rew = r.get("final_reward")
+        if rew is None:
+            continue
+        tuples.append((vec, ACTION_NAMES.index(act_name), float(rew)))
+
+    has_ohlcv = market_df is not None and len(market_df) >= 120
+    if not has_ohlcv and len(tuples) < min_req and not force:
+        storage.update_rl_training_job(job_id, {
+            "status": "SKIPPED",
+            "experience_count": len(tuples),
+            "finished_epoch": time.time(),
+            "finished_ist": now_ist_str(),
+            "error": f"Insufficient finalized experiences ({len(tuples)} < {min_req})",
+        })
+        return {
+            "ok": True,
+            "job_id": job_id,
+            "status": "SKIPPED",
+            "reason": f"Need at least {min_req} finalized PAPER/SHADOW experiences (have {len(tuples)}).",
+            "experience_count": len(tuples),
+            "auto_promoted": False,
+        }
+
+    # Skip scheduled duplicate training if no new finalized experiences arrived since last COMPLETED run
+    if trigger_mode == "SCHEDULED" and not force and not has_ohlcv and len(tuples) <= last_exp_cnt and prev_jobs and prev_jobs[0].get("status") == "COMPLETED":
+        storage.update_rl_training_job(job_id, {
+            "status": "SKIPPED",
+            "experience_count": len(tuples),
+            "new_experience_count": 0,
+            "finished_epoch": time.time(),
+            "finished_ist": now_ist_str(),
+            "error": "No new finalized experiences since last training run.",
+        })
+        return {
+            "ok": True,
+            "job_id": job_id,
+            "status": "SKIPPED",
+            "reason": "No new finalized experiences since last training run.",
+            "experience_count": len(tuples),
+            "auto_promoted": False,
+        }
+
+    try:
+        model_version = f"rl_ddqn_{datetime.datetime.now(datetime.timezone.utc):%Y%m%d_%H%M%S}"
+        if has_ohlcv:
+            res = train_and_evaluate_rl_candidate(
+                df=market_df,
+                symbol=symbol,
+                exchange=exchange,
+                model_version=model_version,
+                storage=storage,
+                model_dir=model_dir,
+                episodes=max(3, epochs // 2),
+                batch_size=min(batch_size, max(8, len(tuples) or 16)),
+                min_eval_trades=1,
+            )
+            storage.update_rl_training_job(job_id, {
+                "status": "COMPLETED",
+                "model_version": model_version,
+                "experience_count": max(len(tuples), int(res.get("finalized_experiences_used") or 0)),
+                "train_steps": int(epochs),
+                "eval_win_rate_pct": res["test_metrics"].get("win_rate_pct"),
+                "eval_profit_factor": res["test_metrics"].get("profit_factor"),
+                "eval_expectancy_r": res["test_metrics"].get("expectancy_r"),
+                "promotion_eligible": res.get("gate_passed", False),
+                "metrics": res,
+                "finished_epoch": time.time(),
+                "finished_ist": now_ist_str(),
+            })
+            return {"ok": True, "job_id": job_id, "status": "COMPLETED", **res}
+
+        # Pure DB Experience Dataset Pipeline (70% train / 15% val / 15% test strict chronological split)
+        n = len(tuples)
+        i_tr = max(2, int(n * 0.70))
+        i_va = max(i_tr + 1, int(n * 0.85))
+        tr_items = tuples[:i_tr]
+        va_items = tuples[i_tr:i_va] or tr_items[-2:]
+        te_items = tuples[i_va:] or tr_items[-2:]
+
+        policy = DoubleDQNPolicy(model_version=model_version, gamma=0.95, lr=1e-3, hidden_dim=64)
+        for st_v, act_i, rew_v in tr_items:
+            done_mask = np.zeros(ACTION_COUNT, dtype=bool)
+            done_mask[int(RLAction.NO_TRADE)] = True
+            policy.replay.push(st_v, act_i, rew_v, np.zeros_like(st_v), True, done_mask)
+
+        losses: List[float] = []
+        eff_batch = min(batch_size, max(2, len(tr_items)))
+        for ep in range(max(4, epochs)):
+            loss = policy.optimize_step(batch_size=eff_batch, target_sync_interval=3)
+            if loss is not None:
+                losses.append(loss)
+
+        tr_metrics = _eval_transitions_offline(policy, tr_items)
+        va_metrics = _eval_transitions_offline(policy, va_items)
+        te_metrics = _eval_transitions_offline(policy, te_items)
+
+        # Deterministic all-take baseline on test split
+        all_take_rews = [x[2] for x in te_items]
+        base_wins = sum(1 for r in all_take_rews if r > 0)
+        base_pos = sum(r for r in all_take_rews if r > 0)
+        base_neg = abs(sum(r for r in all_take_rews if r <= 0))
+        baseline_test = {
+            "NO_TRADE_BASELINE": {"trades": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "expectancy_r": 0.0, "net_return_pct": 0.0, "max_drawdown_pct": 0.0},
+            "ALL_EXPERIENCE_BASELINE": {
+                "trades": len(all_take_rews),
+                "win_rate_pct": round(base_wins / max(1, len(all_take_rews)) * 100.0, 2),
+                "profit_factor": round(base_pos / base_neg, 2) if base_neg > 0 else round(base_pos, 2),
+                "expectancy_r": round(sum(all_take_rews) / max(1, len(all_take_rews)), 4),
+                "net_return_pct": round(sum(all_take_rews), 2),
+                "max_drawdown_pct": 0.0,
+            },
+        }
+        gate_passed = (
+            te_metrics["trades"] >= 1
+            and float(te_metrics["profit_factor"]) >= 1.0
+            and float(te_metrics["expectancy_r"]) >= float(baseline_test["ALL_EXPERIENCE_BASELINE"]["expectancy_r"]) - 0.1
+            and float(te_metrics["net_return_pct"]) >= 0.0
+        )
+        gate_reasons = [] if gate_passed else [
+            f"Out-of-sample test metrics PF={te_metrics['profit_factor']}, ExpR={te_metrics['expectancy_r']}, Ret={te_metrics['net_return_pct']}% below promotion floor"
+        ]
+
+        out_dir = model_dir or os.environ.get("RL_ARTIFACT_DIR") or os.path.join(DATA_DIR, "rl_models")
+        os.makedirs(out_dir, exist_ok=True)
+        artifact_path = policy.save(os.path.join(out_dir, f"{model_version}.pt"))
+        with open(artifact_path, "rb") as _f:
+            RLArtifactStore(storage, out_dir).save_checkpoint_bytes(
+                model_version=model_version,
+                raw_bytes=_f.read(),
+                algorithm=policy.algorithm_name,
+                schema_version=OBSERVATION_SCHEMA_VERSION,
+                metadata={"trigger_mode": trigger_mode, "experience_count": n, "gate_passed": gate_passed},
+            )
+
+        notes = "Passed cloud out-of-sample gates (awaiting explicit operator approval)." if gate_passed else "; ".join(gate_reasons)
+        storage.register_rl_model({
+            "model_version": model_version,
+            "algorithm": policy.algorithm_name,
+            "feature_schema_version": OBSERVATION_SCHEMA_VERSION,
+            "artifact_path": artifact_path,
+            "gate_passed": gate_passed,
+            "created_ist": now_ist_str(),
+            "train_metrics": tr_metrics,
+            "val_metrics": va_metrics,
+            "test_metrics": te_metrics,
+            "baseline_comparison": baseline_test,
+            "promotion_notes": notes,
+        })
+
+        payload = {
+            "ok": True,
+            "job_id": job_id,
+            "status": "COMPLETED",
+            "model_status": "CANDIDATE" if gate_passed else "REJECTED",
+            "model_version": model_version,
+            "algorithm": policy.algorithm_name,
+            "artifact_path": artifact_path,
+            "auto_promoted": False,
+            "gate_passed": gate_passed,
+            "gate_reasons": gate_reasons,
+            "experience_count": n,
+            "train_steps": len(losses),
+            "mean_loss": round(float(np.mean(losses)), 5) if losses else None,
+            "train_metrics": tr_metrics,
+            "val_metrics": va_metrics,
+            "test_metrics": te_metrics,
+            "baseline_test": baseline_test,
+        }
+        storage.update_rl_training_job(job_id, {
+            "status": "COMPLETED",
+            "model_version": model_version,
+            "experience_count": n,
+            "train_steps": len(losses),
+            "eval_win_rate_pct": te_metrics.get("win_rate_pct"),
+            "eval_profit_factor": te_metrics.get("profit_factor"),
+            "eval_expectancy_r": te_metrics.get("expectancy_r"),
+            "promotion_eligible": gate_passed,
+            "metrics": payload,
+            "finished_epoch": time.time(),
+            "finished_ist": now_ist_str(),
+        })
+        return payload
+    except Exception as exc:
+        storage.update_rl_training_job(job_id, {
+            "status": "FAILED",
+            "finished_epoch": time.time(),
+            "finished_ist": now_ist_str(),
+            "error": str(exc),
+        })
+        raise

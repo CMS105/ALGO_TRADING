@@ -419,6 +419,13 @@ The following items are planned or in progress. They are not presented as comple
 - Verify persistent shared state, restart behavior, health checks, logs, memory limits and recovery after instance restarts.
 - Automate repeatable, reviewed deployments from GitHub after staging acceptance.
 
+### 7. Recent Cloud Paper-Trading, RL & Telegram Enhancements (`fix/paper-trading-rl-cloud-readiness`)
+- **Unified Simulated Paper Pipeline (`core/signal_pipeline.py`, `core/paper_trading.py`):** Converged `ConfluenceAgent` and `ShadowValidationEngine` into a single normalized paper-trading gateway with DB-level partial unique active position guards (`idx_paper_pos_unique_active`), `VARIANT_C_ATR_TRAIL` +1R breakeven activation fix, atomic `reset_paper_account` cleanup, and multi-exchange NSE + BSE intraday coverage (`^NSEI` / `^BSESN`). Live broker orders remain strictly disabled (`ALLOW_LIVE_ORDERS=false`, `TRADING_MODE=DECISION_SUPPORT`).
+- **End-to-End RL Training & Governance (`core/rl/experience_adapter.py`, `core/rl/artifacts.py`, `core/rl/trainer.py`, `rl_worker.py`):** Canonicalized 26-D `schema_version="2.0.0"` experience capture for both `PAPER` and `SHADOW` trades, added scheduled/manual `JobType.RL_TRAINING` inside `rl-worker`, persisted PyTorch checkpoints in `rl_model_artifacts` DB blobs with SHA-256 verification, and added authenticated `/api/rl/*` promotion/rollback endpoints (never auto-promoted).
+- **Interactive UI Views (`web/js/views_paper.js`):** Added **Live Opportunities** (`#/live-opportunities`), **Paper Trading Command Center** (`#/paper-trading` with KPI cards, 10 database-backed Canvas charts, open positions, and filterable trade history), and **RL Governance Controls** inside Agents.
+- **Telegram Position Tracking (`core/telegram_monitor.py`, `/webhooks/telegram`):** Added allowlist security (`TELEGRAM_ALLOWED_CHAT_IDS`), concise finalized signal alerts, strict commands (`BOUGHT SYMBOL PRICE`, `SOLD SYMBOL PRICE`, `STATUS`, `MY POSITIONS`, `CLOSE SYMBOL`, `HELP`) isolated in `user_positions`, and hysteresis/cooldown risk monitoring.
+- **Extended Market Calendar (`core/market_calendar_data.json`):** Extended holiday coverage cleanly through `2027–2028` alongside non-destructive live NSE holiday sync (`sync_live_holidays`).
+
 **Roadmap principle:** DHANVIX will remain a decision-support and paper-trading platform by default. Live order execution, if ever considered, requires a separately reviewed broker integration, explicit authorization, comprehensive testing and applicable regulatory/compliance review.
 
 

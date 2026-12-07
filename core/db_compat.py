@@ -26,6 +26,9 @@ _SERIAL_ID_TABLES = frozenset({
     "alert_history",
     "monitored_picks",
     "user_positions",
+    "rl_training_jobs",
+    "rl_model_artifacts",
+    "telegram_messages",
 })
 _INSERT_TABLE_RE = re.compile(r"^\s*INSERT\s+INTO\s+\"?([a-zA-Z_][a-zA-Z0-9_]*)\"?", re.IGNORECASE)
 
@@ -95,13 +98,21 @@ class DBConnectionCompat:
             import psycopg
             from psycopg.rows import dict_row
 
-            conn = psycopg.connect(
-                self.target,
-                connect_timeout=self.connect_timeout_sec,
-                row_factory=dict_row,
-            )
-            conn.autocommit = False
-            return conn
+            last_exc = None
+            for attempt in range(3):
+                try:
+                    conn = psycopg.connect(
+                        self.target,
+                        connect_timeout=self.connect_timeout_sec,
+                        row_factory=dict_row,
+                    )
+                    conn.autocommit = False
+                    return conn
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt < 2:
+                        time.sleep(min(2.0, 0.5 * (attempt + 1)))
+            raise last_exc
 
         os.makedirs(os.path.dirname(os.path.abspath(self.target)), exist_ok=True)
         conn = sqlite3.connect(self.target, check_same_thread=False, timeout=15.0)
