@@ -1,183 +1,326 @@
-# Intraday Trading — Indian Market AI Assistant Bot (`NSE-QUANT`)
+# DHANVIX BY CMS
 
-A quantitative intraday trading cockpit and live WebGL 3D visualization suite tailored for Indian markets (**NIFTY**, **BANKNIFTY**, **SENSEX**, and **FINNIFTY**), featuring a **Pair Ladder Execution Engine**, **Bayesian Residual Decision Manager**, real-time **NSE Intraday Stock Scanner**, and an interactive **360° Holographic Charging Bull vs Bear 3D Studio**.
+**AI-powered algorithmic decision-support platform for Indian cash-equity markets.**
 
----
+DHANVIX is a research, market-monitoring, technical-analysis and risk-management cockpit designed around NSE/BSE cash equities. It combines a multi-agent analysis pipeline, charting and market-structure tools, a stock scanner, next-day planning, backtesting, paper-trade journaling, alerts and a 3D market-visualization interface.
 
-## Live Demo (Render)
-
-- **Main 3D Quant Cockpit:** https://nse-quant-3d-cockpit.onrender.com
-- **360° Charging Bull vs Bear 3D Studio:** https://nse-quant-3d-cockpit.onrender.com/preview.html
-
-> **Note:** The live demo runs on Render's Free tier (`PYTHON_VERSION: 3.11.9`) and may take ~30–50 seconds to wake up after 15 minutes of inactivity.
+> **Trading mode:** Decision-support / paper-first. Broker order execution is disabled by default. DHANVIX does not promise returns, prediction accuracy or profitable trades.
 
 ---
 
-## Key Features
+## Live application
 
-### 1. 3D Quant Cockpit (`/`)
-- **3D WebGL Neural Shell (`web/neural_shell.js`):** Interactive 2,200-node toroidal vortex topology with live 3D-projected Bezier neural filaments linking active trade executions into the core.
-- **Pair Ladder & Bayesian Shrinkage (`strategy/pair_ladder.py`):** Sweeps option order books (`CE` + `PE`) under configurable combined premium caps (`MAX_PAIR_PREMIUM`) and evaluates residual directional risk using Bayesian probability shrinkage (`SHRINKAGE_K`).
-- **Multi-Indicator Signal Engine (`strategy/indicators.py`):** Opening Range Breakout (ORB), VWAP, fast/slow EMA (`9`/`21`), Supertrend (`10`, `3.0`), RSI (`14`), ATR (`14`), and breakout volume filtering.
-- **Orders, NSE Stock Scanner & News Desk (`data/nse_live_scanner.py`):** Scans a curated 36-stock NSE intraday universe via Yahoo Finance (`.NS`) alongside live Economic Times & LiveMint RSS news, with paper equity order placement and square-off controls.
-- **Real-Time Telemetry Stream:** Streams tick updates over Server-Sent Events (`/api/stream`) into 12 HTML5/WebGL `<canvas>` visualizations.
+- **DHANVIX Quant Cockpit:** https://nse-quant-3d-cockpit.onrender.com
+- **3D Bull Studio:** https://nse-quant-3d-cockpit.onrender.com/preview.html
 
-### 2. 360° Muscular Hologram Bull Studio (`/preview.html`)
-- **Three Interactive 3D Concepts (`web/preview.js`):**
-  1. **Concept 01 — 360° Neural Vortex · Muscular Charging Bull:** Vertex-sculpted holographic Charging Bull (`bull.glb`) with skull-swept 24K gold horns and continuous 360° rotation inside the neural sphere.
-  2. **Concept 02 — 360° Wall Street Muscular Hologram Sculpt:** Arturo Di Modica Wall Street Charging Bull (`wall_street_bull.obj`) rendered in dynamic emerald-gold (`BULL`) and crimson (`BEAR`) hologram shading.
-  3. **Concept 03 — 360° 24K Gold Chakra & Muscular Titan:** Animated Charging Bull orbiting stacked 24K gold bullion (`gold_bars.glb`, `coin_pile.glb`) and a spinning `₹` coin seal.
-- **Market Regime Switching:**
-  - **Growing Market (`BULL`):** Full-speed galloping Charge (`AnimalArmature|Gallop`), emerald/cyan/gold palette, and bone-locked S-curve trajectory conduits.
-  - **Weak Market (`BEAR`):** Bull drops into a sad head-low posture (`AnimalArmature|Idle_Headlow`) while the holographic Grizzly Bear (`bear.glb`) steps forward in a crimson/violet palette.
+The Render web service uses the free plan configuration in this repository. Free web services may spin down after inactivity and take time to wake up. A live URL does not imply an always-on service or a licensed real-time exchange feed.
 
 ---
 
-## Project Structure
+## What DHANVIX includes
+
+### Market overview and stock discovery
+- NSE cash-equity stock scanning, symbol lookup and ranked watchlists.
+- Market-session and exchange-calendar context in IST.
+- Market freshness and data-quality states to distinguish fresh, delayed, stale, missing and invalid observations.
+- News and corporate-announcement monitoring through configured public sources.
+- Global-market cues used as context by the planner.
+
+### Charts and technical analysis
+- Interactive Pro Chart and Smart Money Concepts (SMC) chart views.
+- Candlestick analysis on supported intraday intervals, including 5-minute and 15-minute analysis.
+- Technical overlays and readouts including VWAP, EMA 9/21/50, RSI, MACD, Supertrend, ATR, Bollinger Bands and relative volume.
+- Market-structure analysis: swing highs/lows, BOS, CHoCH, order blocks, fair-value gaps, liquidity sweeps and premium/discount zones.
+- Chart patterns and opening-range levels.
+- Volume Profile levels (POC, VAH and VAL), previous-day levels, pivots and CPR where data is available.
+- Trade-plan overlays for entry, stop-loss and targets when a validated setup exists.
+
+**Chart-data limitation:** The current free-source market-data adapter uses Yahoo Finance/yfinance for OHLCV and quote/history requests, with public NSE/BSE sources for selected exchange context and announcements. These sources are not a substitute for a licensed exchange feed or broker-provided tick-by-tick data. Availability, latency, historical depth, corporate-action treatment and intraday coverage can vary. DHANVIX tracks provider and data freshness; users should check the displayed data status before relying on a chart or analysis. Do not interpret a delayed public quote as real-time execution data.
+
+### Multi-agent analysis
+The cash-equity analysis pipeline is organized into eight specialist agents:
+
+1. **News Agent** — collects and classifies market news and corporate events, with deduplication and symbol association.
+2. **Planner Agent** — prepares a limited ranked watchlist using relative volume, sector strength and global cues; includes an opening-gap validity check.
+3. **Technical Agent** — calculates technical indicators and chart-ready series.
+4. **Pattern Agent** — detects configured candlestick and chart patterns.
+5. **SMC Agent** — evaluates price structure, liquidity and Smart Money Concepts zones.
+6. **Risk Agent** — independently evaluates position risk, timing, costs and risk limits; can veto a setup.
+7. **Confluence Agent** — combines trend, structure, pattern, momentum, volume and news evidence into a decision ticket.
+8. **Backtest Agent** — evaluates supported strategy variants and maintains strategy statistics and journal metrics.
+
+Agent outputs are decision-support evidence, not guarantees. A signal can correctly resolve to WAIT / NO_TRADE when the data is stale, invalid, incomplete, outside an allowed session or rejected by risk controls.
+
+### Risk controls and paper trading
+- Configurable per-trade risk and daily loss limits.
+- Maximum-trades-per-day controls and time-of-day restrictions.
+- Anti-chasing checks and risk/reward validation.
+- Estimated Indian cash-equity transaction charges in trade evaluation.
+- Paper positions, mark-to-market tracking, journal and alert history.
+- Breakeven and trailing-stop logic for paper-trade management.
+- Live order execution remains disabled by default and is not the normal operating mode.
+
+### Backtesting and research
+- Strategy evaluation for configured cash-equity approaches such as ORB momentum, VWAP/EMA pullback, SMC order-block reversal and Supertrend/volume.
+- Strategy statistics including trade count, win rate, average R and drawdown where available.
+- Strategy gating and journal-based agent evaluation.
+- Historical-data quality and transaction-cost assumptions remain important limitations; backtest output should be treated as research, not a live-performance guarantee.
+
+### 3D visualization and interface
+- 3D Cash Watchlist / Neural Cockpit visualization.
+- Interactive 3D Bull Studio at `/preview.html`.
+- Responsive route-based interface with Home, Signals, Pro Chart, SMC Chart, Technical Analysis, Planner, Scanner, Risk Desk, News, Assistant, Backtest, Journal, Agents, Logs, Alerts, Settings and About views (availability depends on the deployed build).
+- Dark Obsidian and Light Ivory themes, Beginner/Pro presentation modes and mobile navigation.
+
+---
+
+## Architecture overview
 
 ```text
-nse-quant-ladder/
-├── web_server.py            # HTTP/SSE server, background simulation & scanner loops
-├── render.yaml              # Render Blueprint configuration (Python Web Service)
-├── requirements.txt         # Runtime dependencies
-├── config.py                # Central strategy, instrument, risk & broker configuration
-├── main.py                  # Terminal Rich live trading loop
-├── demo.py                  # Synchronous terminal showcase (8 ticks)
-├── .env.example             # Sample broker/environment config
-├── data/
-│   ├── market_feed.py       # Simulated NIFTY/index option order book & candle generator
-│   └── nse_live_scanner.py  # 36-stock .NS scanner & ET/LiveMint RSS news fetcher
-├── strategy/
-│   ├── indicators.py        # ORB, VWAP, EMA, Supertrend, RSI, ATR indicators
-│   └── pair_ladder.py       # PairLadderEngine & BayesianResidualManager
-├── execution/
-│   └── order_manager.py     # SimulatedOrderManager (paper execution)
-├── risk/
-│   └── manager.py           # Daily loss/profit limits, position cap & circuit breaker
-├── ui/
-│   └── dashboard.py         # Rich terminal TUI dashboard
-└── web/
-    ├── index.html           # Main 3D Quant Cockpit UI
-    ├── preview.html         # 360° Bull vs Bear 3D Studio UI
-    ├── app.js               # SSE consumer, order desk & state management
-    ├── charts.js            # 2D quant charts (oscillator, ladder walk, fan-out, heatmaps)
-    ├── neural_shell.js      # Three.js WebGL Neural Shell + Bezier links
-    ├── preview.js           # Three.js 3D Studio (GLB/OBJ loaders, shaders, conduits)
-    ├── styles.css           # Cockpit styling
-    ├── assets/models/       # Self-hosted .glb & .obj 3D models
-    └── vendor/              # Self-hosted Three.js (r170) & addons (MeshoptDecoder, etc.)
+DHANVIX
+├── web_server.py             FastAPI application and web/API host
+├── engine/
+│   └── orchestrator.py       Coordinates agents, analysis and market refresh
+├── agents/                   Eight specialist analysis agents
+├── adapters/
+│   ├── base.py               Provider interface contracts
+│   ├── market-data adapter   OHLCV, quotes and global cues
+│   ├── news adapter          RSS/news ingestion
+│   ├── public scraper        Public NSE/BSE context and announcements
+│   └── alert adapters        Telegram / WhatsApp integrations
+├── core/
+│   ├── market_data.py        OHLCV validation and freshness classification
+│   ├── market_calendar.py    Exchange-session calendar
+│   ├── storage.py            SQLite / PostgreSQL persistence
+│   └── jobs.py               Job queue, scheduling and system health
+├── strategy/                 Indicators and strategy components
+├── risk/                     Risk and paper-trade controls
+├── data/                     Market-feed and data utilities
+├── web/
+│   ├── index.html            Main application shell
+│   ├── js/                   Route views, state, chart and UI modules
+│   ├── charts.js             Chart rendering
+│   ├── styles.css            Application styling
+│   └── assets/               3D assets and static resources
+├── worker.py                 Independent background job worker
+├── scheduler.py              Exchange-calendar-aware job scheduler
+├── rl_worker.py              Separate optional RL inference worker
+├── Dockerfile
+├── Dockerfile.rl-worker
+├── docker-compose.yml
+├── render.yaml
+└── requirements.txt
 ```
+
+The exact repository may contain additional modules and tests beyond this high-level map.
+
+### Market-data quality pipeline
+
+The market-data quality layer records the exchange, symbol, timeframe, provider, source timestamp, retrieval timestamp and validation outcome. It distinguishes:
+
+- `FRESH`
+- `DELAYED`
+- `STALE`
+- `MISSING`
+- `INVALID`
+
+OHLCV checks include required columns, parseable and unique timestamps, chronological ordering, finite numeric values, positive prices, valid high/low relationships and non-negative volume. Strategy consumers should reject unusable observations rather than silently treating missing or stale data as current.
+
+The adapter interface is designed so that a broker or licensed exchange-data provider can be integrated without rewriting the analysis agents. A provider change must still be validated for symbol mapping, exchange, interval, timestamp convention, session boundaries, adjustments and data entitlements.
 
 ---
 
-## Local Setup & Running
+## Local setup
 
-### 1. Install Dependencies
+### Requirements
+- Python 3.11.x (the Render blueprint pins Python 3.11.9).
+- Git.
+- A supported SQLite setup for local development; PostgreSQL is recommended for split cloud services and shared persistent state.
+- Optional API credentials only for integrations you choose to enable.
+
+### 1. Clone the repository
+
 ```bash
+git clone https://github.com/CMS105/ALGO_TRADING.git
+cd ALGO_TRADING
+```
+
+### 2. Create and activate a virtual environment
+
+**Windows PowerShell**
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+**macOS / Linux**
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+```
+
+### 3. Install dependencies
+
+```bash
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 2. Run the Web Server (Cockpit + 3D Studio)
+### 4. Configure environment
+
+```bash
+# Windows PowerShell
+Copy-Item .env.example .env
+
+# macOS / Linux
+cp .env.example .env
+```
+
+Edit `.env` and set only the credentials and configuration you actually use. Never commit real API keys, broker tokens, database passwords or alert credentials.
+
+### 5. Start the web application
+
 ```bash
 python -u web_server.py
 ```
-Then open in your browser:
-- Main Cockpit: `http://127.0.0.1:8765/`
-- 3D Bull Studio: `http://127.0.0.1:8765/preview.html`
 
-### 3. Alternative Terminal Modes
+Open:
+
+- http://127.0.0.1:8765/
+
+The server port can be configured with the `PORT` environment variable.
+
+### Optional processes
+
+For a split deployment, the API, background worker and scheduler can run independently:
+
 ```bash
-# Terminal live dashboard
-python main.py
-
-# Deterministic demo run
-python demo.py --color
+python -u worker.py
+python -u scheduler.py
 ```
 
----
+The optional RL inference process is separate:
 
-## Configuration & Environment Variables
+```bash
+python -u rl_worker.py
+```
 
-Copy `.env.example` to `.env` if you want to customize broker settings (defaults to `SIMULATION` mode with no credentials required):
+Use the Docker Compose configuration for the coordinated multi-service deployment:
 
-| Variable | Default | Description |
-|---|---|---|
-| `HOST` | `0.0.0.0` | Server bind address |
-| `PORT` | `8765` | Server listening port (Render sets this automatically) |
-| `BROKER` | `SIMULATION` | `SIMULATION`, `DHAN`, `SHOONYA`, or `ZERODHA` |
-| `CLIENT_ID` | `DEMO_CLIENT` | Optional broker client ID |
-| `ACCESS_TOKEN` | `DEMO_TOKEN` | Optional broker access token |
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose logs -f
+```
 
----
-
-## HTTP & Streaming Endpoints
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/` | Serves the main 3D Quant Cockpit (`web/index.html`) |
-| `GET` | `/preview.html` | Serves the 360° Holographic Bull vs Bear Studio |
-| `GET` | `/healthz` | Render health check endpoint (`{"ok": true, "service": "nse-quant-ladder"}`) |
-| `GET` | `/api/state` | Latest telemetry snapshot JSON |
-| `GET` | `/api/stream` | Real-time SSE (`text/event-stream`) updates |
-| `GET` | `/api/scanner` | Curated NSE intraday movers & RSS news (`?refresh=1` to force refresh) |
-| `GET` | `/api/stock?symbol=SYM` | Fetch single `.NS` stock telemetry |
-| `POST` | `/api/control` | `toggle_pause`, `force_cycle`, `switch_index`, `update_params`, `reset` |
-| `POST` | `/api/order` | Place paper intraday equity order |
-| `POST` | `/api/squareoff` | Square off simulated position |
+All services that share jobs or state must use the same persistent database configuration. Do not rely on an ephemeral container filesystem for production data.
 
 ---
 
-## Deploying on Render
+## Configuration
 
-This repository includes [`render.yaml`](./render.yaml) configured for one-click Blueprint deployment:
-- **Runtime:** Python `3.11.9`
-- **Build Command:** `pip install -r requirements.txt`
-- **Start Command:** `python -u web_server.py`
-- **Health Check Path:** `/healthz`
+See [`.env.example`](./.env.example) for the full list of supported settings. Important settings include:
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/CMS105/Intraday-Trading-indian-market-AI-assistant-bot)
+| Variable | Purpose |
+|---|---|
+| `APP_ENV` | Development or production environment |
+| `SERVICE_ROLE` | API, worker, scheduler or RL worker role |
+| `TRADING_MODE` | Defaults to decision-support mode |
+| `ALLOW_LIVE_ORDERS` | Defaults to `false`; keep disabled unless a separately reviewed and compliant execution integration is deliberately enabled |
+| `CAPITAL_INR` | Capital assumption used by risk calculations |
+| `MAX_RISK_PER_TRADE_PCT` | Per-trade risk ceiling |
+| `DAILY_LOSS_CAP_PCT` | Daily loss lock threshold |
+| `MAX_TRADES_PER_DAY` | Daily trade-count limit |
+| `DB_PATH` | Local SQLite database path |
+| `DATABASE_URL` | Optional shared PostgreSQL connection |
+| `NTFY_TOPIC` | Optional ntfy notification topic |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional Telegram integration |
+| `GEMINI_API_KEY` | Optional Gemini assistant integration |
+| `DHANVIX_API_TOKEN` | Optional token protecting selected state-changing API routes |
+
+Do not publish populated environment files or screenshots containing secrets.
 
 ---
 
-## Disclaimer
+## Deployment
 
-This project runs in **simulation/paper mode** by default for educational, quantitative research, and visualization purposes. Do not deploy with real capital or live broker credentials without thorough independent testing and risk validation.
+### Render
 
+The repository includes [`render.yaml`](./render.yaml) for the web/API service:
 
-## Dedicated RL inference worker
+- Runtime: Python
+- Build: `pip install -r requirements.txt`
+- Start: `python -u web_server.py`
+- Health check: `/healthz`
+- Decision-support mode with live orders disabled by default.
+- Optional secrets and database URL are configured as environment variables.
 
-DHANVIX keeps the web/API process lightweight. When 'RL_INFERENCE_REMOTE=true',
-the API submits validated OHLCV bars to the durable 'RL_INFERENCE' queue and
-waits for a bounded response. 'rl_worker.py' claims only these jobs, loads the
-optional PyTorch runtime, performs **shadow-only** inference, and stores the
-result in the shared database. The ordinary 'worker.py' explicitly excludes
-these jobs. No worker path places broker orders or auto-promotes a model.
+**Render Free is not a 24×7 compute guarantee.** Free web services can spin down after inactivity, and free background workers are not available. A persistent database is required for durable state across restarts and split services.
 
-### Docker Compose (recommended for a self-hosted always-on VM)
+### Always-on self-hosted deployment
 
-1. Configure '.env' with the same persistent PostgreSQL 'DATABASE_URL' for all services.
-2. Keep the database external/persistent; do not use a container-local SQLite file for split services.
-3. Run 'docker compose up -d --build'.
-4. Check 'rl_worker' heartbeat in Settings → System Health and the RL status card under Agents.
+For an independently running API, worker, scheduler and optional RL worker, the included `docker-compose.yml` can be deployed on a suitable always-on VM. Configure a persistent database and storage, secure inbound access, backups, monitoring, resource limits and restart policies before exposing the service publicly.
 
-The RL worker image installs CPU-only PyTorch independently of the web/API image.
-The API container forwards RL inference only when 'RL_INFERENCE_REMOTE=true'.
-A missing/stale worker, invalid payload, timeout, or unavailable approved model
-fails closed to 'NO_TRADE'; the deterministic non-RL selector and actual user
-positions remain separate.
+The RL worker uses a separate CPU-only PyTorch dependency set. The web/API service intentionally keeps PyTorch optional to avoid increasing its memory footprint. RL inference is shadow-only and must not be described as live trading execution or an automatically promoted strategy.
 
-### Optional Render Background Worker
+---
 
-Render Background Workers are not included in the free service types. The 2 GB worker plan in this blueprint is currently listed at US$25/month, before any separate persistent-disk or database costs. The separate
-'render.rl-worker.yaml' blueprint is intentionally not included in the live
-'render.yaml', so a normal web deployment cannot unexpectedly create a bill.
-To deploy on Render, create the worker from that blueprint, give it the same
-persistent PostgreSQL 'DATABASE_URL' as the API service, then set
-'RL_INFERENCE_REMOTE=true' on the API service. Do not enable remote inference
-until the worker heartbeat is healthy.
+## Testing
 
-### RL governance
+Run the test suite from the repository root:
 
-Training creates a candidate/rejected model record. A candidate is never
-automatically promoted. Only a model whose validation gate passes can be
-promoted, and promotion still requires an explicit operator approval.
+```bash
+python -m pytest -q
+```
+
+For a verbose run:
+
+```bash
+python -m pytest -v
+```
+
+Run the relevant regression tests after changing data validation, candle construction, indicators, signal generation, risk controls, storage or worker behavior.
+
+---
+
+## Chart accuracy and data limitations
+
+A chart is only as reliable as the data behind it. Before using a chart for research or decisions, verify:
+
+1. The selected symbol maps to the correct exchange instrument.
+2. The provider and latest source timestamp are visible.
+3. The requested timeframe matches the returned candle interval.
+4. Candle timestamps use the expected timezone and NSE session boundaries.
+5. Candles are chronologically ordered and contain no duplicate timestamps.
+6. OHLC values are internally consistent and volume is non-negative.
+7. Historical and intraday series use consistent adjustment conventions.
+8. Indicators are calculated from the same validated candle series shown on the chart.
+9. Incomplete current candles are distinguished from completed candles.
+10. Fallback data is compatible with the requested symbol, exchange and timeframe.
+
+The current public/free data setup is suitable for prototyping and research but should not be represented as exchange-grade real-time data. For execution-sensitive use, integrate an appropriately licensed broker/exchange feed and independently test its latency, completeness and reliability.
+
+---
+
+## Regulatory, safety and use disclaimer
+
+DHANVIX is software for educational use, market research and decision support. It is not investment advice, a broker, an exchange or a portfolio-management service. It does not guarantee accuracy, profits or protection from loss.
+
+The main workflow is focused on Indian cash equities; derivatives functionality, if present in the repository, is isolated as experimental/simulated functionality and is not part of the primary cash-equity workflow.
+
+Before adding broker order placement or distributing algorithmic signals to other users, independently review applicable SEBI, NSE, BSE and broker requirements, including retail algorithmic-trading rules, API controls, static-IP requirements where applicable, approvals, audit trails and security obligations. Obtain professional compliance guidance where needed.
+
+Never enable live order execution with real capital until the complete order lifecycle, risk controls, failure handling, broker integration, monitoring and regulatory requirements have been reviewed and tested.
+
+---
+
+## Project status
+
+DHANVIX is under active development. Features and integrations can differ between the default branch, local development, and the currently deployed Render build. Consult the source code, changelog and deployment health before assuming a feature is available in production.
+
+- [Source repository](https://github.com/CMS105/ALGO_TRADING)
+- [Changelog](./CHANGELOG.md)
+- [Design system](./DESIGN.md)
+- [Technical audit notes](./AUDIT.md)
+
+**Built by CMS105 — DHANVIX BY CMS.**
