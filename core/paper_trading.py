@@ -51,6 +51,8 @@ class PaperRiskConfig:
     max_trades_per_day: int = 3
     max_open_positions: int = 3
     max_position_pct: float = 25.0
+    min_order_qty: int = 10
+    min_notional_inr: float = 5000.0
     max_aggregate_exposure_pct: float = 100.0
     cooldown_losses_limit: int = 3
     leverage_x: float = 1.0
@@ -91,6 +93,8 @@ class PaperTradingEngine:
             max_trades_per_day=settings.trading.MAX_TRADES_PER_DAY,
             max_open_positions=settings.trading.MAX_CONCURRENT_POSITIONS,
             max_position_pct=settings.trading.MAX_POSITION_PCT,
+            min_order_qty=settings.trading.MIN_ORDER_QTY,
+            min_notional_inr=settings.trading.MIN_NOTIONAL_INR,
         )
         self.base_cost_config = (cost_config or IndiaEquityCostConfig()).normalized()
         self.reward_config = reward_config or RewardConfig()
@@ -385,15 +389,27 @@ class PaperTradingEngine:
 
         qty_risk = int(risk_budget // risk_sh)
         qty_pos_cap = int(max_pos_notional // trigger)
+        ideal_qty = int(min(qty_risk, qty_pos_cap) * size_frac)
         qty_cash = int((free_cash * req_lev) // trigger)
         qty_exp = int(rem_exp_budget // trigger)
         qty_full = min(qty_risk, qty_pos_cap, qty_cash, qty_exp)
-        qty = max(1, int(qty_full * size_frac)) if qty_full >= 1 else 0
-        if qty < 1:
+        qty = int(qty_full * size_frac) if qty_full >= 1 else 0
+        if ideal_qty >= self.risk_config.min_order_qty and qty < ideal_qty and (qty < self.risk_config.min_order_qty or (qty * trigger) < self.risk_config.min_notional_inr):
             return self._record_rejected(
                 setup={**setup, "rl_model_version": rl_model_version},
                 signal_id=signal_id,
-                veto_reason="Insufficient simulated cash or exposure budget for >=1 share.",
+                veto_reason=f"Insufficient free cash (₹{free_cash:,.2f}) for full sized order; never clamping to leftover cash.",
+                ref_dt=ref_dt,
+                cost_ver=cost_ver,
+            )
+        if qty < self.risk_config.min_order_qty or (qty * trigger) < self.risk_config.min_notional_inr:
+            return self._record_rejected(
+                setup={**setup, "rl_model_version": rl_model_version},
+                signal_id=signal_id,
+                veto_reason=(
+                    f"Order size below minimum floor: qty={qty} (min {self.risk_config.min_order_qty}) "
+                    f"or notional=₹{qty * trigger:,.2f} (min ₹{self.risk_config.min_notional_inr:,.2f})."
+                ),
                 ref_dt=ref_dt,
                 cost_ver=cost_ver,
             )

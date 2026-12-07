@@ -138,3 +138,64 @@ def test_a2_max_position_pct_and_same_bar_multi_signal_exposure(tmp_path):
     assert total_exp <= 50_000.0
     assert float(acct["cash_available_inr"]) >= 50_000.0
 
+
+def test_a3_reject_small_qty_and_notional_never_clamp_leftover_cash(tmp_path):
+    st = AssistantStorage(db_path=str(tmp_path / "a3.db"))
+    engine = PaperTradingEngine(
+        storage=st,
+        risk_config=PaperRiskConfig(
+            initial_capital_inr=100_000.0,
+            risk_per_trade_pct=1.0,
+            max_position_pct=25.0,
+            min_order_qty=10,
+            min_notional_inr=5000.0,
+        ),
+        cost_config=IndiaEquityCostConfig(exchange="NSE", segment_mode="INTRADAY"),
+    )
+    t0 = datetime.datetime(2026, 12, 1, 9, 30, tzinfo=IST)
+    # High-priced stock (₹3000) -> 25% cap is ₹25,000 => max qty = 8 (< 10) -> must reject
+    r_small_qty = engine.submit_simulated_entry(
+        setup={
+            "symbol": "HAL",
+            "exchange": "NSE",
+            "timeframe": "5m",
+            "strategy_id": "ORB_MOMENTUM",
+            "direction": "LONG",
+            "entry_price": 3000.0,
+            "stop_loss": 2970.0,
+            "targets": [3090.0, 3120.0],
+            "data_timestamp": t0.isoformat(timespec="seconds"),
+        },
+        signal_id="sig_a3_qty",
+        now_dt=t0,
+        is_market_open=True,
+        enforce_time_rules=True,
+        immediate_fill=True,
+    )
+    assert r_small_qty["accepted"] is False
+    assert "min 10" in r_small_qty["veto_reason"]
+
+    # Low free cash (₹120 remaining) on ₹55 stock -> would clamp to qty=2 (₹110), must reject instead
+    st.update_paper_account("default_paper", {"cash_available_inr": 120.0})
+    r_leftover = engine.submit_simulated_entry(
+        setup={
+            "symbol": "NHPC",
+            "exchange": "NSE",
+            "timeframe": "5m",
+            "strategy_id": "ORB_MOMENTUM",
+            "direction": "LONG",
+            "entry_price": 55.0,
+            "stop_loss": 54.0,
+            "targets": [57.0, 58.0],
+            "data_timestamp": t0.isoformat(timespec="seconds"),
+        },
+        signal_id="sig_a3_cash",
+        now_dt=t0,
+        is_market_open=True,
+        enforce_time_rules=True,
+        immediate_fill=True,
+    )
+    assert r_leftover["accepted"] is False
+    assert "clamping" in r_leftover["veto_reason"].lower() or "min" in r_leftover["veto_reason"].lower()
+
+
