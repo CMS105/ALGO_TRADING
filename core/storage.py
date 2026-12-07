@@ -514,9 +514,19 @@ class AssistantStorage:
                 ("reasoning_summary", "TEXT DEFAULT ''"),
                 ("exit_reason", "TEXT DEFAULT ''"),
                 ("experience_recorded", "INTEGER DEFAULT 0"),
+                ("r_multiple", "REAL DEFAULT 0.0"),
+                ("same_bar_exit", "INTEGER DEFAULT 0"),
             ):
                 if col_name not in cols_ppos:
                     self.conn.execute(f"ALTER TABLE paper_positions ADD COLUMN {col_name} {ddl_suffix}")
+            cols_rlexp = self.conn.table_columns("rl_experiences")
+            for col_name, ddl_suffix in (
+                ("r_multiple", "REAL DEFAULT 0.0"),
+                ("validity_status", "TEXT DEFAULT 'TRAINABLE'"),
+                ("validity_reason", "TEXT DEFAULT ''"),
+            ):
+                if col_name not in cols_rlexp:
+                    self.conn.execute(f"ALTER TABLE rl_experiences ADD COLUMN {col_name} {ddl_suffix}")
             cols_shd = self.conn.table_columns("shadow_signals")
             for col_name, ddl_suffix in (
                 ("dedup_key", "TEXT DEFAULT ''"),
@@ -565,6 +575,7 @@ class AssistantStorage:
                 "2026_12_p2_cleanup_legacy_stats",
                 "2026_12_p3_db_indexes_pg_compat",
                 "2026_12_p4_cloud_paper_rl_telegram",
+                "2026_12_p5_r_multiple_and_validity",
             ):
                 self.conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations (version, applied_ist) VALUES (?, ?)",
@@ -592,6 +603,7 @@ class AssistantStorage:
             # Clean pre-Work-02 mixed-timeframe backtest rows that poison live scoreboards
             self.conn.execute("DELETE FROM strategy_stats WHERE timeframe_desc LIKE '%Hybrid 1h+5m%'")
             self.conn.commit()
+        self.migrate_recalculate_r_multiple()
 
     def upsert_news(self, items: List[Dict[str, Any]]) -> int:
         inserted = 0
@@ -1592,6 +1604,45 @@ class AssistantStorage:
             self.conn.commit()
         return dec_id
 
+    def migrate_recalculate_r_multiple(self) -> int:
+        """Recalculate r_multiple & realized_r for existing closed paper positions and linked RL experiences."""
+        updated = 0
+        with self.lock:
+            rows = self.conn.execute(
+                """
+                SELECT position_id, fill_entry_price, trigger_price, initial_sl, qty_initial, net_pnl_inr, r_multiple, realized_r, rl_decision_id
+                FROM paper_positions
+                WHERE status = 'CLOSED'
+                """
+            ).fetchall()
+            for r in rows:
+                net_pnl = float(r["net_pnl_inr"] or 0.0)
+                cur_rm = float(r["r_multiple"] or 0.0)
+                cur_rr = float(r["realized_r"] or 0.0)
+                if net_pnl == 0.0 and cur_rm == 0.0 and cur_rr == 0.0:
+                    continue
+                if cur_rm != 0.0 and cur_rr != 0.0:
+                    continue
+                entry = float(r["fill_entry_price"] or r["trigger_price"] or 0.0)
+                sl = float(r["initial_sl"] or 0.0)
+                qty = max(1, int(r["qty_initial"] or 1))
+                init_risk = max(0.01, abs(entry - sl) * qty)
+                calc_r = round(net_pnl / init_risk, 4)
+                self.conn.execute(
+                    "UPDATE paper_positions SET r_multiple = ?, realized_r = ? WHERE position_id = ?",
+                    (calc_r, calc_r, r["position_id"]),
+                )
+                did = str(r["rl_decision_id"] or "").strip()
+                if did:
+                    self.conn.execute(
+                        "UPDATE rl_experiences SET r_multiple = ? WHERE decision_id = ?",
+                        (calc_r, did),
+                    )
+                updated += 1
+            if updated:
+                self.conn.commit()
+        return updated
+
     def finalize_rl_experience(
         self,
         decision_id: str,
@@ -1605,6 +1656,9 @@ class AssistantStorage:
         mfe_r: float,
         reward_components: Dict[str, Any],
         final_reward: float,
+        r_multiple: Optional[float] = None,
+        validity_status: str = "TRAINABLE",
+        validity_reason: str = "",
     ) -> bool:
         """
         Finalize an OPEN RL experience with realized outcome and reward components.
@@ -1613,13 +1667,22 @@ class AssistantStorage:
         now_s = now_ist_str()
         with self.lock:
             existing = self.conn.execute(
-                "SELECT status FROM rl_experiences WHERE decision_id = ?",
+                "SELECT status, entry_price, stop_loss, qty_shares FROM rl_experiences WHERE decision_id = ?",
                 (str(decision_id),),
             ).fetchone()
             if not existing:
                 raise KeyError(f"Unknown RL decision_id '{decision_id}'.")
             if existing["status"] == "FINALIZED":
                 raise ValueError(f"RL experience '{decision_id}' is already FINALIZED and immutable.")
+
+            if r_multiple is None:
+                ent = float(existing["entry_price"] or 0.0)
+                sl = float(existing["stop_loss"] or 0.0)
+                q = max(1, int(existing["qty_shares"] or 1))
+                risk_d = abs(ent - sl) * q
+                eff_r = round(float(net_pnl_inr) / max(0.01, risk_d), 4) if risk_d > 0 else 0.0
+            else:
+                eff_r = round(float(r_multiple), 4)
 
             cur = self.conn.execute(
                 """
@@ -1633,8 +1696,11 @@ class AssistantStorage:
                     transaction_costs_inr = ?,
                     mae_r = ?,
                     mfe_r = ?,
+                    r_multiple = ?,
                     reward_components_json = ?,
                     final_reward = ?,
+                    validity_status = ?,
+                    validity_reason = ?,
                     finalized_ist = ?
                 WHERE decision_id = ? AND status = 'OPEN'
                 """,
@@ -1647,8 +1713,11 @@ class AssistantStorage:
                     round(float(transaction_costs_inr), 2),
                     round(float(mae_r), 4),
                     round(float(mfe_r), 4),
+                    eff_r,
                     json.dumps(reward_components or {}),
                     round(float(final_reward), 4),
+                    str(validity_status or "TRAINABLE"),
+                    str(validity_reason or ""),
                     now_s,
                     str(decision_id),
                 ),
@@ -2223,7 +2292,8 @@ class AssistantStorage:
         allowed = {
             "status", "fill_entry_price", "qty_remaining", "current_sl", "partial_1r_taken",
             "breakeven_moved", "trail_active", "simulated_fill_assumption", "gross_pnl_inr",
-            "charges_inr", "slippage_inr", "net_pnl_inr", "realized_r", "unrealized_pnl_inr",
+            "charges_inr", "slippage_inr", "net_pnl_inr", "realized_r", "r_multiple",
+            "same_bar_exit", "unrealized_pnl_inr",
             "last_mark_price", "pending_bars", "filled_ist", "closed_ist", "exit_reason",
             "rl_decision_id", "notes", "source_agent", "signal_source", "confluence_signal_id",
             "reasoning_summary", "experience_recorded",

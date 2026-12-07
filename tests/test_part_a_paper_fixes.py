@@ -1,0 +1,80 @@
+"""
+tests/test_part_a_paper_fixes.py — Part A unit tests (one test per Part A fix).
+"""
+
+from __future__ import annotations
+
+import datetime
+import pandas as pd
+import pytest
+
+from core.backtesting import IndiaEquityCostConfig
+from core.paper_trading import PaperRiskConfig, PaperTradingEngine
+from core.storage import AssistantStorage, IST
+
+
+def _bar_df(start_iso: str, rows: list[tuple[float, float, float, float]]) -> pd.DataFrame:
+    idx = [pd.Timestamp(start_iso) + pd.Timedelta(minutes=5 * i) for i in range(len(rows))]
+    return pd.DataFrame(
+        [{"Open": o, "High": h, "Low": l, "Close": c, "Volume": 50000} for (o, h, l, c) in rows],
+        index=pd.DatetimeIndex(idx),
+    )
+
+
+def test_a1_r_multiple_computed_migrated_and_rl_experience_synced(tmp_path):
+    db = str(tmp_path / "a1.db")
+    st = AssistantStorage(db_path=db)
+    engine = PaperTradingEngine(
+        storage=st,
+        risk_config=PaperRiskConfig(initial_capital_inr=100_000.0, risk_per_trade_pct=1.0),
+        cost_config=IndiaEquityCostConfig(exchange="NSE", segment_mode="INTRADAY"),
+    )
+
+    t0 = datetime.datetime(2026, 12, 1, 9, 25, tzinfo=IST)
+    res = engine.submit_simulated_entry(
+        setup={
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "timeframe": "5m",
+            "strategy_id": "ORB_MOMENTUM",
+            "direction": "LONG",
+            "entry_price": 500.0,
+            "stop_loss": 495.0,
+            "targets": [510.0, 515.0],
+            "data_timestamp": t0.isoformat(timespec="seconds"),
+        },
+        signal_id="sig_a1",
+        now_dt=t0,
+        is_market_open=True,
+        enforce_time_rules=True,
+        immediate_fill=True,
+    )
+    assert res["accepted"] is True
+    pid = res["position_id"]
+
+    # Next bars hit target_1 and target_2 cleanly
+    df = _bar_df("2026-12-01T09:25:00+05:30", [(500.0, 501.0, 499.5, 500.5), (501.0, 511.0, 500.5, 510.5), (510.5, 516.0, 510.0, 515.5)])
+    engine.process_market_bars("SBIN", df, exchange="NSE", now_dt=t0 + datetime.timedelta(minutes=10))
+
+    pos = st.get_paper_positions(limit=5, statuses=["CLOSED"])[0]
+    assert pos["position_id"] == pid
+    assert pos["net_pnl_inr"] != 0.0
+    assert pos["r_multiple"] != 0.0
+    assert pos["r_multiple"] == pos["realized_r"]
+
+    exps = st.get_rl_experiences(limit=5, status="FINALIZED")
+    assert len(exps) == 1
+    assert exps[0]["r_multiple"] != 0.0
+    assert exps[0]["r_multiple"] == pos["r_multiple"]
+
+    # Simulate legacy row with r_multiple=0.0 and verify migration recalculates it
+    with st.lock:
+        st.conn.execute("UPDATE paper_positions SET r_multiple = 0.0, realized_r = 0.0 WHERE position_id = ?", (pid,))
+        st.conn.execute("UPDATE rl_experiences SET r_multiple = 0.0 WHERE decision_id = ?", (pos["rl_decision_id"],))
+        st.conn.commit()
+    migrated = st.migrate_recalculate_r_multiple()
+    assert migrated == 1
+    pos_after = st.get_paper_positions(limit=5, statuses=["CLOSED"])[0]
+    exp_after = st.get_rl_experiences(limit=5, status="FINALIZED")[0]
+    assert pos_after["r_multiple"] != 0.0
+    assert exp_after["r_multiple"] == pos_after["r_multiple"]

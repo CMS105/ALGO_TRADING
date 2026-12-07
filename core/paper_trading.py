@@ -1006,7 +1006,8 @@ class PaperTradingEngine:
 
         self.storage.update_paper_account(self.account_id, acc_updates)
 
-        risk_sh = max(0.05, abs(raw_entry_ref - float(pos["initial_sl"])))
+        entry_ref = float(pos.get("fill_entry_price") or raw_entry_ref)
+        risk_sh = max(0.05, abs(entry_ref - float(pos["initial_sl"])))
         init_risk_inr = risk_sh * int(pos["qty_initial"] or 1)
         realized_r = round(n_tot / max(0.01, init_risk_inr), 4)
 
@@ -1016,6 +1017,7 @@ class PaperTradingEngine:
             "slippage_inr": sl_tot,
             "net_pnl_inr": n_tot,
             "realized_r": realized_r,
+            "r_multiple": realized_r,
             "last_mark_price": raw_exit,
             "notes": note,
         }
@@ -1054,6 +1056,7 @@ class PaperTradingEngine:
                         mfe_r=max(0.0, realized_r),
                         reward_components=r_obj.to_dict(),
                         final_reward=r_obj.final_reward,
+                        r_multiple=realized_r,
                     )
                 except Exception:
                     pass
