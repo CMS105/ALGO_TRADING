@@ -259,5 +259,59 @@ def test_a5_signal_dedupe_6_bar_cooldown_raw_vs_unique():
     assert s["deduped_signals"] == 5
 
 
+def test_a6_cost_aware_gate_3x_cost_and_net_rr_1_5(tmp_path):
+    st = AssistantStorage(db_path=str(tmp_path / "a6.db"))
+    engine = PaperTradingEngine(
+        storage=st,
+        risk_config=PaperRiskConfig(initial_capital_inr=100_000.0, risk_per_trade_pct=1.0),
+        cost_config=IndiaEquityCostConfig(exchange="NSE", segment_mode="INTRADAY"),
+    )
+    t0 = datetime.datetime(2026, 12, 1, 9, 30, tzinfo=IST)
+    # Tight target (501.0 vs entry 500.0, SL 499.2 -> raw RR=1.25, net RR after costs < 1.5) -> must reject with numbers
+    r_bad = engine.submit_simulated_entry(
+        setup={
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "timeframe": "5m",
+            "strategy_id": "ORB_MOMENTUM",
+            "direction": "LONG",
+            "entry_price": 500.0,
+            "stop_loss": 499.2,
+            "targets": [501.0, 502.0],
+            "data_timestamp": t0.isoformat(timespec="seconds"),
+        },
+        signal_id="sig_a6_bad",
+        now_dt=t0,
+        is_market_open=True,
+        enforce_time_rules=True,
+        immediate_fill=True,
+    )
+    assert r_bad["accepted"] is False
+    assert "COST_AWARE_GATE_VETO" in r_bad["veto_reason"]
+    assert "net_RR=" in r_bad["veto_reason"]
+
+    # Clean 2.5R target (entry 500, SL 495, T1 512.5) passes 3x cost & net RR >= 1.5
+    r_ok = engine.submit_simulated_entry(
+        setup={
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "timeframe": "5m",
+            "strategy_id": "ORB_MOMENTUM",
+            "direction": "LONG",
+            "entry_price": 500.0,
+            "stop_loss": 495.0,
+            "targets": [512.5, 515.0],
+            "data_timestamp": t0.isoformat(timespec="seconds"),
+        },
+        signal_id="sig_a6_ok",
+        now_dt=t0,
+        is_market_open=True,
+        enforce_time_rules=True,
+        immediate_fill=True,
+    )
+    assert r_ok["accepted"] is True
+
+
+
 
 

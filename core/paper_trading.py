@@ -414,6 +414,25 @@ class PaperTradingEngine:
                 cost_ver=cost_ver,
             )
 
+        # Cost-aware gate: target distance >= 3x estimated round-trip cost AND net R:R after costs >= 1.5
+        est_cost_res = calculate_trade_costs(direction, trigger, t1, qty, cost_config=cost_cfg)
+        est_rt_cost = float(est_cost_res["total_friction_inr"])
+        target_dist_inr = abs(t1 - trigger) * qty
+        risk_dist_inr = risk_sh * qty
+        net_reward_inr = target_dist_inr - est_rt_cost
+        net_rr = net_reward_inr / max(0.01, risk_dist_inr)
+        if target_dist_inr < (3.0 * est_rt_cost) or net_rr < 1.5:
+            return self._record_rejected(
+                setup={**setup, "rl_model_version": rl_model_version},
+                signal_id=signal_id,
+                veto_reason=(
+                    f"COST_AWARE_GATE_VETO: target_dist=₹{target_dist_inr:.2f} vs 3x_cost=₹{3.0 * est_rt_cost:.2f} "
+                    f"(est_rt_cost=₹{est_rt_cost:.2f}), net_RR={net_rr:.2f} (min 1.50)."
+                ),
+                ref_dt=ref_dt,
+                cost_ver=cost_ver,
+            )
+
         ind = setup.get("supporting_indicators") or {}
         eff_atr = float(atr_val if atr_val is not None else (ind.get("atr14") or setup.get("atr") or risk_sh * 0.8))
         ev_var = str(exit_variant or setup.get("exit_variant") or self.risk_config.default_exit_variant)
