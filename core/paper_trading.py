@@ -1044,6 +1044,11 @@ class PaperTradingEngine:
             "notes": note,
         }
         if is_final:
+            filled_ts = str(pos.get("filled_ist") or "")
+            is_same_bar = bool(filled_ts and filled_ts == ts_iso)
+            if is_same_bar:
+                from loguru import logger
+                logger.warning(f"[PaperTrading] SAME_BAR_ENTRY_AND_EXIT flagged for {pid} ({pos.get('symbol')} {exit_reason} @ {ts_iso}).")
             pos_updates.update(
                 {
                     "status": PaperPositionStatus.CLOSED.value,
@@ -1051,6 +1056,7 @@ class PaperTradingEngine:
                     "unrealized_pnl_inr": 0.0,
                     "closed_ist": ts_iso,
                     "exit_reason": exit_reason,
+                    "same_bar_exit": 1 if is_same_bar else 0,
                 }
             )
             # Finalize linked RL experience for PAPER outcome separately from SHADOW

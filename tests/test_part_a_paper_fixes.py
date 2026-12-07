@@ -199,3 +199,41 @@ def test_a3_reject_small_qty_and_notional_never_clamp_leftover_cash(tmp_path):
     assert "clamping" in r_leftover["veto_reason"].lower() or "min" in r_leftover["veto_reason"].lower()
 
 
+def test_a4_same_bar_stop_before_target_and_same_bar_exit_flagged(tmp_path):
+    st = AssistantStorage(db_path=str(tmp_path / "a4.db"))
+    engine = PaperTradingEngine(
+        storage=st,
+        risk_config=PaperRiskConfig(initial_capital_inr=100_000.0, risk_per_trade_pct=1.0),
+        cost_config=IndiaEquityCostConfig(exchange="NSE", segment_mode="INTRADAY"),
+    )
+    t_sig = datetime.datetime(2026, 12, 1, 9, 25, tzinfo=IST)
+    t_fill = t_sig + datetime.timedelta(minutes=5)
+    res = engine.submit_simulated_entry(
+        setup={
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "timeframe": "5m",
+            "strategy_id": "ORB_MOMENTUM",
+            "direction": "LONG",
+            "entry_price": 500.0,
+            "stop_loss": 495.0,
+            "targets": [510.0, 515.0],
+            "data_timestamp": t_sig.isoformat(timespec="seconds"),
+        },
+        signal_id="sig_a4",
+        now_dt=t_fill,
+        is_market_open=True,
+        enforce_time_rules=True,
+        immediate_fill=True,
+    )
+    assert res["accepted"] is True
+    # Fill bar (09:30) hits BOTH SL (494) and Target (512) inside one bar -> SL must hit first & same_bar_exit=1
+    df = _bar_df("2026-12-01T09:25:00+05:30", [(500.0, 501.0, 499.5, 500.5), (500.0, 512.0, 494.0, 505.0)])
+    out = engine.process_market_bars("SBIN", df, exchange="NSE", now_dt=t_fill)
+    assert out["transitions"][0]["reason"] == "STOP_LOSS"
+    pos = st.get_paper_positions(limit=5, statuses=["CLOSED"])[0]
+    assert pos["exit_reason"] == "STOP_LOSS"
+    assert int(pos["same_bar_exit"]) == 1
+
+
+
