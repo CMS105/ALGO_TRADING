@@ -784,39 +784,73 @@ html[data-mode="pro"] .dx-info-btn { display: none; }
   z-index: 1;
 }
 
-/* Functional Layer ONLY: Liquid Glass (Apple HIG Materials) */
+/* Functional Layer: iPhone iOS Liquid Glass (Shiny Specular Rim + Frosted Refraction) */
 .dx-header,
 .dx-rail,
 .dx-drawer,
-.dx-mob-bar,
 .dx-sheet,
 .dx-modal {
   background: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  border-color: var(--glass-border);
-  box-shadow: var(--glass-highlight);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
 }
-.dx-ai-fab {
+/* Floating iPhone Capsule Tab Bar */
+.dx-mob-bar {
+  background: var(--glass-bg);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-highlight), 0 10px 28px rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  left: 12px !important;
+  right: 12px !important;
+  bottom: calc(10px + env(safe-area-inset-bottom)) !important;
+  width: auto !important;
+  border-radius: 28px !important;
+  padding: 6px 10px !important;
+}
+.dx-mob-item {
+  border-radius: 20px;
+  transition: transform var(--tr-fast), background var(--tr-fast);
+}
+.dx-mob-item.active {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.dx-ai-fab {
+  background: linear-gradient(135deg, rgba(247, 189, 65, 0.92), rgba(227, 139, 24, 0.88));
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  border-radius: 9999px;
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.55), 0 12px 30px rgba(227, 139, 24, 0.35);
 }
 
-/* Content Layer: Standard solid/elevated cards (never Liquid Glass) */
+/* Glassy iPhone Bento Cards + Shiny Specular Pills */
 .dx-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border-bronze);
-  border-radius: var(--r-md);
-  box-shadow: var(--shadow-card);
+  background: var(--glass-card-bg);
+  -webkit-backdrop-filter: saturate(175%) blur(20px);
+  backdrop-filter: saturate(175%) blur(20px);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  box-shadow: var(--glass-highlight), var(--shadow-card);
+  transition: transform var(--tr-fast), border-color var(--tr-fast);
+}
+.dx-card:hover {
+  border-color: rgba(252, 227, 142, 0.32);
+}
+.dx-btn-gold, .dx-btn-outline, .dx-pill, .dx-badge, .dx-mode-badge {
+  border-radius: 9999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 .dx-card-head h2, .dx-card h2 {
-  letter-spacing: -0.015em;
+  letter-spacing: -0.018em;
   font-weight: 600;
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .dx-header, .dx-rail, .dx-drawer, .dx-mob-bar, .dx-sheet, .dx-modal {
+  .dx-header, .dx-rail, .dx-drawer, .dx-mob-bar, .dx-sheet, .dx-modal, .dx-card {
     background: var(--bg-charcoal);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

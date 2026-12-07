@@ -25,11 +25,13 @@
   --bg-hover: #222630;
   --bg-overlay: rgba(6, 7, 10, 0.72);
 
-  /* ─── Apple Liquid Glass (Functional Layer Only: Header, Rail, Drawer, Sheets) ─── */
-  --glass-bg: rgba(20, 22, 29, 0.68);
-  --glass-border: rgba(255, 255, 255, 0.12);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --glass-blur: saturate(180%) blur(24px);
+  /* ─── Apple iPhone Liquid Glass (Shiny Specular Translucent Surfaces) ─── */
+  --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.11) 0%, rgba(22, 24, 34, 0.56) 45%, rgba(14, 16, 24, 0.72) 100%);
+  --glass-card-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.08) 0%, rgba(24, 26, 36, 0.64) 50%, rgba(16, 18, 26, 0.74) 100%);
+  --glass-border: rgba(255, 255, 255, 0.20);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  --glass-blur: saturate(210%) blur(28px);
+  --glass-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
 
   /* ─── Hairline Borders ─── */
   --border-bronze: rgba(255, 255, 255, 0.10);
@@ -120,10 +122,12 @@
   --bg-hover: #E9E9EE;
   --bg-overlay: rgba(28, 28, 30, 0.36);
 
-  --glass-bg: rgba(255, 255, 255, 0.72);
-  --glass-border: rgba(0, 0, 0, 0.09);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --glass-blur: saturate(180%) blur(24px);
+  --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(248, 248, 252, 0.72) 100%);
+  --glass-card-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.92) 0%, rgba(245, 246, 250, 0.78) 100%);
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-highlight: inset 0 1.5px 0 rgba(255, 255, 255, 0.95), 0 8px 24px rgba(0, 0, 0, 0.08);
+  --glass-blur: saturate(210%) blur(28px);
+  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.09);
 
   --border-bronze: rgba(0, 0, 0, 0.09);
   --border-subtle: rgba(0, 0, 0, 0.06);

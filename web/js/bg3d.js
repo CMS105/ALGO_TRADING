@@ -78,6 +78,32 @@ export function initBg3D(canvasId = "dx-bg3d") {
   const nodes = new THREE.Points(nodeGeo, nodeMat);
   scene.add(nodes);
 
+  // 3. Shiny floating 3D glass-like orbs for iPhone Liquid Glass refraction
+  const orbGroup = new THREE.Group();
+  const orbSpecs = [
+    { r: 2.2, x: -7.5, y: 2.4, z: -9.0, color: 0xe38b18 },
+    { r: 1.6, x: 7.8, y: 1.6, z: -7.5, color: 0x38bdf8 },
+    { r: 1.2, x: 1.5, y: 4.2, z: -11.0, color: 0xfce38e },
+  ];
+  const orbGeo = new THREE.IcosahedronGeometry(1, 3);
+  const orbMats = [];
+  const orbs = orbSpecs.map((s) => {
+    const m = new THREE.MeshBasicMaterial({
+      color: s.color,
+      transparent: true,
+      opacity: 0.16,
+      wireframe: true,
+    });
+    orbMats.push(m);
+    const mesh = new THREE.Mesh(orbGeo, m);
+    mesh.scale.setScalar(s.r);
+    mesh.position.set(s.x, s.y, s.z);
+    mesh.userData = { baseY: s.y };
+    orbGroup.add(mesh);
+    return mesh;
+  });
+  scene.add(orbGroup);
+
   // Theme sync (Dark Obsidian+Gold vs Light Alabaster+Bronze)
   function applyThemeColors() {
     const isLight = document.documentElement.getAttribute("data-theme") === "light";
@@ -135,6 +161,12 @@ export function initBg3D(canvasId = "dx-bg3d") {
       np.setY(i, np.getY(i) + Math.sin(t * 0.6 + seed) * 0.0025);
     }
     np.needsUpdate = true;
+
+    orbs.forEach((orb, idx) => {
+      orb.rotation.y = t * (0.12 + idx * 0.04);
+      orb.rotation.x = t * 0.06;
+      orb.position.y = orb.userData.baseY + Math.sin(t * 0.5 + idx * 1.4) * 0.35;
+    });
   }
 
   let rafId = 0;
@@ -172,6 +204,8 @@ export function initBg3D(canvasId = "dx-bg3d") {
     wireMat.dispose();
     nodeGeo.dispose();
     nodeMat.dispose();
+    orbGeo.dispose();
+    orbMats.forEach((m) => m.dispose());
     renderer.dispose();
   };
 }
