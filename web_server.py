@@ -13,16 +13,19 @@ import json
 import mimetypes
 import os
 import queue
+import re
 from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import uvicorn
 
 from adapters.alert_adapter import process_whatsapp_webhook, verify_whatsapp_signature, verify_whatsapp_webhook
+from adapters.yfinance_adapter import _parse_exchange_and_symbol
 from config import BASE_DIR, settings
 from core.jobs import build_system_health
 from engine.orchestrator import MultiAgentOrchestrator
@@ -66,8 +69,25 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="DHANVIX BY CMS // Cash-Equity Multi-Agent Cockpit",
-    description="NSE Cash-Segment Intraday Assistant (NO F&O in main flow, Paper Mode default)",
+    description="NSE/BSE Cash-Segment Intraday Assistant (NO F&O in main flow, Paper Mode default)",
     lifespan=lifespan,
+)
+
+_RAW_ALLOWED_ORIGINS = (os.getenv("ALLOWED_ORIGINS") or "").strip()
+_APP_ENV_VAL = (os.getenv("APP_ENV") or os.getenv("ENV") or "development").strip().lower()
+if _RAW_ALLOWED_ORIGINS:
+    _CORS_ORIGINS = [o.strip() for o in _RAW_ALLOWED_ORIGINS.split(",") if o.strip() and o.strip() != "*"]
+elif _APP_ENV_VAL != "production":
+    _CORS_ORIGINS = ["http://127.0.0.1:8765", "http://localhost:8765"]
+else:
+    _CORS_ORIGINS = []
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
 
 
@@ -101,6 +121,10 @@ async def _enforce_optional_api_auth(request: Request, call_next):
 async def _no_store_ui_assets(request, call_next):
     response = await call_next(request)
     path = request.url.path or "/"
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if path in ("/", "/index.html", "/preview.html") or path.endswith((".css", ".js", ".html")):
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
@@ -108,30 +132,30 @@ async def _no_store_ui_assets(request, call_next):
 
 
 class RiskEvaluateRequest(BaseModel):
-    symbol: str
-    side: str                       # BUY | SELL | LONG | SHORT
-    entry_price: Optional[float] = None
-    price: Optional[float] = None
-    stop_loss: float = 0.0
-    target_1: Optional[float] = None
-    target: Optional[float] = None
-    target_2: Optional[float] = None
-    qty: Optional[int] = None
-    requested_qty: Optional[int] = None
-    atr: Optional[float] = None
-    strategy: str = "MANUAL_RISK_CHECK"
+    symbol: str = Field(..., min_length=1, max_length=24)
+    side: str = Field(..., min_length=1, max_length=12)   # BUY | SELL | LONG | SHORT
+    entry_price: Optional[float] = Field(default=None, gt=0)
+    price: Optional[float] = Field(default=None, gt=0)
+    stop_loss: float = Field(default=0.0, ge=0)
+    target_1: Optional[float] = Field(default=None, gt=0)
+    target: Optional[float] = Field(default=None, gt=0)
+    target_2: Optional[float] = Field(default=None, gt=0)
+    qty: Optional[int] = Field(default=None, ge=1)
+    requested_qty: Optional[int] = Field(default=None, ge=1)
+    atr: Optional[float] = Field(default=None, gt=0)
+    strategy: str = Field(default="MANUAL_RISK_CHECK", max_length=64)
 
 
 class AlertTestRequest(BaseModel):
-    channel: str = "ALL"
-    symbol: str = "RELIANCE"
-    message: str = "NSE Cash Assistant alert."
-    priority: str = "default"
+    channel: str = Field(default="ALL", min_length=1, max_length=24)
+    symbol: str = Field(default="RELIANCE", min_length=1, max_length=24)
+    message: str = Field(default="NSE Cash Assistant alert.", min_length=1, max_length=1000)
+    priority: str = Field(default="default", max_length=16)
 
 
 class CapitalConfigRequest(BaseModel):
-    capital_inr: float
-    leverage_x: float = 5.0
+    capital_inr: float = Field(..., gt=0, le=100_000_000.0)
+    leverage_x: float = Field(default=5.0, ge=1.0, le=5.0)
 
 
 class TelegramAutoRequest(BaseModel):
@@ -139,16 +163,16 @@ class TelegramAutoRequest(BaseModel):
 
 
 class AssistantChatRequest(BaseModel):
-    question: str
-    capital_inr: Optional[float] = None
-    max_price: Optional[float] = None
+    question: str = Field(..., min_length=1, max_length=2000)
+    capital_inr: Optional[float] = Field(default=None, gt=0)
+    max_price: Optional[float] = Field(default=None, gt=0)
     detailed: Optional[bool] = None
 
 
 class PaperResetRequest(BaseModel):
-    capital_inr: float = 100_000.0
-    initial_capital_inr: Optional[float] = None
-    leverage_x: float = 1.0
+    capital_inr: float = Field(default=100_000.0, gt=0, le=100_000_000.0)
+    initial_capital_inr: Optional[float] = Field(default=None, gt=0, le=100_000_000.0)
+    leverage_x: float = Field(default=1.0, ge=1.0, le=5.0)
 
 
 @app.get("/healthz")
@@ -266,10 +290,16 @@ def get_agents_directory():
     }
 
 
+_SYMBOL_INPUT_RE = re.compile(r"^(?:(?:NSE|BSE):)?[A-Za-z0-9&._-]{1,24}$")
+
+
 @app.get("/api/analyze/{symbol}")
 def analyze_symbol(symbol: str, timeframe: str = Query("5m", pattern="^(5m|15m|1d)$"), fresh: str = Query("0")):
+    raw_sym = symbol.strip().upper()
+    if not _SYMBOL_INPUT_RE.match(raw_sym):
+        raise HTTPException(status_code=400, detail="Invalid symbol format")
     res = ORCH.analyze_symbol(
-        symbol,
+        raw_sym,
         timeframe=timeframe,
         enforce_time_rules=False,
         set_active=True,
@@ -311,10 +341,16 @@ def lookup_stock(symbol: str = Query("")):
     sym = symbol.strip().upper()
     if not sym:
         raise HTTPException(status_code=400, detail="Missing symbol")
+    if not _SYMBOL_INPUT_RE.match(sym):
+        raise HTTPException(status_code=400, detail="Invalid symbol format")
+    try:
+        ex, clean_sym = _parse_exchange_and_symbol(sym)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     item = ORCH.lookup_stock(sym)
     if not item:
-        return {"ok": False, "error": f"Symbol '{sym}.NS' not found or feed unavailable."}
-    analysis = ORCH.analyze_symbol(sym, timeframe=ORCH.active_timeframe, enforce_time_rules=False)
+        return {"ok": False, "error": f"Symbol '{ex}:{clean_sym}' not found or feed unavailable."}
+    analysis = ORCH.analyze_symbol(item.get("canonical_key") or sym, timeframe=ORCH.active_timeframe, enforce_time_rules=False)
     ORCH.broadcast_state()
     return {"ok": True, "stock": item, "analysis": analysis, "state": ORCH.get_dashboard_state()}
 

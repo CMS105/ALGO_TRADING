@@ -453,11 +453,32 @@ class AssistantStorage:
             ):
                 if col_name not in cols_alerts:
                     self.conn.execute(f"ALTER TABLE alert_history ADD COLUMN {col_name} {ddl_suffix}")
-            for mig_ver in ("2026_12_w05_base_schema", "2026_12_w05_cloud_jobs_alerts", "2026_12_w07_shadow_paper_validation", "2026_12_p2_cleanup_legacy_stats"):
+            for mig_ver in (
+                "2026_12_w05_base_schema",
+                "2026_12_w05_cloud_jobs_alerts",
+                "2026_12_w07_shadow_paper_validation",
+                "2026_12_p2_cleanup_legacy_stats",
+                "2026_12_p3_db_indexes_pg_compat",
+            ):
                 self.conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations (version, applied_ist) VALUES (?, ?)",
                     (mig_ver, now_ist_str()),
                 )
+            for idx_sql in (
+                "CREATE INDEX IF NOT EXISTS idx_news_items_ts ON news_items(ts_epoch DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_agent_logs_agent_id ON agent_logs(agent_name, id DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_signals_journal_sym_status ON signals_journal(symbol, status, id DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_alert_history_epoch_dedup ON alert_history(created_epoch DESC, dedup_key)",
+                "CREATE INDEX IF NOT EXISTS idx_candles_cache_lookup ON candles_cache(symbol, timeframe, ts_epoch)",
+                "CREATE INDEX IF NOT EXISTS idx_background_jobs_claim ON background_jobs(status, available_after_epoch, job_type)",
+                "CREATE INDEX IF NOT EXISTS idx_rl_exp_status_sym ON rl_experiences(status, symbol, decision_id)",
+                "CREATE INDEX IF NOT EXISTS idx_shadow_signals_sym_created ON shadow_signals(symbol, exchange, created_ist DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_shadow_outcomes_eval ON shadow_outcomes(evaluation_status, signal_id)",
+                "CREATE INDEX IF NOT EXISTS idx_paper_positions_acct_status ON paper_positions(account_id, status, symbol)",
+                "CREATE INDEX IF NOT EXISTS idx_paper_events_pos ON paper_position_events(position_id, event_ist)",
+                "CREATE INDEX IF NOT EXISTS idx_paper_equity_acct ON paper_equity_curve(account_id, timestamp_ist)",
+            ):
+                self.conn.execute(idx_sql)
             # Clean pre-Work-02 mixed-timeframe backtest rows that poison live scoreboards
             self.conn.execute("DELETE FROM strategy_stats WHERE timeframe_desc LIKE '%Hybrid 1h+5m%'")
             self.conn.commit()
@@ -814,8 +835,14 @@ class AssistantStorage:
                 ts = int(idx.timestamp()) if hasattr(idx, "timestamp") else int(idx)
                 cur.execute(
                     """
-                    INSERT OR REPLACE INTO candles_cache (symbol, timeframe, ts_epoch, open, high, low, close, volume)
+                    INSERT INTO candles_cache (symbol, timeframe, ts_epoch, open, high, low, close, volume)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(symbol, timeframe, ts_epoch) DO UPDATE SET
+                        open = excluded.open,
+                        high = excluded.high,
+                        low = excluded.low,
+                        close = excluded.close,
+                        volume = excluded.volume
                     """,
                     (
                         key_sym,

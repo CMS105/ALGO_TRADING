@@ -80,9 +80,36 @@ class ConfluenceAgent(BaseAgent):
         if not t5:
             return self.build_result(symbol, 0, "NEUTRAL", f"No 5m bars for {symbol}.")
 
-        pat_res = self.pattern_agent.analyze_df(symbol, df_5m, orb_high=t5.get("orb_high", 0.0), orb_low=t5.get("orb_low", 0.0))
-        smc_res = self.smc_agent.analyze_df(symbol, df_5m, pdh=t5.get("pdh", 0.0), pdl=t5.get("pdl", 0.0))
-        news_res = self.news_agent.evaluate_symbol(symbol)
+        def _safe_sub_eval(agent_label: str, fn, *args, **kwargs):
+            try:
+                return fn(*args, **kwargs)
+            except Exception as exc:
+                return self.build_result(
+                    symbol=symbol,
+                    confidence=50,
+                    bias="NEUTRAL",
+                    summary=f"{agent_label} fallback ({exc})",
+                    reasons=[f"{agent_label} unavailable: {exc}"],
+                    data={},
+                )
+
+        pat_res = _safe_sub_eval(
+            "PatternAgent",
+            self.pattern_agent.analyze_df,
+            symbol,
+            df_5m,
+            orb_high=t5.get("orb_high", 0.0),
+            orb_low=t5.get("orb_low", 0.0),
+        )
+        smc_res = _safe_sub_eval(
+            "SMCAgent",
+            self.smc_agent.analyze_df,
+            symbol,
+            df_5m,
+            pdh=t5.get("pdh", 0.0),
+            pdl=t5.get("pdl", 0.0),
+        )
+        news_res = _safe_sub_eval("NewsAgent", self.news_agent.evaluate_symbol, symbol)
 
         votes = dict(tech_res.data.get("factor_votes", {}))
         factor_votes = {
@@ -158,19 +185,40 @@ class ConfluenceAgent(BaseAgent):
 
         rr = round(abs(t1 - entry) / max(0.05, risk_sh), 2)
 
-        # Always run Risk Agent gatekeeper
-        risk_res = self.risk_agent.evaluate_trade(
-            symbol=symbol,
-            direction=direction,
-            entry_price=entry,
-            stop_loss=sl,
-            target_1=t1,
-            atr=atr,
-            trigger_price=trigger_price,
-            trades_today=trades_today,
-            daily_pnl_inr=daily_pnl_inr,
-            enforce_time_rules=enforce_time_rules,
-        )
+        # Always run Risk Agent gatekeeper (fail-closed if RiskAgent raises unexpectedly)
+        try:
+            risk_res = self.risk_agent.evaluate_trade(
+                symbol=symbol,
+                direction=direction,
+                entry_price=entry,
+                stop_loss=sl,
+                target_1=t1,
+                atr=atr,
+                trigger_price=trigger_price,
+                trades_today=trades_today,
+                daily_pnl_inr=daily_pnl_inr,
+                enforce_time_rules=enforce_time_rules,
+                exchange=exchange,
+            )
+        except Exception as exc:
+            risk_res = self.build_result(
+                symbol=symbol,
+                confidence=10,
+                bias="NEUTRAL",
+                summary=f"RiskAgent fail-closed veto ({exc})",
+                reasons=[f"RiskAgent error: {exc}"],
+                data={
+                    "approved": False,
+                    "veto_reasons": [f"RISK AGENT ERROR (FAIL-CLOSED): {exc}"],
+                    "warnings": [],
+                    "position_size_shares": 0,
+                    "risk_amount_inr": 0.0,
+                    "estimated_brokerage_taxes": 0.0,
+                    "cost_pct_of_profit": 0.0,
+                    "trailing_rules": [],
+                    "force_exit_alert": False,
+                },
+            )
 
         strategy_disabled = bool(eff_disabled and strategy_name in eff_disabled)
         factors_ok = agreeing >= settings.trading.MIN_AGREEING_FACTORS

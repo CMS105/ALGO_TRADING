@@ -1,13 +1,13 @@
 """
-main.py — NSE Intraday Quant Pair Ladder Bot
-Main async orchestration loop.
+main.py — Legacy Phase-1 Terminal Pair Ladder Simulator (Research/Demo Only)
+
+NOTE: The main DHANVIX web & API entry point is `web_server.py`.
+This CLI script remains strictly simulation/paper only unless explicit opt-in
+live controls (`ALLOW_LIVE_ORDERS=true` and `TRADING_MODE=LIVE`) are set.
 
 Usage:
   Paper trading (default):
     python main.py
-
-  Live trading (configure .env first):
-    BROKER=DHAN python main.py --live
 """
 
 import asyncio
@@ -32,6 +32,11 @@ logger.add("logs/bot_{time:YYYY-MM-DD}.log", rotation="1 day",
            format="{time:HH:mm:ss} | {level} | {message}", level="INFO")
 
 LIVE_MODE = "--live" in sys.argv
+if LIVE_MODE and (not cfg.settings.trading.ALLOW_LIVE_ORDERS or cfg.settings.trading.TRADING_MODE != "LIVE"):
+    raise RuntimeError(
+        "Refusing `--live`: live order execution is disabled in DHANVIX "
+        "(TRADING_MODE=DECISION_SUPPORT, ALLOW_LIVE_ORDERS=false)."
+    )
 
 
 async def main():

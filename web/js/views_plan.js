@@ -138,11 +138,13 @@ export function mountScanner(mountEl, store, router) {
 
     const stats = sc.scan_stats || {};
     const cov = sc.coverage || {};
-    const nseCnt = cov.by_exchange?.NSE?.active ?? stats.by_exchange?.NSE ?? 0;
-    const bseCnt = cov.by_exchange?.BSE?.active ?? stats.by_exchange?.BSE ?? 0;
+    const regNse = cov.by_exchange?.NSE?.active ?? stats.by_exchange?.NSE ?? 0;
+    const regBse = cov.by_exchange?.BSE?.active ?? stats.by_exchange?.BSE ?? 0;
+    const scanNse = stats.by_exchange?.NSE ?? regNse;
+    const scanBse = stats.by_exchange?.BSE ?? regBse;
     const covSummary = stats.attempted
-      ? `${stats.scan_mode === "COMPLETE" ? "Complete scan" : "Partial rotating scan"}: ${stats.attempted}/${stats.eligible || stats.instruments_available || stats.attempted} checked (${stats.failed || 0} failed) · NSE: ${nseCnt} · BSE: ${bseCnt} · Source: ${stats.provider || "yfinance"} (delayed)`
-      : `Registry: NSE ${nseCnt} · BSE ${bseCnt} (${cov.sources?.BSE?.status || "prices unavailable offline"})`;
+      ? `${stats.scan_mode === "COMPLETE" ? "Complete scan" : "Partial rotating scan"}: ${stats.attempted}/${stats.eligible || stats.instruments_available || stats.attempted} checked (${stats.failed || 0} failed) · Scanned NSE: ${scanNse} · BSE: ${scanBse} (Registry ${regNse}/${regBse}) · Source: ${stats.provider || "yfinance"} (delayed)`
+      : `Registry: NSE ${regNse} · BSE ${regBse} (${cov.sources?.BSE?.status || "prices unavailable offline"})`;
 
     mountEl.innerHTML = `
       <div class="dx-page-head">
@@ -163,7 +165,7 @@ export function mountScanner(mountEl, store, router) {
             ${["ALL", "UNDER250", "UNDER500", "UPCOMING", "GAINERS"].map((f) => `<button type="button" class="dx-pill ${flt === f ? "active" : ""}" data-sc-flt="${f}">${f === "ALL" ? "Priority All (₹90+)" : f === "UNDER250" ? "₹90–₹250" : f === "UNDER500" ? "₹90–₹500" : f}</button>`).join("")}
           </div>
           <form class="dx-inline-search" id="sc-lookup-form">
-            <input type="text" id="sc-lookup-in" placeholder="Search NSE ticker (e.g. TATASTEEL)" maxlength="18"/>
+            <input type="text" id="sc-lookup-in" placeholder="Search NSE/BSE (e.g. TATASTEEL or RELIANCE.BO)" maxlength="24"/>
             <button type="submit" class="dx-btn-gold dx-btn-sm">Lookup</button>
           </form>
         </div>
@@ -184,7 +186,9 @@ export function mountScanner(mountEl, store, router) {
                 </tr>
               </thead>
               <tbody>
-                ${list.slice(0, 60).map((s) => `
+                ${list.slice(0, 60).map((s) => {
+                  const sKey = s.canonical_key || (s.exchange ? `${s.exchange}:${s.symbol}` : s.symbol);
+                  return `
                   <tr>
                     <td class="sticky-col"><strong>${esc(s.symbol)}</strong><div class="dx-muted-sm">${esc(s.exchange || "NSE")} · ${esc(s.sector || "Cash EQ")}${s.is_new ? " · NEW IPO" : ""}</div></td>
                     <td class="num"><strong>${fmtINR(s.ltp)}</strong></td>
@@ -197,15 +201,18 @@ export function mountScanner(mountEl, store, router) {
                       <div class="dx-muted-sm">${esc(s.freshness || "DELAYED")} · ${esc(s.provider || "yfinance")}</div>
                     </td>
                     <td>
-                      <button type="button" class="dx-btn-outline dx-btn-xs" data-sc-chart="${esc(s.symbol)}">Chart</button>
-                      <button type="button" class="dx-btn-gold dx-btn-xs" data-sc-pick="${esc(s.symbol)}">Inspect</button>
+                      <button type="button" class="dx-btn-outline dx-btn-xs" data-sc-chart="${esc(sKey)}">Chart</button>
+                      <button type="button" class="dx-btn-gold dx-btn-xs" data-sc-pick="${esc(sKey)}">Inspect</button>
                     </td>
-                  </tr>`).join("")}
+                  </tr>`;
+                }).join("")}
               </tbody>
             </table>
           </div>
           <div class="dx-mob-cards">
-            ${list.slice(0, 60).map((s) => `
+            ${list.slice(0, 60).map((s) => {
+              const sKey = s.canonical_key || (s.exchange ? `${s.exchange}:${s.symbol}` : s.symbol);
+              return `
               <article class="dx-mob-card">
                 <div class="dx-mc-top">
                   <div>
@@ -224,14 +231,15 @@ export function mountScanner(mountEl, store, router) {
                   <div><span class="dx-k">Setup</span><span class="dx-badge ${s.bias === "BEARISH" ? "neg" : "pos"}">${esc(s.setup)}</span></div>
                 </div>
                 <div class="dx-mc-actions">
-                  <button type="button" class="dx-btn-outline dx-btn-sm" data-sc-chart="${esc(s.symbol)}">Chart</button>
-                  <button type="button" class="dx-btn-gold dx-btn-sm" data-sc-pick="${esc(s.symbol)}">Inspect</button>
+                  <button type="button" class="dx-btn-outline dx-btn-sm" data-sc-chart="${esc(sKey)}">Chart</button>
+                  <button type="button" class="dx-btn-gold dx-btn-sm" data-sc-pick="${esc(sKey)}">Inspect</button>
                 </div>
-              </article>`).join("")}
+              </article>`;
+            }).join("")}
           </div>` : `
           <div class="dx-empty-wide">
             <h3>No stocks match this filter yet</h3>
-            <p class="dx-muted-sm">Switch filter to <strong>Priority All</strong> or click Refresh Scan to sweep the NSE market.</p>
+            <p class="dx-muted-sm">Switch filter to <strong>Priority All</strong> or click Refresh Scan to sweep the NSE &amp; BSE markets.</p>
             <button type="button" class="dx-btn-gold" id="sc-reset-flt">Show All Stocks</button>
           </div>`}
       </section>
@@ -240,7 +248,7 @@ export function mountScanner(mountEl, store, router) {
     mountEl.querySelectorAll("[data-sc-flt]").forEach((b) => { b.onclick = () => { flt = b.dataset.scFlt; render(); }; });
     mountEl.querySelector("#sc-reset-flt")?.addEventListener("click", () => { flt = "ALL"; render(); });
     mountEl.querySelector("#sc-refresh")?.addEventListener("click", async () => {
-      showToast("Sweeping NSE cash stocks...", "gold");
+      showToast("Sweeping NSE & BSE cash stocks...", "gold");
       await store.refreshScanner();
       showToast("Scanner refreshed", "pos");
     });
@@ -257,11 +265,12 @@ export function mountScanner(mountEl, store, router) {
     });
     mountEl.querySelectorAll("[data-sc-pick]").forEach((b) => {
       b.onclick = async () => {
-        const s = stocks.find((x) => x.symbol === b.dataset.scPick);
+        const s = stocks.find((x) => (x.canonical_key || (x.exchange ? `${x.exchange}:${x.symbol}` : x.symbol)) === b.dataset.scPick || x.symbol === b.dataset.scPick);
         if (!s) return;
-        showToast("Validating " + s.symbol + " with fresh 5m data...", "gold");
+        const sKey = s.canonical_key || (s.exchange ? `${s.exchange}:${s.symbol}` : s.symbol);
+        showToast("Validating " + sKey + " with fresh 5m data...", "gold");
         try {
-          const response = await store.analyzeSymbol(s.symbol, "5m", true);
+          const response = await store.analyzeSymbol(sKey, "5m", true);
           const bundle = response?.analysis || response?.result || response?.state?.analysis || store.state?.analysis;
           const q = bundle?.data_quality || {};
           const d = bundle?.decision || {};
@@ -318,7 +327,7 @@ export function mountHeatmap(mountEl, store, router) {
       <div class="dx-page-head">
         <div>
           <h1 class="dx-h1">Universe Relative Strength Heatmap</h1>
-          <p class="dx-sub">Visual map of top ${stocks.length} active NSE cash stocks weighted by % change &amp; Relative Volume.</p>
+          <p class="dx-sub">Visual map of top ${stocks.length} active NSE &amp; BSE cash stocks weighted by % change &amp; Relative Volume.</p>
         </div>
       </div>
       <section class="dx-card">
@@ -327,12 +336,16 @@ export function mountHeatmap(mountEl, store, router) {
       <section class="dx-card">
         <div class="dx-card-head"><h2>Sector &amp; Movers Tiles</h2></div>
         <div class="dx-hm-tiles">
-          ${stocks.slice(0, 18).map((s) => `
-            <button type="button" class="dx-hm-tile ${s.pct_change > 0.1 ? "pos" : s.pct_change < -0.1 ? "neg" : ""}" data-hm-sym="${esc(s.symbol)}">
+          ${stocks.slice(0, 18).map((s) => {
+            const sKey = s.canonical_key || (s.exchange ? `${s.exchange}:${s.symbol}` : s.symbol);
+            return `
+            <button type="button" class="dx-hm-tile ${s.pct_change > 0.1 ? "pos" : s.pct_change < -0.1 ? "neg" : ""}" data-hm-sym="${esc(sKey)}">
               <strong>${esc(s.symbol)}</strong>
+              <span class="dx-muted-sm">${esc(s.exchange || "NSE")}</span>
               <span>${fmtINR(s.ltp)}</span>
               <span class="${s.pct_change >= 0 ? "pos" : "neg"}">${fmtPct(s.pct_change)}</span>
-            </button>`).join("") || `<p class="dx-muted-sm">No heatmap tiles loaded yet.</p>`}
+            </button>`;
+          }).join("") || `<p class="dx-muted-sm">No heatmap tiles loaded yet.</p>`}
         </div>
       </section>
     `;

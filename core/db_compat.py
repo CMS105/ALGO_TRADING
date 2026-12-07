@@ -18,8 +18,22 @@ def is_postgres_url(target: Optional[str]) -> bool:
     return s.startswith("postgresql://") or s.startswith("postgres://")
 
 
+_SERIAL_ID_TABLES = frozenset({
+    "agent_logs",
+    "planner_watchlist",
+    "signals_journal",
+    "paper_trades",
+    "alert_history",
+    "monitored_picks",
+    "user_positions",
+})
+_INSERT_TABLE_RE = re.compile(r"^\s*INSERT\s+INTO\s+\"?([a-zA-Z_][a-zA-Z0-9_]*)\"?", re.IGNORECASE)
+
+
 def _translate_sql_to_postgres(sql: str) -> str:
     """Translate compact SQLite SQL idioms into valid PostgreSQL SQL."""
+    if re.search(r"INSERT\s+OR\s+REPLACE\s+INTO", sql, flags=re.IGNORECASE):
+        raise ValueError("Unsupported SQLite 'INSERT OR REPLACE' syntax for PostgreSQL; use explicit ON CONFLICT DO UPDATE.")
     out = sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
     # Convert INSERT OR IGNORE INTO tbl(...) VALUES (...) -> INSERT INTO tbl(...) VALUES (...) ON CONFLICT DO NOTHING
     if re.search(r"INSERT\s+OR\s+IGNORE\s+INTO", out, flags=re.IGNORECASE):
@@ -135,12 +149,14 @@ class DBConnectionCompat:
             return wrapped
 
         pg_sql = _translate_sql_to_postgres(sql)
-        # Support lastrowid automatically for INSERT into SERIAL id tables when not specifying RETURNING
+        # Support lastrowid ONLY for genuine SERIAL id tables when not specifying RETURNING / ON CONFLICT
+        ins_match = _INSERT_TABLE_RE.match(pg_sql)
+        inserted_table = ins_match.group(1).lower() if ins_match else ""
         want_returning_id = (
-            pg_sql.lstrip().upper().startswith("INSERT INTO")
+            bool(inserted_table)
+            and inserted_table in _SERIAL_ID_TABLES
             and "RETURNING" not in pg_sql.upper()
             and "ON CONFLICT" not in pg_sql.upper()
-            and not any(t in pg_sql.lower() for t in ("rl_experiences", "rl_models", "background_jobs", "service_heartbeats", "whatsapp_registry", "schema_migrations", "candles_cache", "app_settings", "strategy_stats", "news_items"))
         )
         run_sql = pg_sql.rstrip().rstrip(";") + " RETURNING id" if want_returning_id else pg_sql
 
@@ -155,11 +171,11 @@ class DBConnectionCompat:
                 self._last_cur = wrapped
                 return wrapped
             except Exception as exc:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
                 if attempt == 0 and any(k in str(exc).lower() for k in ("closed", "terminat", "connection", "timeout", "ssl")):
-                    try:
-                        self.conn.rollback()
-                    except Exception:
-                        pass
                     self._reconnect_if_needed()
                     continue
                 raise

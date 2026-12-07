@@ -1,0 +1,21 @@
+# Ignore runtime state, secrets, local caches, and large non-runtime artifacts
+.git/
+.gitignore
+.env
+.env.*
+!.env.example
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+data_store/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+logs/
+*.log
+.stitch/
+.stitch.json

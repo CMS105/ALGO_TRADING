@@ -1,13 +1,47 @@
-# Separated ₹0/month Cloud Architecture (Oracle Cloud Always Free VM + Neon Free PostgreSQL or local volume)
-# Run all 4 independent services cleanly without duplicate workers:
-#   docker compose up -d
+# DHANVIX BY CMS — AWS EC2 Ubuntu + Docker Compose Multi-Service Stack
+# Services: api + worker + scheduler + rl-worker (+ optional local-pg Postgres profile)
+# Recommended EC2 minimum: 2 GB RAM instance + 2 GB Linux swapfile (see DEPLOYMENT_AWS.md)
+#
+# External PostgreSQL (AWS RDS / Supabase / Neon):
+#   docker compose up -d --build
+#
+# Self-hosted Persistent PostgreSQL inside Docker:
+#   docker compose --profile local-pg up -d --build
+
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["local-pg"]
+    container_name: dhanvix-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-dhanvix}
+      POSTGRES_USER: ${POSTGRES_USER:-dhanvix}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env before starting local-pg profile}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dhanvix} -d ${POSTGRES_DB:-dhanvix}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    logging: *default-logging
+    restart: unless-stopped
+
   api:
     build: .
     container_name: dhanvix-api
     command: python -u web_server.py
     ports:
-      - "8765:8765"
+      - "${API_BIND_IP:-127.0.0.1}:${PORT:-8765}:8765"
     env_file:
       - .env
     environment:
@@ -16,8 +50,21 @@ services:
       ENABLE_EMBEDDED_WORKERS: "false"
       RL_INFERENCE_REMOTE: "true"
       RL_INFERENCE_TIMEOUT_SECONDS: "6"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MALLOC_ARENA_MAX: "2"
     volumes:
       - dhanvix_data:/app/data_store
+    mem_limit: 448m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      start_period: 25s
+      retries: 3
+    logging: *default-logging
     restart: unless-stopped
 
   worker:
@@ -30,8 +77,21 @@ services:
       APP_ENV: production
       SERVICE_ROLE: worker
       WORKER_ID: cloud-worker-1
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MALLOC_ARENA_MAX: "2"
     volumes:
       - dhanvix_data:/app/data_store
+    mem_limit: 384m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "open('/proc/1/cmdline','rb').read()"]
+      interval: 45s
+      timeout: 6s
+      start_period: 20s
+      retries: 3
+    logging: *default-logging
     restart: unless-stopped
 
   scheduler:
@@ -43,8 +103,21 @@ services:
     environment:
       APP_ENV: production
       SERVICE_ROLE: scheduler
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MALLOC_ARENA_MAX: "2"
     volumes:
       - dhanvix_data:/app/data_store
+    mem_limit: 192m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "python", "-c", "open('/proc/1/cmdline','rb').read()"]
+      interval: 45s
+      timeout: 6s
+      start_period: 15s
+      retries: 3
+    logging: *default-logging
     restart: unless-stopped
 
   rl-worker:
@@ -60,9 +133,23 @@ services:
       SERVICE_ROLE: rl_worker
       RL_WORKER_ID: cloud-rl-worker-1
       RL_INFERENCE_REMOTE: "false"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MALLOC_ARENA_MAX: "2"
     volumes:
       - dhanvix_data:/app/data_store
+    mem_limit: 640m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "open('/proc/1/cmdline','rb').read()"]
+      interval: 45s
+      timeout: 8s
+      start_period: 30s
+      retries: 3
+    logging: *default-logging
     restart: unless-stopped
 
 volumes:
   dhanvix_data:
+  postgres_data:

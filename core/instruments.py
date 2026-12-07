@@ -30,6 +30,7 @@ BSE_EQUITY_API_URL = (
     "?Group=&Scripcode=&industry=&segment=Equity&status=Active"
 )
 BSE_CACHE_PATH = os.path.join(DATA_DIR, "bse_equity_list.csv")
+BSE_FALLBACK_PATH = os.path.join(os.path.dirname(__file__), "data", "bse_equity_fallback.csv")
 _CACHE_MAX_AGE_SEC = 12 * 3600
 
 
@@ -381,6 +382,20 @@ def load_bse_master_rows(force_refresh: bool = False) -> Tuple[List[Dict[str, st
                 return rows, {"status": "CACHED_STALE", "source": "bse_cache_csv", "count": len(rows), "error": "Live BSE master unreachable; using cached CSV"}
         except Exception:
             pass
+
+    if os.path.exists(BSE_FALLBACK_PATH):
+        try:
+            with open(BSE_FALLBACK_PATH, "r", encoding="utf-8", errors="ignore") as f:
+                rows = _read_csv_rows(f.read())
+            if rows:
+                return rows, {
+                    "status": "FALLBACK_SNAPSHOT",
+                    "source": "bse_versioned_fallback_csv",
+                    "count": len(rows),
+                    "error": "Live BSE master unreachable; using versioned verified BSE equity snapshot",
+                }
+        except Exception as exc:
+            logger.debug(f"BSE bundled fallback snapshot read skipped: {exc}")
 
     return [], {
         "status": "UNAVAILABLE",

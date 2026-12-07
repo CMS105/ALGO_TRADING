@@ -575,11 +575,13 @@ export function mountProChart(mountEl, store) {
     const ind = a.indicators || {};
     const tf = String(a.timeframe || "5m").toLowerCase();
     const sym = a.symbol || st?.active_symbol || "RELIANCE";
+    const ex = a.exchange || "NSE";
+    const symKey = ex === "BSE" ? `BSE:${sym}` : sym;
 
     mountEl.innerHTML = `
       <div class="dx-page-head">
         <div>
-          <h1 class="dx-h1">${esc(sym)} · Interactive Pro Chart</h1>
+          <h1 class="dx-h1">${esc(sym)} (${esc(ex)}) · Interactive Pro Chart</h1>
           <p class="dx-sub">${ind.ltp ? fmtINR(ind.ltp) : "—"} · Scroll or pinch to zoom · Drag to pan</p>
         </div>
       </div>
@@ -632,7 +634,7 @@ export function mountProChart(mountEl, store) {
     mountEl.querySelectorAll("[data-ptf]").forEach((b) => {
       b.onclick = async () => {
         viewport.offsetRight = 0;
-        await store.analyzeSymbol(sym, b.dataset.ptf);
+        await store.analyzeSymbol(symKey, b.dataset.ptf);
       };
     });
     const zoom = (d) => {

@@ -259,7 +259,7 @@ The repository includes [`render.yaml`](./render.yaml) for the web/API service:
 
 ### Always-on self-hosted deployment
 
-For an independently running API, worker, scheduler and optional RL worker, the included `docker-compose.yml` can be deployed on a suitable always-on VM. Configure a persistent database and storage, secure inbound access, backups, monitoring, resource limits and restart policies before exposing the service publicly.
+For an independently running API, worker, scheduler and optional RL worker, the included `docker-compose.yml` can be deployed on a suitable always-on VM (such as AWS EC2 Ubuntu with Persistent PostgreSQL; see [`DEPLOYMENT_AWS.md`](./DEPLOYMENT_AWS.md) for swap tuning, 2 GB RAM limits, Nginx TLS, `--profile local-pg`, and `pg_dump` backups). Configure a persistent database and storage, secure inbound access, backups, monitoring, resource limits and restart policies before exposing the service publicly.
 
 The RL worker uses a separate CPU-only PyTorch dependency set. The web/API service intentionally keeps PyTorch optional to avoid increasing its memory footprint. RL inference is shadow-only and must not be described as live trading execution or an automatically promoted strategy.
 

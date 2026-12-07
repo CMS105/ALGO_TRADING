@@ -13,6 +13,7 @@ Coordinates all 8 specialized NSE cash-equity agents:
 
 import concurrent.futures
 import datetime
+import inspect
 import json
 import queue
 import re
@@ -24,7 +25,7 @@ from loguru import logger
 from adapters.alert_adapter import AlertDispatcher
 from adapters.public_scraper_adapter import NSEPublicScraperAdapter
 from adapters.rss_news_adapter import RSSNewsAdapter
-from adapters.yfinance_adapter import YFinanceMarketAdapter
+from adapters.yfinance_adapter import YFinanceMarketAdapter, _parse_exchange_and_symbol
 from agents.aiml_agent import AimlPredictorAgent
 from agents.assistant_agent import AssistantAdvisorAgent, parse_natural_query
 from agents.backtest_agent import BacktestAgent
@@ -430,7 +431,8 @@ class MultiAgentOrchestrator:
 
             # Vectorized multi-exchange batch scan across verified active NSE & BSE instruments
             if hasattr(self.market_adapter, "get_batch_daily_frames"):
-                candidates: List[str] = []       # Canonical keys: NSE:RELIANCE, BSE:TCS, etc.
+                nse_candidates: List[str] = []       # Canonical NSE keys: NSE:RELIANCE, etc.
+                bse_candidates: List[str] = []       # Canonical BSE keys: BSE:RELIANCE, etc.
                 seen_keys = set()
                 meta_by_key: Dict[str, Dict[str, Any]] = {}
 
@@ -454,7 +456,10 @@ class MultiAgentOrchestrator:
                         if inst and not inst.is_eligible_for_scan:
                             continue
                         seen_keys.add(key)
-                        candidates.append(key)
+                        if ex == "BSE":
+                            bse_candidates.append(key)
+                        else:
+                            nse_candidates.append(key)
                         if inst:
                             meta_by_key[key] = {
                                 "symbol": sym,
@@ -476,24 +481,49 @@ class MultiAgentOrchestrator:
                 for item in self.storage.get_recent_news(limit=40):
                     news_tickers.extend(item.get("tickers") or [])
                 _push(news_tickers, default_ex="NSE")
-                # 3. Newly listed NSE IPOs + curated cash benchmarks + active BSE verified equities
+                # 3. Newly listed NSE IPOs + curated cash benchmarks + prioritized/rotating active BSE verified equities
                 _push([x["symbol"] for x in reg.get("recent_ipos", [])[:18]], default_ex="NSE")
                 _push([x["symbol"] for x in CASH_UNIVERSE], default_ex="NSE")
                 if unified:
+                    # Prioritize liquid cash benchmarks available on BSE first, then rotate through verified BSE master
+                    cash_bse_keys = [
+                        inst.canonical_key
+                        for x in CASH_UNIVERSE
+                        for inst in [unified.get(x["symbol"], exchange="BSE")]
+                        if inst and inst.is_eligible_for_scan
+                    ]
+                    _push(cash_bse_keys[:24], default_ex="BSE")
                     bse_active = [inst.canonical_key for inst in unified.list_instruments(exchange="BSE", eligible_only=True)]
-                    _push(bse_active[:40])
-                # 4. Deterministic rotation across all eligible NSE/BSE instruments
-                pool_keys = [inst.canonical_key for inst in active_instruments] if active_instruments else [f"NSE:{s}" for s in all_eq]
-                if len(pool_keys) > 40:
-                    cur = int(getattr(self, "_universe_cursor", 0)) % len(pool_keys)
+                    if bse_active:
+                        b_cur = int(getattr(self, "_bse_universe_cursor", 0)) % len(bse_active)
+                        b_slice = min(30, len(bse_active))
+                        b_rot = bse_active[b_cur : b_cur + b_slice]
+                        if len(b_rot) < b_slice:
+                            b_rot = b_rot + bse_active[: b_slice - len(b_rot)]
+                        self._bse_universe_cursor = (b_cur + b_slice) % len(bse_active)
+                        _push(b_rot, default_ex="BSE")
+                # 4. Deterministic rotation across all eligible NSE instruments
+                nse_pool = [inst.canonical_key for inst in active_instruments if inst.exchange == "NSE"] if active_instruments else [f"NSE:{s}" for s in all_eq]
+                if len(nse_pool) > 40:
+                    cur = int(getattr(self, "_universe_cursor", 0)) % len(nse_pool)
                     slice_size = 75
-                    rot = pool_keys[cur : cur + slice_size]
+                    rot = nse_pool[cur : cur + slice_size]
                     if len(rot) < slice_size:
-                        rot = rot + pool_keys[: slice_size - len(rot)]
-                    self._universe_cursor = (cur + slice_size) % len(pool_keys)
-                    _push(rot)
+                        rot = rot + nse_pool[: slice_size - len(rot)]
+                    self._universe_cursor = (cur + slice_size) % len(nse_pool)
+                    _push(rot, default_ex="NSE")
 
-                batch_keys = candidates[:190]
+                # Reserve explicit BSE capacity alongside NSE inside the 190-symbol batch budget (backfill if one pool is smaller)
+                nse_take = nse_candidates[:150]
+                bse_take = bse_candidates[:40]
+                rem = 190 - (len(nse_take) + len(bse_take))
+                if rem > 0 and len(nse_candidates) > len(nse_take):
+                    extra_nse = nse_candidates[len(nse_take) : len(nse_take) + rem]
+                    nse_take = nse_take + extra_nse
+                    rem = 190 - (len(nse_take) + len(bse_take))
+                if rem > 0 and len(bse_candidates) > len(bse_take):
+                    bse_take = bse_take + bse_candidates[len(bse_take) : len(bse_take) + rem]
+                batch_keys = nse_take + bse_take
                 if hasattr(self.market_adapter, "get_batch_daily_frames_with_meta"):
                     batch_res = self.market_adapter.get_batch_daily_frames_with_meta(batch_keys, period="1y", default_exchange="NSE")
                     frames = batch_res.get("frames") or {}
@@ -765,16 +795,46 @@ class MultiAgentOrchestrator:
             sent += 1
         return sent
 
-    def lookup_stock(self, symbol: str) -> Optional[Dict[str, Any]]:
-        sym = symbol.strip().upper().replace(".NS", "")
-        if not sym:
+    def lookup_stock(self, symbol: str, exchange: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        try:
+            ex, sym = _parse_exchange_and_symbol(symbol, exchange)
+        except ValueError:
             return None
-        meta = {"symbol": sym, "name": sym, "sector": SYMBOL_TO_SECTOR.get(sym, "NSE EQ")}
-        q = self.market_adapter.get_quote(sym)
-        if float(q.get("ltp") or 0.0) <= 0:
+        if not sym or ex not in ("NSE", "BSE"):
             return None
-        df_1d = self.market_adapter.get_ohlcv(sym, interval="1d", period="1mo")
-        tf_m = analyze_timeframe(df_1d) if not df_1d.empty and len(df_1d) >= 10 else {}
+        key = f"{ex}:{sym}"
+        reg = get_nse_universe()
+        unified = reg.get("registry")
+        inst = unified.get(sym, exchange=ex) if unified else None
+        if inst is not None and not inst.is_eligible_for_scan:
+            return None
+        meta = {
+            "symbol": sym,
+            "exchange": ex,
+            "canonical_key": key,
+            "name": inst.company_name if inst else sym,
+            "sector": inst.sector if inst else SYMBOL_TO_SECTOR.get(sym, f"{ex} EQ"),
+            "is_new": bool(inst.is_new) if inst else False,
+        }
+        try:
+            q_sig = inspect.signature(self.market_adapter.get_quote)
+            if "exchange" in q_sig.parameters:
+                q = self.market_adapter.get_quote(sym, exchange=ex)
+            else:
+                q = self.market_adapter.get_quote(f"{sym}.BO" if ex == "BSE" else sym)
+        except Exception:
+            return None
+        if not q or float(q.get("ltp") or 0.0) <= 0:
+            return None
+        try:
+            o_sig = inspect.signature(self.market_adapter.get_ohlcv)
+            if "exchange" in o_sig.parameters:
+                df_1d = self.market_adapter.get_ohlcv(sym, interval="1d", period="1mo", exchange=ex)
+            else:
+                df_1d = self.market_adapter.get_ohlcv(f"{sym}.BO" if ex == "BSE" else sym, interval="1d", period="1mo")
+        except Exception:
+            df_1d = None
+        tf_m = analyze_timeframe(df_1d) if df_1d is not None and not df_1d.empty and len(df_1d) >= 10 else {}
         atr = round(float(tf_m.get("atr") or max(0.5, q["ltp"] * 0.015)), 2)
         rsi = round(float(tf_m.get("rsi") or 50.0), 1)
         ltp = float(q["ltp"])
@@ -796,6 +856,8 @@ class MultiAgentOrchestrator:
         range_pos = round(min(100.0, max(0.0, ((ltp - day_low) / span) * 100.0)), 1)
         item = {
             "symbol": sym,
+            "exchange": ex,
+            "canonical_key": key,
             "name": meta["name"],
             "sector": meta["sector"],
             "ltp": round(ltp, 2),
@@ -826,10 +888,15 @@ class MultiAgentOrchestrator:
             "bias": "BULLISH" if pct >= 0 else "BEARISH",
             "is_upcoming": False,
             "priority_score": 50.0,
+            "provider": q.get("provider", "yfinance"),
+            "freshness": q.get("freshness", FreshnessStatus.DELAYED.value),
         }
         with self.lock:
             self.latest_quotes[sym] = item
-            self.scanner_stocks = [item] + [s for s in self.scanner_stocks if s["symbol"] != sym]
+            self.scanner_stocks = [item] + [
+                s for s in self.scanner_stocks
+                if (s.get("canonical_key") or f"{s.get('exchange', 'NSE')}:{s.get('symbol')}") != key
+            ]
         return item
 
     def _news_loop_24x7(self):
@@ -1040,9 +1107,10 @@ class MultiAgentOrchestrator:
             self.active_symbol = sym
             self.active_timeframe = tf
 
+        cache_key = f"{ex}:{sym}"
         if prefer_cache:
             with self.lock:
-                cached = self.analysis_cache.get(sym)
+                cached = self.analysis_cache.get(cache_key)
                 if cached and cached.get("timeframe") == tf and cached.get("exchange", "NSE") == ex and (time.time() - float(cached.get("_cached_ts", 0))) < 75.0:
                     if set_active:
                         self.latest_analysis = cached
@@ -1323,7 +1391,7 @@ class MultiAgentOrchestrator:
                     self.phase_signals = [sig_rec] + [p for p in self.phase_signals if not (p["symbol"] == sym and p["timeframe"] == tf)][:19]
                 self._dispatch_ma_phase_alerts([sig_rec], max_per_cycle=1)
             with self.lock:
-                self.analysis_cache[sym] = analysis_bundle
+                self.analysis_cache[f"{ex}:{sym}"] = analysis_bundle
                 if set_active:
                     self.latest_analysis = analysis_bundle
             return analysis_bundle

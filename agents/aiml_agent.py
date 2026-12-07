@@ -62,6 +62,23 @@ class AimlPredictorAgent(BaseAgent):
         h = df["High"].astype(float)
         l = df["Low"].astype(float)
         v = df["Volume"].astype(float).clip(lower=0.0)
+        if not np.isfinite(c.to_numpy(dtype=float)).all() or (c <= 0).any():
+            return self.build_result(
+                symbol=symbol,
+                confidence=50,
+                bias="NEUTRAL",
+                summary=f"{symbol} AI/ML skipped: non-positive or non-finite Close bars.",
+                reasons=["Invalid Close price values in 5m bars."],
+                data={
+                    "ml_bull_prob": 50.0,
+                    "ml_bear_prob": 50.0,
+                    "ml_direction": "NEUTRAL",
+                    "wf_accuracy": None,
+                    "regime": "INVALID_DATA",
+                    "top_features": [],
+                    "feature_weights": {},
+                },
+            )
 
         atr14 = _atr_series(df, 14)
         atr5 = _atr_series(df, 5)
@@ -98,7 +115,8 @@ class AimlPredictorAgent(BaseAgent):
 
         # Predict 3-bar forward 5m return (next ~15 min move) cleanly without future leakage
         horizon = 3
-        fut_ret = ((c.shift(-horizon) - c) / c).values
+        c_safe = c.replace(0.0, np.nan)
+        fut_ret = ((c.shift(-horizon) - c_safe) / c_safe).values
         valid_end = len(c) - horizon
         X_hist = X_all[:valid_end]
         y_ret = fut_ret[:valid_end]

@@ -9,6 +9,7 @@ Enforces strict R:R >= 1:2 (rejects any setup with R:R < 2.0) and computes exact
 """
 
 import datetime
+import math
 from typing import Any, Dict, List, Optional
 import numpy as np
 
@@ -17,6 +18,7 @@ from agents.base import BaseAgent
 from agents.news_agent import NewsAgent
 from config import CASH_UNIVERSE, settings
 from core.market_calendar import default_market_calendar
+from core.market_data import ValidationStatus, assess_dataframe_quality
 from core.models import AgentResult, WatchlistPlanItem
 from core.storage import AssistantStorage, IST
 
@@ -67,53 +69,63 @@ class PlannerAgent(BaseAgent):
         for meta in CASH_UNIVERSE:
             sym = meta["symbol"]
             sec = meta["sector"]
-            df_1d = self.market.get_ohlcv(sym, interval="1d", period="3mo")
-            if df_1d.empty or len(df_1d) < 22:
+            try:
+                df_1d = self.market.get_ohlcv(sym, interval="1d", period="3mo")
+                if df_1d is None or df_1d.empty or len(df_1d) < 22:
+                    continue
+                q_rep = assess_dataframe_quality(df_1d, symbol=sym, exchange="NSE", timeframe="1d", provider="market_adapter")
+                if q_rep.validation_status != ValidationStatus.OK.value:
+                    continue
+
+                close = df_1d["Close"].astype(float)
+                high = df_1d["High"].astype(float)
+                low = df_1d["Low"].astype(float)
+                vol = df_1d["Volume"].astype(float)
+
+                ltp = float(close.iloc[-1])
+                if not math.isfinite(ltp) or ltp < float(settings.trading.MIN_STOCK_PRICE_INR):
+                    continue
+                prev = float(close.iloc[-2])
+                if not math.isfinite(prev) or prev <= 0:
+                    continue
+                pct = ((ltp - prev) / prev * 100.0)
+                avg_vol_20 = float(vol.iloc[-21:-1].mean()) if len(vol) > 21 else float(vol.mean())
+                vol_ratio = float(vol.iloc[-1]) / max(1.0, avg_vol_20)
+
+                tr = np.maximum(
+                    high.values[1:] - low.values[1:],
+                    np.maximum(np.abs(high.values[1:] - close.values[:-1]), np.abs(low.values[1:] - close.values[:-1])),
+                )
+                atr = float(np.mean(tr[-14:])) if len(tr) >= 14 else max(ltp * 0.012, float(high.iloc[-1] - low.iloc[-1]))
+                if not math.isfinite(atr):
+                    continue
+
+                ema20 = float(close.ewm(span=20, adjust=False).mean().iloc[-1])
+                news_res = self.news_agent.evaluate_symbol(sym)
+                news_net = int(news_res.data.get("net_score", 0))
+                news_tags = [
+                    f"{it['event_type']}({it['sentiment']})"
+                    for it in news_res.data.get("items", [])[:2]
+                ]
+
+                sector_returns.setdefault(sec, []).append(pct)
+                quotes.append({
+                    "symbol": sym,
+                    "sector": sec,
+                    "ltp": ltp,
+                    "prev_close": prev,
+                    "day_open": float(df_1d["Open"].iloc[-1]),
+                    "pct": pct,
+                    "vol_ratio": vol_ratio,
+                    "atr": max(0.5, atr),
+                    "ema20": ema20,
+                    "day_high": float(high.iloc[-1]),
+                    "day_low": float(low.iloc[-1]),
+                    "news_net": news_net,
+                    "news_tags": news_tags,
+                })
+            except Exception:
                 continue
-
-            close = df_1d["Close"].astype(float)
-            high = df_1d["High"].astype(float)
-            low = df_1d["Low"].astype(float)
-            vol = df_1d["Volume"].astype(float)
-
-            ltp = float(close.iloc[-1])
-            if ltp < float(settings.trading.MIN_STOCK_PRICE_INR):
-                continue
-            prev = float(close.iloc[-2])
-            pct = ((ltp - prev) / prev * 100.0) if prev > 0 else 0.0
-            avg_vol_20 = float(vol.iloc[-21:-1].mean()) if len(vol) > 21 else float(vol.mean())
-            vol_ratio = float(vol.iloc[-1]) / max(1.0, avg_vol_20)
-
-            tr = np.maximum(
-                high.values[1:] - low.values[1:],
-                np.maximum(np.abs(high.values[1:] - close.values[:-1]), np.abs(low.values[1:] - close.values[:-1])),
-            )
-            atr = float(np.mean(tr[-14:])) if len(tr) >= 14 else max(ltp * 0.012, float(high.iloc[-1] - low.iloc[-1]))
-
-            ema20 = float(close.ewm(span=20, adjust=False).mean().iloc[-1])
-            news_res = self.news_agent.evaluate_symbol(sym)
-            news_net = int(news_res.data.get("net_score", 0))
-            news_tags = [
-                f"{it['event_type']}({it['sentiment']})"
-                for it in news_res.data.get("items", [])[:2]
-            ]
-
-            sector_returns.setdefault(sec, []).append(pct)
-            quotes.append({
-                "symbol": sym,
-                "sector": sec,
-                "ltp": ltp,
-                "prev_close": prev,
-                "day_open": float(df_1d["Open"].iloc[-1]),
-                "pct": pct,
-                "vol_ratio": vol_ratio,
-                "atr": max(0.5, atr),
-                "ema20": ema20,
-                "day_high": float(high.iloc[-1]),
-                "day_low": float(low.iloc[-1]),
-                "news_net": news_net,
-                "news_tags": news_tags,
-            })
 
         sector_avg = {s: (sum(v) / len(v)) for s, v in sector_returns.items() if v}
 

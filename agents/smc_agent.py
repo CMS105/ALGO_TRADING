@@ -141,7 +141,7 @@ class SMCAgent(BaseAgent):
         zones.extend(fvgs[-4:])
 
         # 5. Liquidity Sweeps (Equal Highs/Lows + PDH/PDL sweeps)
-        if len(sh_pts) >= 2 and abs(sh_pts[-1][1] - sh_pts[-2][1]) / sh_pts[-1][1] <= 0.0025:
+        if len(sh_pts) >= 2 and abs(sh_pts[-1][1] - sh_pts[-2][1]) / max(1e-6, sh_pts[-1][1]) <= 0.0025:
             eq_h = sh_pts[-1][1]
             if np.max(h[-5:]) > eq_h and c[-1] < eq_h:
                 zones.append(SMCZone("LIQUIDITY_SWEEP", "BEARISH", eq_h, float(np.max(h[-5:])), offset + n - 5, offset + n - 1, f"EQH Sweep ▼ {eq_h:.2f}"))

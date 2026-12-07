@@ -1,17 +1,30 @@
 # Dedicated CPU PyTorch worker image; keep this separate from the lightweight web image.
 FROM python:3.11-slim
 
-ENV PYTHONUNBUFFERED=1 \
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     SERVICE_ROLE=rl_worker \
-    RL_INFERENCE_REMOTE=false
+    RL_INFERENCE_REMOTE=false \
+    OMP_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MALLOC_ARENA_MAX=2
 
 WORKDIR /app
+
+RUN groupadd -r appgroup -g 1000 && useradd -r -g appgroup -u 1000 -m -s /bin/bash appuser
 
 COPY requirements.txt requirements.txt
 COPY requirements-rl-worker.txt requirements-rl-worker.txt
 RUN pip install --no-cache-dir -r requirements-rl-worker.txt
 
-COPY . .
+COPY --chown=appuser:appgroup . .
+RUN mkdir -p /app/data_store /app/logs && chown -R appuser:appgroup /app/data_store /app/logs
+
+USER appuser
+
+HEALTHCHECK --interval=45s --timeout=8s --start-period=30s --retries=3 \
+    CMD python -c "open('/proc/1/cmdline','rb').read()" || exit 1
 
 CMD ["python", "-u", "rl_worker.py"]

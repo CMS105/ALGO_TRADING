@@ -150,7 +150,7 @@ class PatternAgent(BaseAgent):
         # 4. Head & Shoulders / Inverse H&S
         if len(sw_h) >= 3:
             ls, hd, rs = sw_h[-3], sw_h[-2], sw_h[-1]
-            if h[hd] > h[ls] * 1.003 and h[hd] > h[rs] * 1.003 and abs(h[ls] - h[rs]) / h[hd] <= 0.012:
+            if h[hd] > h[ls] * 1.003 and h[hd] > h[rs] * 1.003 and abs(h[ls] - h[rs]) / max(1e-6, h[hd]) <= 0.012:
                 neck = float(min(np.min(l[ls:hd]), np.min(l[hd:rs])))
                 if ltp <= neck * 1.005:
                     patterns.append(PatternDetection(
