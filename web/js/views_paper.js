@@ -526,6 +526,12 @@ export function renderRlGovernanceCard(gov) {
   const models = g.models || [];
   const jobs = g.training_jobs || [];
   const exp = g.experience_stats || {};
+  const regimes = Object.entries(g.regime_performance || {});
+  const detAlerts = g.deterioration_alerts || [];
+  const comparisons = g.candidate_vs_approved || [];
+  const cmpByVer = Object.fromEntries(comparisons.map((c) => [c.model_version, c.vs_approved || {}]));
+  const hbs = g.worker_health || {};
+  const dh = g.data_health || {};
 
   return `
     <section class="dx-card" id="dx-rl-gov-card" style="margin-bottom:14px;">
@@ -539,17 +545,31 @@ export function renderRlGovernanceCard(gov) {
       <div class="dx-kv-strip">
         <span>Active Approved Model: <strong class="gold">${esc(active?.model_version || "NONE (Deterministic Fallback)")}</strong></span>
         <span>Finalized Experiences: <strong>${exp.total_finalized ?? 0}</strong> (Paper ${exp.paper_finalized ?? 0} · Shadow ${exp.shadow_finalized ?? 0})</span>
+        <span>Last Successful Train: <strong>${esc(g.last_successful_training_ist || "None yet")}</strong></span>
         <span>Auto-Promotion: <strong class="pos">DISABLED (Explicit Human Approval)</strong></span>
       </div>
+      <div class="dx-kv-strip" style="margin-top:6px;">
+        <span>Worker Health: <strong>${esc((hbs.worker || {}).status || "UNKNOWN")}</strong> · Scheduler: <strong>${esc((hbs.scheduler || {}).status || "UNKNOWN")}</strong> · RL Worker: <strong>${esc((hbs.rl_worker || {}).status || "UNKNOWN")}</strong></span>
+        <span>Data Health: <strong>${dh.scanner_symbols_count ?? 0} symbols</strong> (Updated ${esc(dh.scanner_updated_ist || "N/A")})</span>
+      </div>
+      ${detAlerts.length ? `
+        <div class="dx-alert neg" style="margin-top:10px;padding:8px 10px;border:1px solid rgba(239,68,68,0.4);border-radius:6px;">
+          <strong>Performance Deterioration Alerts (${detAlerts.length}):</strong>
+          <ul class="dx-clean-list" style="margin-top:4px;">
+            ${detAlerts.map((a) => `<li><strong>${esc(a.kind)}</strong>: ${esc(a.message)}</li>`).join("")}
+          </ul>
+        </div>` : ""}
       ${models.length ? `
         <div class="dx-table-scroll" style="margin-top:10px;">
           <table class="dx-table">
-            <thead><tr><th>Model Version</th><th>Status</th><th>Gate</th><th class="num">Test WR</th><th class="num">Test PF</th><th class="num">Ret %</th><th>Action</th></tr></thead>
+            <thead><tr><th>Model Version</th><th>Status</th><th>Gate</th><th class="num">Test WR</th><th class="num">Test PF</th><th class="num">Exp R</th><th class="num">Ret %</th><th class="num">vs Approved</th><th>Action</th></tr></thead>
             <tbody>
               ${models.slice(0, 8).map((m) => {
                 const tm = m.test_metrics || {};
+                const vs = cmpByVer[m.model_version] || {};
                 const canPromote = Boolean(m.gate_passed) && m.status !== "APPROVED";
                 const canRollback = Boolean(m.gate_passed) && m.status !== "APPROVED" && active;
+                const vsTxt = vs.approved_version ? `${vs.expectancy_r_delta >= 0 ? "+" : ""}${vs.expectancy_r_delta}R / ${vs.net_return_delta_pct >= 0 ? "+" : ""}${vs.net_return_delta_pct}%` : "—";
                 return `
                   <tr>
                     <td><strong>${esc(m.model_version)}</strong></td>
@@ -557,7 +577,9 @@ export function renderRlGovernanceCard(gov) {
                     <td>${m.gate_passed ? "PASSED" : "FAILED"}</td>
                     <td class="num">${tm.win_rate_pct ?? "—"}%</td>
                     <td class="num">${tm.profit_factor ?? "—"}</td>
+                    <td class="num">${tm.expectancy_r ?? "—"}R</td>
                     <td class="num">${tm.net_return_pct ?? "—"}%</td>
+                    <td class="num">${esc(vsTxt)}</td>
                     <td>
                       ${canPromote ? `<button type="button" class="dx-btn-gold dx-btn-sm" data-rl-promote="${esc(m.model_version)}">Promote</button>` : ""}
                       ${canRollback && m.status === "ARCHIVED" ? `<button type="button" class="dx-btn-outline dx-btn-sm" data-rl-rollback="${esc(m.model_version)}">Rollback</button>` : ""}
@@ -568,6 +590,16 @@ export function renderRlGovernanceCard(gov) {
             </tbody>
           </table>
         </div>` : `<p class="dx-muted-sm" style="margin-top:8px;">No RL candidate models trained yet. Queue a training job once finalized PAPER/SHADOW experiences accumulate.</p>`}
+      ${regimes.length ? `
+        <div class="dx-label-sm" style="margin-top:10px;">PERFORMANCE BY MARKET REGIME</div>
+        <div class="dx-table-scroll" style="margin-top:4px;">
+          <table class="dx-table">
+            <thead><tr><th>Regime</th><th class="num">Trades</th><th class="num">Raw WR</th><th class="num">PF</th><th class="num">Exp R</th><th class="num">Net P&amp;L</th></tr></thead>
+            <tbody>
+              ${regimes.map(([rk, rv]) => `<tr><td><strong>${esc(rk)}</strong></td><td class="num">${rv.trades ?? 0}</td><td class="num">${rv.raw_win_rate_pct ?? "—"}%</td><td class="num">${rv.profit_factor ?? "—"}</td><td class="num">${rv.expectancy_r ?? "—"}R</td><td class="num ${Number(rv.net_pnl_inr) >= 0 ? "pos" : "neg"}">₹${Number(rv.net_pnl_inr || 0).toFixed(2)}</td></tr>`).join("")}
+            </tbody>
+          </table>
+        </div>` : ""}
       ${jobs.length ? `
         <div class="dx-label-sm" style="margin-top:10px;">RECENT RL TRAINING JOBS (${jobs.length})</div>
         <ul class="dx-clean-list">

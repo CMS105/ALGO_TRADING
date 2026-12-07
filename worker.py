@@ -30,12 +30,14 @@ class CloudWorkerRunner:
         self._was_degraded = False
 
     def _emit_heartbeat(self, status: str = "OPERATIONAL", last_error: str = ""):
+        from core.system_metrics import get_cloud_resource_metrics
+
         self.storage.upsert_heartbeat(
             "worker",
             instance_id=self.worker_id,
             status=status,
             pid=os.getpid(),
-            meta={"db_backend": self.storage.backend_name},
+            meta={"db_backend": self.storage.backend_name, "resources": get_cloud_resource_metrics()},
             last_error=last_error,
         )
         self._last_hb_ts = time.time()

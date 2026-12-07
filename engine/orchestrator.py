@@ -2732,16 +2732,55 @@ class MultiAgentOrchestrator:
         )
 
     def get_rl_governance_payload(self) -> Dict[str, Any]:
+        from core.adaptive_calibration import check_performance_deterioration_alerts, get_cached_or_compute_calibration
+
         models = self.storage.get_rl_models(limit=30)
         active = self.storage.get_active_rl_model()
         jobs = self.storage.get_rl_training_jobs(limit=25)
         finalized = self.storage.get_rl_experiences(limit=500, status="FINALIZED")
         paper_fin = sum(1 for x in finalized if str(x.get("mode") or "").upper() == "PAPER")
         shadow_fin = sum(1 for x in finalized if str(x.get("mode") or "").upper() == "SHADOW")
+        last_completed = next((j for j in jobs if str(j.get("status") or "").upper() == "COMPLETED"), None)
+        cal_prof = get_cached_or_compute_calibration(self.storage)
+        det_alerts = check_performance_deterioration_alerts(self.storage)
+
+        active_tm = (active or {}).get("test_metrics") or {}
+        comparisons = []
+        for m in models:
+            if active and m.get("model_version") == active.get("model_version"):
+                continue
+            tm = m.get("test_metrics") or {}
+            comparisons.append({
+                "model_version": m.get("model_version"),
+                "status": m.get("status"),
+                "gate_passed": bool(m.get("gate_passed")),
+                "test_win_rate_pct": tm.get("win_rate_pct"),
+                "test_profit_factor": tm.get("profit_factor"),
+                "test_expectancy_r": tm.get("expectancy_r"),
+                "test_net_return_pct": tm.get("net_return_pct"),
+                "test_max_drawdown_pct": tm.get("max_drawdown_pct"),
+                "vs_approved": {
+                    "approved_version": (active or {}).get("model_version"),
+                    "win_rate_delta": round(float(tm.get("win_rate_pct") or 0.0) - float(active_tm.get("win_rate_pct") or 0.0), 2) if active else None,
+                    "expectancy_r_delta": round(float(tm.get("expectancy_r") or 0.0) - float(active_tm.get("expectancy_r") or 0.0), 4) if active else None,
+                    "profit_factor_delta": round(float(tm.get("profit_factor") or 0.0) - float(active_tm.get("profit_factor") or 0.0), 2) if active else None,
+                    "net_return_delta_pct": round(float(tm.get("net_return_pct") or 0.0) - float(active_tm.get("net_return_pct") or 0.0), 2) if active else None,
+                },
+            })
+
         return {
             "active_model": active,
             "models": models,
             "training_jobs": jobs,
+            "last_successful_training_ist": (last_completed or {}).get("finished_ist") or (last_completed or {}).get("started_ist"),
+            "candidate_vs_approved": comparisons,
+            "regime_performance": cal_prof.get("regimes") or {},
+            "deterioration_alerts": det_alerts,
+            "worker_health": self.storage.get_heartbeats(),
+            "data_health": {
+                "scanner_updated_ist": self.scanner_updated_ist or None,
+                "scanner_symbols_count": len(self.scanner_stocks),
+            },
             "experience_stats": {
                 "total_finalized": len(finalized),
                 "paper_finalized": paper_fin,

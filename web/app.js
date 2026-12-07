@@ -9,6 +9,9 @@ import { DHANVIX_BULL_SVG, APP_VERSION, esc, getDynamicAgentCount, getExchangeBa
 import { store } from "/js/store.js";
 import { DhanvixRouter, NAV_GROUPS } from "/js/router.js";
 import { initTooltips, maybeShowOnboarding, showToast } from "/js/ui.js";
+import { initBg3D } from "/js/bg3d.js";
+
+initBg3D("dx-bg3d");
 
 function renderNavMenus(router) {
   const navEl = document.getElementById("dx-drawer-nav");

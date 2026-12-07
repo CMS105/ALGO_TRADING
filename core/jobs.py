@@ -357,6 +357,11 @@ class MarketSchedulePlanner:
                 "idempotency_key": f"rl_maint_{date_str}",
                 "payload": {"date": date_str},
             })
+            due.append({
+                "job_type": JobType.RL_TRAINING,
+                "idempotency_key": f"rl_train_{date_str}",
+                "payload": {"trigger_mode": "SCHEDULED", "date": date_str},
+            })
             return due
 
         # Pre-Market window (08:30 - 09:14 IST on verified trading day)
@@ -455,12 +460,19 @@ class MarketSchedulePlanner:
             if res.get("enqueued"):
                 enqueued.append({"job_id": res["job_id"], "job_type": spec["job_type"]})
 
+        from core.system_metrics import get_cloud_resource_metrics
+
         self.storage.upsert_heartbeat(
             "scheduler",
             instance_id=scheduler_id,
             status="OPERATIONAL",
             pid=os.getpid(),
-            meta={"due_checked": len(due_jobs), "newly_enqueued": len(enqueued), "recovered": len(recovered)},
+            meta={
+                "due_checked": len(due_jobs),
+                "newly_enqueued": len(enqueued),
+                "recovered": len(recovered),
+                "resources": get_cloud_resource_metrics(),
+            },
         )
         return {"due_count": len(due_jobs), "enqueued": enqueued, "recovered": recovered}
 
@@ -530,8 +542,9 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
 
     if jtype == JobType.POST_MARKET_EVAL:
         val_eod = orchestrator.monitor_validation_positions()
-        from core.adaptive_calibration import compute_live_calibration_profile
+        from core.adaptive_calibration import check_performance_deterioration_alerts, compute_live_calibration_profile
         cal_prof = compute_live_calibration_profile(orchestrator.storage)
+        check_performance_deterioration_alerts(orchestrator.storage, alerts=orchestrator.alerts)
         res = orchestrator.run_planner_tracked("POST_MARKET_1535")
         journal = orchestrator.storage.get_signals_journal(limit=40)
         closed_today = [j for j in journal if j.get("status") in ("WIN_T1", "WIN_T2", "STOP_LOSS", "INVALIDATED")]

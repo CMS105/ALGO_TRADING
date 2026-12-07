@@ -443,8 +443,13 @@ def run_cloud_rl_training_cycle(
         "worker_id": worker_id,
     })
 
-    # Parse chronologically sorted valid (state, action, reward) tuples
-    rows_chrono = list(reversed(rows))
+    # Parse strictly chronologically ascending valid (state, action, reward) tuples
+    rows_chrono = sorted(
+        rows,
+        key=lambda r: (str(r.get("timestamp_ist") or ""), str(r.get("exit_timestamp") or ""), str(r.get("decision_id") or "")),
+    )
+    paper_count = sum(1 for r in rows_chrono if str(r.get("mode") or "").upper() == "PAPER")
+    shadow_count = sum(1 for r in rows_chrono if str(r.get("mode") or "").upper() == "SHADOW")
     tuples: List[Tuple[np.ndarray, int, float]] = []
     for r in rows_chrono:
         vec = extract_state_vector(r.get("observation") or {}, expected_dim=OBSERVATION_DIM)
@@ -459,20 +464,23 @@ def run_cloud_rl_training_cycle(
         tuples.append((vec, ACTION_NAMES.index(act_name), float(rew)))
 
     has_ohlcv = market_df is not None and len(market_df) >= 120
-    if not has_ohlcv and len(tuples) < min_req and not force:
+    hard_floor = 6 if force else min_req
+    if not has_ohlcv and len(tuples) < hard_floor:
         storage.update_rl_training_job(job_id, {
             "status": "SKIPPED",
             "experience_count": len(tuples),
             "finished_epoch": time.time(),
             "finished_ist": now_ist_str(),
-            "error": f"Insufficient finalized experiences ({len(tuples)} < {min_req})",
+            "error": f"Insufficient finalized experiences ({len(tuples)} < {hard_floor})",
         })
         return {
             "ok": True,
             "job_id": job_id,
             "status": "SKIPPED",
-            "reason": f"Need at least {min_req} finalized PAPER/SHADOW experiences (have {len(tuples)}).",
+            "reason": f"Need at least {hard_floor} finalized PAPER/SHADOW experiences (have {len(tuples)}).",
             "experience_count": len(tuples),
+            "paper_experiences": paper_count,
+            "shadow_experiences": shadow_count,
             "auto_promoted": False,
         }
 
@@ -549,12 +557,17 @@ def run_cloud_rl_training_cycle(
         va_metrics = _eval_transitions_offline(policy, va_items)
         te_metrics = _eval_transitions_offline(policy, te_items)
 
-        # Deterministic all-take baseline on test split
+        # Deterministic all-take baseline & existing approved model on unseen test split
         all_take_rews = [x[2] for x in te_items]
         base_wins = sum(1 for r in all_take_rews if r > 0)
         base_pos = sum(r for r in all_take_rews if r > 0)
         base_neg = abs(sum(r for r in all_take_rews if r <= 0))
-        baseline_test = {
+        b_eq, b_peak, b_dd = 100.0, 100.0, 0.0
+        for r in all_take_rews:
+            b_eq = max(1.0, b_eq + float(r))
+            b_peak = max(b_peak, b_eq)
+            b_dd = max(b_dd, round((b_peak - b_eq) / max(1.0, b_peak) * 100.0, 2))
+        baseline_test: Dict[str, Any] = {
             "NO_TRADE_BASELINE": {"trades": 0, "win_rate_pct": 0.0, "profit_factor": 0.0, "expectancy_r": 0.0, "net_return_pct": 0.0, "max_drawdown_pct": 0.0},
             "ALL_EXPERIENCE_BASELINE": {
                 "trades": len(all_take_rews),
@@ -562,18 +575,45 @@ def run_cloud_rl_training_cycle(
                 "profit_factor": round(base_pos / base_neg, 2) if base_neg > 0 else round(base_pos, 2),
                 "expectancy_r": round(sum(all_take_rews) / max(1, len(all_take_rews)), 4),
                 "net_return_pct": round(sum(all_take_rews), 2),
-                "max_drawdown_pct": 0.0,
+                "max_drawdown_pct": round(b_dd, 2),
             },
         }
-        gate_passed = (
-            te_metrics["trades"] >= 1
-            and float(te_metrics["profit_factor"]) >= 1.0
-            and float(te_metrics["expectancy_r"]) >= float(baseline_test["ALL_EXPERIENCE_BASELINE"]["expectancy_r"]) - 0.1
-            and float(te_metrics["net_return_pct"]) >= 0.0
-        )
-        gate_reasons = [] if gate_passed else [
-            f"Out-of-sample test metrics PF={te_metrics['profit_factor']}, ExpR={te_metrics['expectancy_r']}, Ret={te_metrics['net_return_pct']}% below promotion floor"
-        ]
+        active_info = storage.get_active_rl_model()
+        approved_m = None
+        if active_info:
+            act_path = str(active_info.get("artifact_path") or "")
+            if not act_path or not os.path.exists(act_path):
+                try:
+                    act_path = RLArtifactStore(storage).materialize_checkpoint(
+                        active_info["model_version"],
+                        preferred_path=act_path or None,
+                    ) or ""
+                except Exception:
+                    pass
+            if act_path and os.path.exists(act_path):
+                try:
+                    act_pol = DoubleDQNPolicy.load(act_path)
+                    approved_m = _eval_transitions_offline(act_pol, te_items)
+                    baseline_test[f"APPROVED_{act_pol.model_version}"] = approved_m
+                except Exception:
+                    pass
+
+        gate_reasons: List[str] = []
+        if te_metrics["trades"] < 1:
+            gate_reasons.append("Candidate produced 0 trades on unseen test split.")
+        if float(te_metrics["profit_factor"]) < 1.0:
+            gate_reasons.append(f"Test profit factor {te_metrics['profit_factor']} < 1.0.")
+        if float(te_metrics["expectancy_r"]) < float(baseline_test["ALL_EXPERIENCE_BASELINE"]["expectancy_r"]) - 0.1:
+            gate_reasons.append(f"Test expectancy {te_metrics['expectancy_r']}R trails baseline.")
+        if float(te_metrics["net_return_pct"]) < 0.0:
+            gate_reasons.append(f"Test net return {te_metrics['net_return_pct']}% is negative.")
+        if float(te_metrics["max_drawdown_pct"]) > settings.trading.MAX_BACKTEST_DRAWDOWN_PCT:
+            gate_reasons.append(f"Test drawdown {te_metrics['max_drawdown_pct']}% exceeds {settings.trading.MAX_BACKTEST_DRAWDOWN_PCT}%.")
+        if approved_m and float(te_metrics["expectancy_r"]) < float(approved_m.get("expectancy_r") or 0.0):
+            gate_reasons.append(
+                f"Candidate expectancy {te_metrics['expectancy_r']}R trails active approved model ({approved_m.get('expectancy_r')}R)."
+            )
+        gate_passed = len(gate_reasons) == 0
 
         out_dir = model_dir or os.environ.get("RL_ARTIFACT_DIR") or os.path.join(DATA_DIR, "rl_models")
         os.makedirs(out_dir, exist_ok=True)

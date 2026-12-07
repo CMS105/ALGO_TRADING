@@ -768,3 +768,57 @@ html[data-mode="pro"] .dx-info-btn { display: none; }
 .dx-rl-note { margin-top: 10px; line-height: 1.6; }
 @media (max-width: 1050px) { .dx-rl-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 620px) { .dx-rl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ═══════════════ APPLE HIG TWO-LAYER MATERIAL + 3D BACKDROP ═══════════════ */
+#dx-bg3d {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  display: block;
+}
+.dx-shell, .dx-footer {
+  position: relative;
+  z-index: 1;
+}
+
+/* Functional Layer ONLY: Liquid Glass (Apple HIG Materials) */
+.dx-header,
+.dx-rail,
+.dx-drawer,
+.dx-mob-bar,
+.dx-sheet,
+.dx-modal {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-highlight);
+}
+.dx-ai-fab {
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-highlight), 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+/* Content Layer: Standard solid/elevated cards (never Liquid Glass) */
+.dx-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-bronze);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-card);
+}
+.dx-card-head h2, .dx-card h2 {
+  letter-spacing: -0.015em;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .dx-header, .dx-rail, .dx-drawer, .dx-mob-bar, .dx-sheet, .dx-modal {
+    background: var(--bg-charcoal);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
