@@ -198,6 +198,33 @@ def test_7_8_9_freshness_invalid_candles_and_timeframe_integrity(tmp_path, monke
     assert len(hist_bse) == len(df_stale)
 
 
+def test_ohlcv_quality_rejects_impossible_candles_and_nonfinite_values():
+    now_dt = datetime.datetime(2026, 12, 4, 11, 0, tzinfo=IST)
+    base = _ohlcv_df(now_dt, bars=5)
+
+    # High must contain both Open and Close.
+    bad_high = base.copy()
+    bad_high.iloc[-1, bad_high.columns.get_loc("High")] = 499.5
+    q_high = assess_dataframe_quality(bad_high, "TCS", "NSE", "5m", now_dt=now_dt)
+    assert q_high.freshness == FreshnessStatus.INVALID.value
+    assert q_high.validation_status == ValidationStatus.INVALID_OHLC.value
+
+    # Low must contain both Open and Close.
+    bad_low = base.copy()
+    bad_low.iloc[-1, bad_low.columns.get_loc("Low")] = 501.0
+    q_low = assess_dataframe_quality(bad_low, "TCS", "NSE", "5m", now_dt=now_dt)
+    assert q_low.freshness == FreshnessStatus.INVALID.value
+
+    # Negative volume and infinite price values are invalid.
+    bad_volume = base.copy()
+    bad_volume.iloc[-1, bad_volume.columns.get_loc("Volume")] = -1
+    assert assess_dataframe_quality(bad_volume, "TCS", "NSE", "5m", now_dt=now_dt).freshness == FreshnessStatus.INVALID.value
+
+    bad_inf = base.copy()
+    bad_inf.iloc[-1, bad_inf.columns.get_loc("Close")] = float("inf")
+    assert assess_dataframe_quality(bad_inf, "TCS", "NSE", "5m", now_dt=now_dt).freshness == FreshnessStatus.INVALID.value
+
+
 def test_10_fallback_provider_compatibility(tmp_path, monkeypatch):
     storage = AssistantStorage(str(tmp_path / "fb.db"))
     now_dt = datetime.datetime(2026, 12, 4, 11, 0, tzinfo=IST)

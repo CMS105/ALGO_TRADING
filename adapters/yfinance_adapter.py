@@ -165,7 +165,7 @@ class YFinanceMarketAdapter(MarketDataAdapter):
                     period=period,
                     interval=interval,
                     progress=False,
-                    auto_adjust=True,
+                    auto_adjust=False,
                     threads=False,
                     timeout=self.request_timeout,
                 )
@@ -612,7 +612,7 @@ class YFinanceMarketAdapter(MarketDataAdapter):
                         interval="1d",
                         group_by="ticker",
                         progress=False,
-                        auto_adjust=True,
+                        auto_adjust=False,
                         threads=True,
                         timeout=self.request_timeout,
                     )

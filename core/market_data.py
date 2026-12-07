@@ -8,6 +8,7 @@ failed market data never enters strategy calculations silently.
 from __future__ import annotations
 
 import datetime
+import numpy as np
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional
@@ -222,11 +223,18 @@ def assess_dataframe_quality(
 
     # Check invalid / non-positive prices or inverted High/Low
     try:
-        closes = df["Close"].astype(float)
-        highs = df["High"].astype(float)
-        lows = df["Low"].astype(float)
-        opens = df["Open"].astype(float)
-        if (closes <= 0).any() or (opens <= 0).any() or (highs < lows).any() or closes.isna().any():
+        numeric = df[["Open", "High", "Low", "Close", "Volume"]].apply(pd.to_numeric, errors="coerce")
+        opens, highs, lows, closes, volumes = (numeric[c].astype(float) for c in ("Open", "High", "Low", "Close", "Volume"))
+        finite = np.isfinite(numeric.to_numpy(dtype=float)).all()
+        if (
+            not finite
+            or (closes <= 0).any()
+            or (opens <= 0).any()
+            or (highs < lows).any()
+            or (highs < pd.concat([opens, closes], axis=1).max(axis=1)).any()
+            or (lows > pd.concat([opens, closes], axis=1).min(axis=1)).any()
+            or (volumes < 0).any()
+        ):
             return DataQualityReport(
                 exchange=ex,
                 symbol=sym,
@@ -237,7 +245,7 @@ def assess_dataframe_quality(
                 freshness=FreshnessStatus.INVALID.value,
                 validation_status=ValidationStatus.INVALID_OHLC.value,
                 bars_count=len(df),
-                error="Invalid OHLC values detected (non-positive prices or High < Low).",
+                error="Invalid OHLCV values detected (non-finite/non-positive prices, High/Low not containing Open/Close, or negative volume).",
             )
     except Exception as exc:
         return DataQualityReport(

@@ -221,10 +221,11 @@ def test_07_15m_orb_and_trend_day_filter_comparison():
         lows=[c - 1.5 for c in day1_c],
     )
     d2_start = datetime.datetime(2026, 11, 20, 9, 15, tzinfo=IST)
+    d2_o = [1000.8, 1000.9, 1000.8, 1001.0]
     d2_c = [1001.0, 1001.1, 1000.9, 1003.5]
     d2_h = [1001.5, 1001.5, 1001.4, 1004.0]
     d2_l = [1000.5, 1000.6, 1000.6, 1000.8]
-    day2 = _make_bars(d2_start, d2_c, highs=d2_h, lows=d2_l, volumes=[20_000.0] * 4)
+    day2 = _make_bars(d2_start, d2_c, opens=d2_o, highs=d2_h, lows=d2_l, volumes=[20_000.0] * 4)
     df = pd.concat([day1, day2])
 
     filtered = evaluate_strategy_setup(

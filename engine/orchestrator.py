@@ -1063,20 +1063,21 @@ class MultiAgentOrchestrator:
                 r15 = self.market_adapter.get_ohlcv_with_meta(sym, interval="15m", period="15d", exchange=ex, allow_stale_cache=False, is_market_open=cal_open)
                 r1d = self.market_adapter.get_ohlcv_with_meta(sym, interval="1d", period="1y", exchange=ex, allow_stale_cache=False, is_market_open=cal_open) if tf == "1d" else None
                 df_5m, df_15m, df_1d = r5["df"], r15["df"], (r1d["df"] if r1d else None)
-                chart_meta = r1d["quality"] if (tf == "1d" and r1d and not df_1d.empty) else (r15["quality"] if (tf == "15m" and not df_15m.empty) else r5["quality"])
+                # Never substitute another timeframe: 5m data must not be labelled or analyzed as 15m/1d.
+                chart_meta = r1d["quality"] if tf == "1d" else (r15["quality"] if tf == "15m" else r5["quality"])
             else:
                 df_5m = self.market_adapter.get_ohlcv(sym, interval="5m", period="5d")
                 df_15m = self.market_adapter.get_ohlcv(sym, interval="15m", period="15d")
                 df_1d = self.market_adapter.get_ohlcv(sym, interval="1d", period="1y") if tf == "1d" else None
-                chart_df_tmp = df_1d if (tf == "1d" and df_1d is not None and not df_1d.empty) else (df_15m if (tf == "15m" and not df_15m.empty) else df_5m)
+                # Legacy adapters follow the same strict timeframe rule as metadata-aware adapters.
+                chart_df_tmp = df_1d if tf == "1d" else (df_15m if tf == "15m" else df_5m)
                 chart_meta = assess_dataframe_quality(
                     chart_df_tmp, symbol=sym, exchange=ex, timeframe=tf, provider="market_adapter", is_market_open=cal_open
                 ).to_dict()
 
-            if tf == "1d" and df_1d is not None and not df_1d.empty:
-                chart_df = df_1d
-            else:
-                chart_df = df_15m if (tf == "15m" and not df_15m.empty) else df_5m
+            # Select only the requested timeframe. Missing data must fail closed rather than
+            # silently drawing 5m candles under a 15m/1d label.
+            chart_df = df_1d if tf == "1d" else (df_15m if tf == "15m" else df_5m)
 
             if chart_df is None or chart_df.empty or chart_meta.get("validation_status") != "OK":
                 msg = chart_meta.get("error") or f"No valid {tf} bars returned for {ex}:{sym}"
