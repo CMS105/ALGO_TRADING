@@ -18,12 +18,46 @@ import datetime
 import hashlib
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from config import settings
 
 IST = ZoneInfo("Asia/Kolkata")
+
+
+class SignalCooldownTracker:
+    """
+    Per-(symbol, strategy, side) cooldown tracker enforcing at least `cooldown_bars`
+    between consecutive signals, vetoes, or trades, and reporting raw vs unique counts.
+    """
+
+    def __init__(self, cooldown_bars: int = 6):
+        self.cooldown_bars = max(1, int(cooldown_bars))
+        self._last_bar_by_key: Dict[Tuple[str, str, str], int] = {}
+        self.raw_signals: int = 0
+        self.unique_signals: int = 0
+        self.deduped_signals: int = 0
+
+    def check_and_record(self, symbol: str, strategy: str, side: str, bar_index: int) -> Tuple[bool, str]:
+        self.raw_signals += 1
+        key = (str(symbol or "").upper().strip(), str(strategy or "").upper().strip(), str(side or "").upper().strip())
+        prev_idx = self._last_bar_by_key.get(key)
+        if prev_idx is not None and (int(bar_index) - prev_idx) < self.cooldown_bars:
+            self.deduped_signals += 1
+            rem = self.cooldown_bars - (int(bar_index) - prev_idx)
+            return False, f"SIGNAL_COOLDOWN ({key[0]} {key[1]} {key[2]}: {rem} bars remaining of {self.cooldown_bars}-bar cooldown)"
+        self._last_bar_by_key[key] = int(bar_index)
+        self.unique_signals += 1
+        return True, ""
+
+    def summary(self) -> Dict[str, int]:
+        return {
+            "raw_signals": self.raw_signals,
+            "unique_signals": self.unique_signals,
+            "deduped_signals": self.deduped_signals,
+            "cooldown_bars": self.cooldown_bars,
+        }
 
 
 @dataclass

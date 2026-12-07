@@ -236,4 +236,28 @@ def test_a4_same_bar_stop_before_target_and_same_bar_exit_flagged(tmp_path):
     assert int(pos["same_bar_exit"]) == 1
 
 
+def test_a5_signal_dedupe_6_bar_cooldown_raw_vs_unique():
+    from core.signal_pipeline import SignalCooldownTracker
+
+    tracker = SignalCooldownTracker(cooldown_bars=6)
+    ok0, _ = tracker.check_and_record("SBIN", "ORB_MOMENTUM", "LONG", bar_index=10)
+    assert ok0 is True
+    # Bars 11..15 (within 6-bar cooldown after bar 10) must be deduped
+    for b in range(11, 16):
+        ok_b, reason = tracker.check_and_record("SBIN", "ORB_MOMENTUM", "LONG", bar_index=b)
+        assert ok_b is False
+        assert "SIGNAL_COOLDOWN" in reason
+    # Different strategy or side is NOT blocked
+    ok_other, _ = tracker.check_and_record("SBIN", "VWAP_EMA_PULLBACK", "LONG", bar_index=12)
+    assert ok_other is True
+    # Bar 16 (10 + 6) is allowed again
+    ok16, _ = tracker.check_and_record("SBIN", "ORB_MOMENTUM", "LONG", bar_index=16)
+    assert ok16 is True
+    s = tracker.summary()
+    assert s["raw_signals"] == 8
+    assert s["unique_signals"] == 3
+    assert s["deduped_signals"] == 5
+
+
+
 
