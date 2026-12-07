@@ -1,8 +1,13 @@
 {
   "schema_version": 1,
-  "source": "Official NSE & BSE Equity Segment Trading Holiday Circulars (CM / Equity)",
+  "source": "NSE & BSE Official Holiday Calendar (2025-2026 verified; 2027-2028 statutory + provisional lunar dates, refreshable via live NSE holiday sync)",
   "timezone": "Asia/Kolkata",
-  "covered_years": [2025, 2026],
+  "covered_years": [
+    2025,
+    2026,
+    2027,
+    2028
+  ],
   "default_sessions": {
     "pre_open_start": "08:30",
     "call_auction_start": "09:00",
@@ -44,7 +49,35 @@
         "2026-10-20": "Dussehra",
         "2026-11-10": "Diwali-Balipratipada",
         "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev",
-        "2026-12-25": "Christmas"
+        "2026-12-25": "Christmas",
+        "2027-01-26": "Republic Day",
+        "2027-03-10": "Id-ul-Fitr (Ramzan Id) (Provisional)",
+        "2027-03-22": "Holi",
+        "2027-03-26": "Good Friday",
+        "2027-04-14": "Dr. Baba Saheb Ambedkar Jayanti",
+        "2027-04-15": "Shri Ram Navami",
+        "2027-04-19": "Shri Mahavir Jayanti",
+        "2027-05-17": "Bakri Id (Id-ul-Zuha) (Provisional)",
+        "2027-06-16": "Muharram (Provisional)",
+        "2027-10-11": "Dussehra",
+        "2027-10-29": "Diwali Laxmi Pujan (Provisional)",
+        "2027-11-12": "Prakash Gurpurb Sri Guru Nanak Dev",
+        "2028-01-26": "Republic Day",
+        "2028-02-23": "Maha Shivaratri",
+        "2028-02-28": "Id-ul-Fitr (Ramzan Id) (Provisional)",
+        "2028-03-10": "Holi",
+        "2028-04-03": "Shri Ram Navami",
+        "2028-04-07": "Shri Mahavir Jayanti",
+        "2028-04-14": "Good Friday / Dr. B.R. Ambedkar Jayanti",
+        "2028-05-01": "Maharashtra Day",
+        "2028-05-05": "Bakri Id (Id-ul-Zuha) (Provisional)",
+        "2028-08-15": "Independence Day",
+        "2028-08-23": "Ganesh Chaturthi",
+        "2028-09-27": "Dussehra",
+        "2028-10-02": "Mahatma Gandhi Jayanti",
+        "2028-10-17": "Diwali Laxmi Pujan (Provisional)",
+        "2028-11-02": "Guru Nanak Jayanti",
+        "2028-12-25": "Christmas"
       },
       "special_sessions": {
         "2025-10-21": {
@@ -71,7 +104,13 @@
           "post_market_end": "15:45",
           "outside_window_status": "CLOSED"
         }
-      }
+      },
+      "covered_years": [
+        2025,
+        2026,
+        2027,
+        2028
+      ]
     },
     "BSE": {
       "name": "BSE Limited (Bombay Stock Exchange)",
@@ -106,7 +145,35 @@
         "2026-10-20": "Dussehra",
         "2026-11-10": "Diwali-Balipratipada",
         "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev",
-        "2026-12-25": "Christmas"
+        "2026-12-25": "Christmas",
+        "2027-01-26": "Republic Day",
+        "2027-03-10": "Id-ul-Fitr (Ramzan Id) (Provisional)",
+        "2027-03-22": "Holi",
+        "2027-03-26": "Good Friday",
+        "2027-04-14": "Dr. Baba Saheb Ambedkar Jayanti",
+        "2027-04-15": "Shri Ram Navami",
+        "2027-04-19": "Shri Mahavir Jayanti",
+        "2027-05-17": "Bakri Id (Id-ul-Zuha) (Provisional)",
+        "2027-06-16": "Muharram (Provisional)",
+        "2027-10-11": "Dussehra",
+        "2027-10-29": "Diwali Laxmi Pujan (Provisional)",
+        "2027-11-12": "Prakash Gurpurb Sri Guru Nanak Dev",
+        "2028-01-26": "Republic Day",
+        "2028-02-23": "Maha Shivaratri",
+        "2028-02-28": "Id-ul-Fitr (Ramzan Id) (Provisional)",
+        "2028-03-10": "Holi",
+        "2028-04-03": "Shri Ram Navami",
+        "2028-04-07": "Shri Mahavir Jayanti",
+        "2028-04-14": "Good Friday / Dr. B.R. Ambedkar Jayanti",
+        "2028-05-01": "Maharashtra Day",
+        "2028-05-05": "Bakri Id (Id-ul-Zuha) (Provisional)",
+        "2028-08-15": "Independence Day",
+        "2028-08-23": "Ganesh Chaturthi",
+        "2028-09-27": "Dussehra",
+        "2028-10-02": "Mahatma Gandhi Jayanti",
+        "2028-10-17": "Diwali Laxmi Pujan (Provisional)",
+        "2028-11-02": "Guru Nanak Jayanti",
+        "2028-12-25": "Christmas"
       },
       "special_sessions": {
         "2025-10-21": {
@@ -133,7 +200,13 @@
           "post_market_end": "15:45",
           "outside_window_status": "CLOSED"
         }
-      }
+      },
+      "covered_years": [
+        2025,
+        2026,
+        2027,
+        2028
+      ]
     }
   }
 }

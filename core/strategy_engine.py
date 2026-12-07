@@ -527,6 +527,34 @@ def evaluate_strategy_setup(
         "passed": (last_vol >= float(min_volume)) and (traded_val >= float(min_traded_value_inr)) and (not circuit_suspected),
     }
 
+    min_px = float(getattr(settings.trading, "MIN_STOCK_PRICE_INR", 50.0))
+    if last_close < min_px:
+        setup_px = _no_trade_setup(
+            strategy_name, ex, sym, tf,
+            f"UNIVERSE_FILTER: price ₹{last_close:.2f} < minimum ₹{min_px:.2f}.",
+            regime, quality.source_timestamp, provider, strategy_ts,
+            risk_checks={"approved": False, "veto_reasons": ["UNIVERSE_PRICE_FILTER"]},
+            calibrated_probability=cal_prob,
+        )
+        setup_px.session_bucket = session_bucket
+        setup_px.liquidity_checks = liq_checks
+        return setup_px
+
+    avg_bar_turn = float((df_eval["Close"].astype(float) * df_eval["Volume"].astype(float)).tail(20).mean())
+    est_sess_turn = avg_bar_turn * 75.0
+    min_turn = float(getattr(settings.trading, "MIN_AVG_TURNOVER_INR", 50_000_000.0))
+    if est_sess_turn < min_turn:
+        setup_tn = _no_trade_setup(
+            strategy_name, ex, sym, tf,
+            f"UNIVERSE_FILTER: low estimated session turnover ₹{est_sess_turn:,.0f} < ₹{min_turn:,.0f}.",
+            MarketRegime.LOW_LIQUIDITY.value, quality.source_timestamp, provider, strategy_ts,
+            risk_checks={"approved": False, "veto_reasons": ["UNIVERSE_TURNOVER_FILTER"]},
+            calibrated_probability=cal_prob,
+        )
+        setup_tn.session_bucket = session_bucket
+        setup_tn.liquidity_checks = liq_checks
+        return setup_tn
+
     if circuit_suspected or last_vol < float(min_volume) or traded_val < float(min_traded_value_inr):
         setup_nt = _no_trade_setup(
             strategy_name, ex, sym, tf,
@@ -627,11 +655,20 @@ def evaluate_strategy_setup(
     elif direction == StrategyDirection.SHORT.value and sl <= entry:
         risk_vetoes.append(f"INVALID_STOP_LOSS: SHORT stop-loss ₹{sl:.2f} must be above entry ₹{entry:.2f}.")
 
+    min_stop_pct = float(getattr(settings.trading, "MIN_STOP_PCT", 0.5))
+    if manual_sl_override is None and entry > 0 and sl > 0 and (abs(entry - sl) / entry * 100.0) < min_stop_pct:
+        eff_atr_sl = float(atr.iloc[idx_eval]) if (atr is not None and len(atr) > idx_eval and not pd.isna(atr.iloc[idx_eval])) else 0.0
+        sl_dist = max(entry * (min_stop_pct / 100.0), 1.5 * eff_atr_sl)
+        sl = round(entry - sl_dist, 2) if direction == StrategyDirection.LONG.value else round(entry + sl_dist, 2)
+        if targets:
+            orig_rr = max(2.0, abs(targets[0] - entry) / max(1e-6, abs(entry - float(cand["stop_loss"]))))
+            targets[0] = round(entry + sl_dist * orig_rr, 2) if direction == StrategyDirection.LONG.value else round(entry - sl_dist * orig_rr, 2)
+
     risk_per_share = abs(entry - sl)
     if not risk_vetoes:
         stop_pct = (risk_per_share / entry) * 100.0
-        if stop_pct < 0.1 or stop_pct > 6.0:
-            risk_vetoes.append(f"STOP_DISTANCE_OUT_OF_RANGE: {stop_pct:.2f}% outside [0.10%, 6.00%].")
+        if stop_pct < (min_stop_pct - 1e-4) or stop_pct > 6.0:
+            risk_vetoes.append(f"STOP_DISTANCE_OUT_OF_RANGE: {stop_pct:.2f}% outside [{min_stop_pct:.2f}%, 6.00%].")
 
     rr = round(abs(targets[0] - entry) / max(1e-6, risk_per_share), 2) if (targets and risk_per_share > 0) else 0.0
     if rr < eff_min_rr:

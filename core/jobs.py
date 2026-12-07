@@ -28,6 +28,7 @@ class JobType:
     LIVE_VALIDATION = "LIVE_VALIDATION"
     RL_RESEARCH_MAINTENANCE = "RL_RESEARCH_MAINTENANCE"
     RL_INFERENCE = "RL_INFERENCE"
+    RL_TRAINING = "RL_TRAINING"
 
 
 def _ist_now(now_dt: Optional[datetime.datetime] = None) -> datetime.datetime:
@@ -356,6 +357,11 @@ class MarketSchedulePlanner:
                 "idempotency_key": f"rl_maint_{date_str}",
                 "payload": {"date": date_str},
             })
+            due.append({
+                "job_type": JobType.RL_TRAINING,
+                "idempotency_key": f"rl_train_{date_str}",
+                "payload": {"trigger_mode": "SCHEDULED", "date": date_str},
+            })
             return due
 
         # Pre-Market window (08:30 - 09:14 IST on verified trading day)
@@ -420,6 +426,12 @@ class MarketSchedulePlanner:
                 "idempotency_key": f"postmarket_{date_str}",
                 "payload": {"session_label": "POST_MARKET_1535", "date": date_str},
             })
+            if hhmm >= "15:40":
+                due.append({
+                    "job_type": JobType.RL_TRAINING,
+                    "idempotency_key": f"rl_train_{date_str}",
+                    "payload": {"trigger_mode": "SCHEDULED", "date": date_str},
+                })
 
         # Overnight (both pre-dawn <08:30 & post-close >16:30): news refresh + daily research maintenance
         due.append({
@@ -436,7 +448,7 @@ class MarketSchedulePlanner:
 
     def tick(self, now_dt: Optional[datetime.datetime] = None, scheduler_id: str = "scheduler-1") -> Dict[str, Any]:
         now = _ist_now(now_dt)
-        recovered = self.queue.recover_stuck_jobs(exclude_job_types=("RL_INFERENCE",))
+        recovered = self.queue.recover_stuck_jobs(exclude_job_types=("RL_INFERENCE", "RL_TRAINING"))
         due_jobs = self.compute_due_jobs(now_dt=now)
         enqueued: List[Dict[str, Any]] = []
         for spec in due_jobs:
@@ -448,12 +460,19 @@ class MarketSchedulePlanner:
             if res.get("enqueued"):
                 enqueued.append({"job_id": res["job_id"], "job_type": spec["job_type"]})
 
+        from core.system_metrics import get_cloud_resource_metrics
+
         self.storage.upsert_heartbeat(
             "scheduler",
             instance_id=scheduler_id,
             status="OPERATIONAL",
             pid=os.getpid(),
-            meta={"due_checked": len(due_jobs), "newly_enqueued": len(enqueued), "recovered": len(recovered)},
+            meta={
+                "due_checked": len(due_jobs),
+                "newly_enqueued": len(enqueued),
+                "recovered": len(recovered),
+                "resources": get_cloud_resource_metrics(),
+            },
         )
         return {"due_count": len(due_jobs), "enqueued": enqueued, "recovered": recovered}
 
@@ -503,6 +522,9 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
         held_warns = orchestrator.monitor_user_held_positions(analyze_fresh=True)
         pick_warns = orchestrator.monitor_active_picks_for_termination()
         val_res = orchestrator.monitor_validation_positions()
+        if (val_res.get("paper_transitions") or 0) > 0 or (val_res.get("shadow_resolved") or 0) > 0:
+            from core.adaptive_calibration import compute_live_calibration_profile
+            compute_live_calibration_profile(orchestrator.storage)
         return (
             f"Monitored held/picks ({len(held_warns)} position alerts, {len(pick_warns)} pick alerts) "
             f"& validation (shadow={val_res['shadow_resolved']}, paper={val_res['paper_transitions']})"
@@ -510,6 +532,9 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
 
     if jtype == JobType.LIVE_VALIDATION:
         out = orchestrator.run_live_validation_cycle(enforce_time_rules=True)
+        if (out.get("paper_transitions") or 0) > 0:
+            from core.adaptive_calibration import compute_live_calibration_profile
+            compute_live_calibration_profile(orchestrator.storage)
         return (
             f"Live validation checked {len(out['symbols_checked'])} symbols "
             f"(signals={out['signals_recorded']}, paper_new={out['paper_submitted']}, transitions={out['paper_transitions']})"
@@ -517,11 +542,14 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
 
     if jtype == JobType.POST_MARKET_EVAL:
         val_eod = orchestrator.monitor_validation_positions()
+        from core.adaptive_calibration import check_performance_deterioration_alerts, compute_live_calibration_profile
+        cal_prof = compute_live_calibration_profile(orchestrator.storage)
+        check_performance_deterioration_alerts(orchestrator.storage, alerts=orchestrator.alerts)
         res = orchestrator.run_planner_tracked("POST_MARKET_1535")
         journal = orchestrator.storage.get_signals_journal(limit=40)
         closed_today = [j for j in journal if j.get("status") in ("WIN_T1", "WIN_T2", "STOP_LOSS", "INVALIDATED")]
         orchestrator.alerts.broadcast(
-            f"Post-Market Session Review: {res.get('summary', '')} | Closed signals: {len(closed_today)} | Validation resolved: shadow={val_eod['shadow_resolved']}, paper={val_eod['paper_transitions']}",
+            f"Post-Market Session Review: {res.get('summary', '')} | Closed signals: {len(closed_today)} | Validation resolved: shadow={val_eod['shadow_resolved']}, paper={val_eod['paper_transitions']} | Calibrated samples={cal_prof.get('total_samples', 0)}",
             symbol="SUMMARY",
             title="DHANVIX Post-Market Summary",
             category="DAILY_SUMMARY",
@@ -532,11 +560,32 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
     if jtype == JobType.RL_RESEARCH_MAINTENANCE:
         pruned = JobQueueService(orchestrator.storage).prune_old_completed_jobs(older_than_days=7)
         hist_pruned = orchestrator.storage.prune_operational_history()
+        cal_msg = "unchanged"
+        try:
+            cal = getattr(orchestrator, "market_calendar", None)
+            if cal is not None and hasattr(cal, "sync_live_holidays"):
+                cal_res = cal.sync_live_holidays()
+                cal_msg = f"cal_added={cal_res.get('updated', 0)}"
+        except Exception:
+            pass
         return (
-            f"RL & queue maintenance ok (pruned {pruned} old jobs, "
+            f"RL & queue maintenance ok (pruned {pruned} old jobs, {cal_msg}, "
             f"logs={hist_pruned['agent_logs_deleted']}, candles={hist_pruned['candles_cache_deleted']}, "
             f"alerts={hist_pruned['alert_history_deleted']})"
         )
+
+    if jtype == JobType.RL_TRAINING:
+        from core.rl.trainer import run_cloud_rl_training_cycle
+        payload = json.loads(job.get("payload_json") or "{}")
+        res = run_cloud_rl_training_cycle(
+            orchestrator.storage,
+            trigger_mode=str(payload.get("trigger_mode") or "SCHEDULED"),
+            job_queue_id=int(job["job_id"]) if str(job.get("job_id", "")).isdigit() else None,
+            force=bool(payload.get("force", False)),
+            min_experiences=int(payload.get("min_experiences") or 12),
+            symbol=str(payload.get("symbol") or "RELIANCE"),
+        )
+        return json.dumps(res, default=str, separators=(",", ":"))
 
     raise ValueError(f"Unsupported background job_type '{jtype}'")
 

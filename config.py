@@ -111,9 +111,15 @@ class TradingConfig:
     CAPITAL_INR: float = float(os.getenv("CAPITAL_INR", "100000"))
     INTRADAY_LEVERAGE_X: float = float(os.getenv("INTRADAY_LEVERAGE_X", "5.0"))
     ASSISTANT_DEFAULT_CAPITAL_INR: float = float(os.getenv("ASSISTANT_DEFAULT_CAPITAL_INR", "10000"))
-    MIN_STOCK_PRICE_INR: float = float(os.getenv("MIN_STOCK_PRICE_INR", "90.0"))
     MAX_AFFORDABLE_PICK_PRICE: float = float(os.getenv("MAX_AFFORDABLE_PICK_PRICE", "500"))
     MAX_RISK_PER_TRADE_PCT: float = float(os.getenv("MAX_RISK_PER_TRADE_PCT", "1.0"))
+    MAX_POSITION_PCT: float = float(os.getenv("MAX_POSITION_PCT", "25.0"))
+    MAX_CONCURRENT_POSITIONS: int = int(os.getenv("MAX_CONCURRENT_POSITIONS", "3"))
+    MIN_ORDER_QTY: int = int(os.getenv("MIN_ORDER_QTY", "10"))
+    MIN_NOTIONAL_INR: float = float(os.getenv("MIN_NOTIONAL_INR", "5000.0"))
+    MIN_STOCK_PRICE_INR: float = float(os.getenv("MIN_STOCK_PRICE_INR", "50.0"))
+    MIN_AVG_TURNOVER_INR: float = float(os.getenv("MIN_AVG_TURNOVER_INR", "50000000.0"))
+    MIN_STOP_PCT: float = float(os.getenv("MIN_STOP_PCT", "0.5"))
     DAILY_LOSS_CAP_PCT: float = float(os.getenv("DAILY_LOSS_CAP_PCT", "2.5"))
     MAX_TRADES_PER_DAY: int = int(os.getenv("MAX_TRADES_PER_DAY", "3"))
     MIN_PLANNER_RR: float = 2.0
@@ -153,6 +159,9 @@ class AlertConfig:
     TELEGRAM_CHAT_ID2: str = os.getenv("TELEGRAM_CHAT_ID2", os.getenv("TELEGRAM_CHAT_ID_2", ""))
     TELEGRAM_CHAT_ID3: str = os.getenv("TELEGRAM_CHAT_ID3", os.getenv("TELEGRAM_CHAT_ID_3", ""))
     TELEGRAM_CHAT_IDS: str = os.getenv("TELEGRAM_CHAT_IDS", "")
+    TELEGRAM_ALLOWED_CHAT_IDS: str = os.getenv("TELEGRAM_ALLOWED_CHAT_IDS", "")
+    TELEGRAM_WEBHOOK_SECRET: str = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
+    TELEGRAM_ALERT_COOLDOWN_SECONDS: int = int(os.getenv("TELEGRAM_ALERT_COOLDOWN_SECONDS", "300"))
     ALERT_DEDUP_TTL_SECONDS: int = int(os.getenv("ALERT_DEDUP_TTL_SECONDS", "900"))
     ALERT_MAX_RETRIES: int = int(os.getenv("ALERT_MAX_RETRIES", "2"))
 
@@ -197,6 +206,20 @@ class AlertConfig:
                     out.append(cid)
         return out
 
+    def allowed_telegram_chat_ids(self) -> List[str]:
+        """Authorized Telegram sender chat IDs (TELEGRAM_ALLOWED_CHAT_IDS or all configured chat IDs)."""
+        raw_allow = (self.TELEGRAM_ALLOWED_CHAT_IDS or "").strip()
+        if not raw_allow:
+            return self.all_telegram_chat_ids()
+        out: List[str] = []
+        seen = set()
+        for item in raw_allow.replace(";", ",").replace(" ", ",").split(","):
+            cid = item.strip()
+            if cid and cid not in seen:
+                seen.add(cid)
+                out.append(cid)
+        return out
+
     def allowed_whatsapp_recipients(self) -> List[str]:
         """Parse & normalize E.164 recipient digits from WHATSAPP_RECIPIENTS."""
         out: List[str] = []
@@ -239,7 +262,8 @@ class BacktestConfig:
     RISK_PER_TRADE_PCT: float = float(os.getenv("BACKTEST_RISK_PCT", "1.0"))
     MAX_HOLDING_MINUTES: int = int(os.getenv("BACKTEST_MAX_HOLDING_MINUTES", "50"))
     MIN_BARS_REQUIRED: int = int(os.getenv("BACKTEST_MIN_BARS", "60"))
-    MIN_STATISTICAL_SAMPLE: int = int(os.getenv("BACKTEST_MIN_SAMPLE", "30"))
+    MIN_STATISTICAL_SAMPLE: int = int(os.getenv("BACKTEST_MIN_SAMPLE", "100"))
+    STRATEGY_AUTO_DISABLE_ENABLED: bool = os.getenv("STRATEGY_AUTO_DISABLE_ENABLED", "false").strip().lower() in ("1", "true", "yes")
     SLIPPAGE_BPS_PER_SIDE: float = float(os.getenv("BACKTEST_SLIPPAGE_BPS", "5.0"))
 
 
@@ -261,6 +285,13 @@ class WorkerConfig:
     STALE_HEARTBEAT_SECONDS: int = int(os.getenv("STALE_HEARTBEAT_SECONDS", "60"))
     RL_INFERENCE_REMOTE: bool = os.getenv("RL_INFERENCE_REMOTE", "false").strip().lower() in ("1", "true", "yes")
     RL_INFERENCE_TIMEOUT_SECONDS: float = float(os.getenv("RL_INFERENCE_TIMEOUT_SECONDS", "6"))
+    RL_ARTIFACT_DIR: str = os.getenv("RL_ARTIFACT_DIR", os.path.join(DATA_DIR, "rl_models"))
+    RL_MIN_EXPERIENCES_FOR_TRAIN: int = int(os.getenv("RL_MIN_EXPERIENCES_FOR_TRAIN", "300"))
+    RL_MIN_OOS_TRADES: int = int(os.getenv("RL_MIN_OOS_TRADES", "100"))
+    RL_PROMOTION_COST_MULT: float = float(os.getenv("RL_PROMOTION_COST_MULT", "2.0"))
+    RL_DEV_OVERRIDE: bool = os.getenv("DEV_OVERRIDE_RL_TRAIN", "false").strip().lower() in ("1", "true", "yes")
+    VALIDATION_MAX_SYMBOLS: int = int(os.getenv("VALIDATION_MAX_SYMBOLS", "12"))
+    VALIDATION_BSE_MAX_SYMBOLS: int = int(os.getenv("VALIDATION_BSE_MAX_SYMBOLS", "4"))
     MAX_JOB_RETRIES: int = int(os.getenv("MAX_JOB_RETRIES", "3"))
     RETRY_BACKOFF_BASE_SECONDS: int = int(os.getenv("RETRY_BACKOFF_BASE_SECONDS", "15"))
 

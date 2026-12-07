@@ -175,3 +175,11 @@ docker compose start api worker scheduler rl-worker
 - **Corporate Actions:** Unadjusted OHLC splits/bonuses may occasionally reflect upstream Yahoo Finance gaps; `core/market_data.py` validates bar monotonicity, finite numbers, and high/low containment but does not auto-reconcile corporate action registers.
 - **BSE Fallback Master:** `core/data/bse_equity_fallback.csv` provides a versioned verified snapshot of active BSE EQ scrips when `api.bseindia.com` blocks datacenter IPs; periodic refresh is still needed for newly listed BSE scrips.
 - **No Broker Order Execution:** Live broker trading stays disabled (`ALLOW_LIVE_ORDERS=false`).
+
+---
+
+## 8. RL Worker Routing, Database Artifacts & Telegram Production Notes
+
+- **Container RL Routing:** Both `api` and `worker` in `docker-compose.yml` set `RL_INFERENCE_REMOTE=true` so non-PyTorch containers route shadow inference cleanly to `rl-worker` and fall back to deterministic setups whenever no approved RL model exists or `rl-worker` is unreachable.
+- **RL Artifacts & Offline Training:** Post-market scheduler (`15:40+ IST`) enqueues `JobType.RL_TRAINING`, which only `rl-worker` claims (`Dockerfile.rl-worker`). Checkpoints are written both to `RL_ARTIFACT_DIR` (`data_store/rl_models`) and persisted as SHA-256 verified blobs inside PostgreSQL (`rl_model_artifacts`) so redeployments/container restarts retain trained models. Explicit operator confirmation (`approve=true` + `DHANVIX_API_TOKEN`) is mandatory before promoting any model.
+- **Telegram Interactive Commands & Webhooks:** Set `TELEGRAM_ALLOWED_CHAT_IDS` (or `TELEGRAM_CHAT_ID*`) and `TELEGRAM_WEBHOOK_SECRET` before exposing `/webhooks/telegram` over HTTPS; unauthorized chat IDs are rejected and logged in `telegram_messages`. Use `/api/telegram/status` to audit active user-tracked positions (`user_positions`, isolated from `paper_positions`).

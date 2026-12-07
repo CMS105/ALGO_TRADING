@@ -9,6 +9,9 @@ import { DHANVIX_BULL_SVG, APP_VERSION, esc, getDynamicAgentCount, getExchangeBa
 import { store } from "/js/store.js";
 import { DhanvixRouter, NAV_GROUPS } from "/js/router.js";
 import { initTooltips, maybeShowOnboarding, showToast } from "/js/ui.js";
+import { initBg3D } from "/js/bg3d.js";
+
+initBg3D("dx-bg3d");
 
 function renderNavMenus(router) {
   const navEl = document.getElementById("dx-drawer-nav");
@@ -169,6 +172,12 @@ function updateChromeFromStore() {
 async function loadRouteView(routeId, mountEl, storeRef, routerRef) {
   mountEl.innerHTML = `<div class="dx-card"><div class="dx-skel dx-skel-lg"></div><div class="dx-skel dx-skel-md"></div></div>`;
   switch (routeId) {
+    case "live-opportunities":
+    case "paper-trading": {
+      const mod = await import("/js/views_paper.js");
+      if (routeId === "live-opportunities") return mod.mountLiveOpportunities(mountEl, storeRef, routerRef);
+      return mod.mountPaperTrading(mountEl, storeRef, routerRef);
+    }
     case "home":
     case "signals":
     case "pro-chart":

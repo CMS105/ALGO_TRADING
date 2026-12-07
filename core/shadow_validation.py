@@ -205,7 +205,23 @@ class ShadowValidationEngine:
                 "selected_setup": None,
             }
 
-        # 3. Deterministic strategy candidates from implemented catalogue
+        # 3. Deterministic strategy candidates from implemented catalogue (calibrated by live accuracy loop)
+        from core.adaptive_calibration import get_cached_or_compute_calibration
+
+        cal_profile = get_cached_or_compute_calibration(self.storage)
+        dyn_disabled = set(cal_profile.get("disabled_strategies") or ())
+        cal_strategies = cal_profile.get("strategies") or {}
+        sb_merged: Dict[str, Dict[str, Any]] = {}
+        for sid_k, s_meta in cal_strategies.items():
+            if isinstance(s_meta, dict):
+                sb_merged[sid_k] = {
+                    **s_meta,
+                    "eval_metrics": {
+                        "win_rate_pct": s_meta.get("win_rate_pct"),
+                        "trades": int(s_meta.get("trades") or 0),
+                    },
+                }
+
         cand_res = generate_candidate_setups(
             df=df,
             symbol=sym,
@@ -215,6 +231,8 @@ class ShadowValidationEngine:
             now_dt=ref_dt,
             is_market_open=is_market_open,
             capital_inr=capital_inr,
+            disabled_strategies=dyn_disabled or None,
+            scoreboard_by_strategy=sb_merged or None,
             strategy_ids=strategy_ids,
             index_df=index_df,
             market_profile=market_profile,
@@ -269,13 +287,24 @@ class ShadowValidationEngine:
         )
 
         rl_ver = str(rl_out.get("model_version") or "NONE_UNAPPROVED")
+        rl_status = str(rl_out.get("model_status") or "").upper()
         rl_act = str(rl_out.get("selected_action") or "NO_TRADE").upper()
         chosen_setup: Optional[StrategySetup] = None
         decision = "NO_TRADE"
         validation_status = "NO_SETUP"
         explanation = str(rl_out.get("explanation") or "")
 
-        if rl_ver != "NONE_UNAPPROVED":
+        _fallback_versions = {"NONE_UNAPPROVED", "UNAVAILABLE_DEPENDENCY", "NONE", ""}
+        _fallback_statuses = {
+            "NO_APPROVED_MODEL",
+            "UNAVAILABLE_DEPENDENCY",
+            "WORKER_UNAVAILABLE",
+            "INFERENCE_ERROR",
+            "UNAVAILABLE",
+        }
+        rl_model_usable = (rl_ver not in _fallback_versions) and (rl_status not in _fallback_statuses)
+
+        if rl_model_usable:
             if rl_act in ("LONG", "SHORT"):
                 pool = cand_res["long_candidates"] if rl_act == "LONG" else cand_res["short_candidates"]
                 chosen_setup = select_best_candidate_setup(pool, session_bucket=session_bucket, regime=obs.market_regime)
@@ -289,6 +318,9 @@ class ShadowValidationEngine:
                 decision = "NO_TRADE"
                 validation_status = "RL_VETO_OR_NO_TRADE" if not rl_out.get("risk_vetoes") else "BLOCKED_RISK"
         else:
+            if rl_status and rl_status != "NO_APPROVED_MODEL":
+                fallback_note = f"RL fallback active ({rl_status}:{rl_ver}); evaluating deterministic setups."
+                explanation = f"{fallback_note} {explanation}".strip() if explanation else fallback_note
             # No approved RL model -> select highest-ranked deterministic eligible setup without fabricating AI signal
             if all_cands:
                 # Check directional conflict across eligible candidates if neither direction dominates
@@ -309,7 +341,11 @@ class ShadowValidationEngine:
                 if chosen_setup is not None:
                     decision = chosen_setup.direction
                     validation_status = "ELIGIBLE"
-                    explanation = chosen_setup.explanation
+                    explanation = (
+                        f"{chosen_setup.explanation} [RL fallback: {rl_status or rl_ver}]"
+                        if (rl_status and rl_status != "NO_APPROVED_MODEL")
+                        else chosen_setup.explanation
+                    )
             else:
                 decision = "NO_TRADE"
                 validation_status = "NO_ELIGIBLE_CANDIDATE"

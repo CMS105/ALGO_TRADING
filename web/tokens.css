@@ -13,28 +13,36 @@
 :root {
   color-scheme: dark;
 
-  /* ─── Primary & Supporting Surfaces (Dark Institutional Theme) ─── */
-  --bg-obsidian: #050406;
-  --bg-void: #050406;
-  --bg-sidebar: #0B0908;
-  --bg-charcoal: #110906;
-  --bg-card: #110906;
-  --bg-elevated: #1A100A;
-  --bg-bronze-dark: #301807;
-  --bg-input: #0B0908;
-  --bg-hover: #21140C;
-  --bg-overlay: rgba(5, 4, 6, 0.78);
+  /* ─── Primary & Supporting Surfaces (Apple HIG Dark Neutral + DHANVIX Gold) ─── */
+  --bg-obsidian: #08090C;
+  --bg-void: #08090C;
+  --bg-sidebar: rgba(18, 20, 26, 0.72);
+  --bg-charcoal: #12141A;
+  --bg-card: rgba(20, 22, 28, 0.92);
+  --bg-elevated: #1A1D24;
+  --bg-bronze-dark: #2A1D12;
+  --bg-input: #0E1015;
+  --bg-hover: #222630;
+  --bg-overlay: rgba(6, 7, 10, 0.72);
 
-  /* ─── Borders ─── */
-  --border-bronze: #302014;
-  --border-subtle: rgba(48, 32, 20, 0.72);
+  /* ─── Apple iPhone Liquid Glass (Shiny Specular Translucent Surfaces) ─── */
+  --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.11) 0%, rgba(22, 24, 34, 0.56) 45%, rgba(14, 16, 24, 0.72) 100%);
+  --glass-card-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.08) 0%, rgba(24, 26, 36, 0.64) 50%, rgba(16, 18, 26, 0.74) 100%);
+  --glass-border: rgba(255, 255, 255, 0.20);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  --glass-blur: saturate(210%) blur(28px);
+  --glass-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+
+  /* ─── Hairline Borders ─── */
+  --border-bronze: rgba(255, 255, 255, 0.10);
+  --border-subtle: rgba(255, 255, 255, 0.07);
   --border-gold: rgba(227, 139, 24, 0.45);
   --border-focus: #FCE38E;
 
-  /* ─── Typography & Gen-Z Bento Scale (Stitch ROUND_TWELVE · φ = 1.618) ─── */
-  --font-display: 'Bricolage Grotesque', 'DM Sans', -apple-system, sans-serif;
-  --font-ui: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
+  /* ─── Apple HIG Typography & Scale ─── */
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'DM Sans', system-ui, sans-serif;
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'DM Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, 'Cascadia Mono', monospace;
   --fs-xs: 12px;
   --fs-sm: 13px;
   --fs-base: 14px;
@@ -65,28 +73,28 @@
   --gold-tint: rgba(227, 139, 24, 0.12);
   --gold-tint-strong: rgba(227, 139, 24, 0.22);
 
-  /* ─── Semantic Market Colors (Strict Financial Clarity) ─── */
-  --pos: #16A36A;
-  --pos-tint: rgba(22, 163, 106, 0.14);
-  --pos-border: rgba(22, 163, 106, 0.42);
-  --neg: #E05252;
-  --neg-tint: rgba(224, 82, 82, 0.14);
-  --neg-border: rgba(224, 82, 82, 0.44);
+  /* ─── Semantic Market Colors (Apple System Green / Red + Clarity) ─── */
+  --pos: #30D158;
+  --pos-tint: rgba(48, 209, 88, 0.14);
+  --pos-border: rgba(48, 209, 88, 0.38);
+  --neg: #FF453A;
+  --neg-tint: rgba(255, 69, 58, 0.14);
+  --neg-border: rgba(255, 69, 58, 0.42);
   --warn: #E38B18;
   --warn-tint: rgba(227, 139, 24, 0.14);
-  --neutral: #A69B8D;
+  --neutral: #98989D;
 
-  /* ─── Golden Ratio Spacing & Scale already declared above; keep drawer alias + muted shadows ─── */
+  /* ─── Golden Ratio Spacing & Scale ─── */
   --sp-8: 32px;
   --fs-2xl: 36px;
 
-  /* ─── Radii & Smooth Gen-Z Bento Geometry (Stitch ROUND_TWELVE: 12px Bento + 8px Controls) ─── */
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 16px;
+  /* ─── Apple Continuous Card Geometry ─── */
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 20px;
   --r-pill: 9999px;
-  --shadow-card: none;
-  --shadow-sheet: 0 12px 32px rgba(0, 0, 0, 0.56);
+  --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.24);
+  --shadow-sheet: 0 20px 48px rgba(0, 0, 0, 0.56);
   --tr-drawer: 220ms cubic-bezier(0.22, 1, 0.36, 1);
 
   /* ─── Chart Canvas Variables ─── */
@@ -103,45 +111,45 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  --bg-obsidian: #F7F4EE;
-  --bg-void: #F7F4EE;
-  --bg-sidebar: #EFEAE0;
+  --bg-obsidian: #F5F5F7;
+  --bg-void: #F5F5F7;
+  --bg-sidebar: rgba(248, 248, 250, 0.76);
   --bg-charcoal: #FFFFFF;
-  --bg-card: #FFFFFF;
-  --bg-elevated: #F3EDE2;
-  --bg-bronze-dark: #E8DCCB;
-  --bg-input: #FAF8F4;
-  --bg-hover: #F5ECDF;
-  --bg-overlay: rgba(20, 14, 8, 0.45);
+  --bg-card: rgba(255, 255, 255, 0.94);
+  --bg-elevated: #EFEFF4;
+  --bg-bronze-dark: #F2E7D8;
+  --bg-input: #FFFFFF;
+  --bg-hover: #E9E9EE;
+  --bg-overlay: rgba(28, 28, 30, 0.36);
 
-  --border-bronze: #D9CBB8;
-  --border-subtle: rgba(165, 91, 17, 0.16);
-  --border-gold: rgba(165, 91, 17, 0.45);
-  --border-focus: #A55B11;
+  --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(248, 248, 252, 0.72) 100%);
+  --glass-card-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.92) 0%, rgba(245, 246, 250, 0.78) 100%);
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-highlight: inset 0 1.5px 0 rgba(255, 255, 255, 0.95), 0 8px 24px rgba(0, 0, 0, 0.08);
+  --glass-blur: saturate(210%) blur(28px);
+  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.09);
 
-  --text-primary: #1A120B;
-  --text-secondary: #4E4237;
-  --text-muted-raw: #6E6154;
-  --text-muted: #65594D;
+  --border-bronze: rgba(0, 0, 0, 0.09);
+  --border-subtle: rgba(0, 0, 0, 0.06);
+  --border-gold: rgba(180, 105, 14, 0.40);
+  --border-focus: #B4690E;
+
+  --text-primary: #1D1D1F;
+  --text-secondary: #515154;
+  --text-muted-raw: #6E6E73;
+  --text-muted: #6E6E73;
   --text-on-gold: #050406;
 
-  --gold: #C2710C;
-  --bronze: #8F4A09;
-  --champagne: #A55B11;
-  --gold-bright: #E38B18;
-  --gold-tint: rgba(194, 113, 12, 0.11);
-  --gold-tint-strong: rgba(194, 113, 12, 0.2);
+  --pos: #248A3D;
+  --pos-tint: rgba(36, 138, 61, 0.11);
+  --pos-border: rgba(36, 138, 61, 0.34);
+  --neg: #D70015;
+  --neg-tint: rgba(215, 0, 21, 0.10);
+  --neg-border: rgba(215, 0, 21, 0.34);
+  --neutral: #6E6E73;
 
-  --pos: #118456;
-  --pos-tint: rgba(17, 132, 86, 0.11);
-  --pos-border: rgba(17, 132, 86, 0.36);
-  --neg: #C83737;
-  --neg-tint: rgba(200, 55, 55, 0.11);
-  --neg-border: rgba(200, 55, 55, 0.38);
-  --neutral: #5C5044;
-
-  --shadow-card: none;
-  --shadow-sheet: 0 10px 28px rgba(48, 32, 20, 0.16);
+  --shadow-card: 0 2px 14px rgba(0, 0, 0, 0.05);
+  --shadow-sheet: 0 16px 40px rgba(0, 0, 0, 0.14);
 
   --chart-bg: #FFFFFF;
   --chart-grid: rgba(165, 91, 17, 0.14);

@@ -768,3 +768,91 @@ html[data-mode="pro"] .dx-info-btn { display: none; }
 .dx-rl-note { margin-top: 10px; line-height: 1.6; }
 @media (max-width: 1050px) { .dx-rl-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 620px) { .dx-rl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ═══════════════ APPLE HIG TWO-LAYER MATERIAL + 3D BACKDROP ═══════════════ */
+#dx-bg3d {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  display: block;
+}
+.dx-shell, .dx-footer {
+  position: relative;
+  z-index: 1;
+}
+
+/* Functional Layer: iPhone iOS Liquid Glass (Shiny Specular Rim + Frosted Refraction) */
+.dx-header,
+.dx-rail,
+.dx-drawer,
+.dx-sheet,
+.dx-modal {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+}
+/* Floating iPhone Capsule Tab Bar */
+.dx-mob-bar {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  left: 12px !important;
+  right: 12px !important;
+  bottom: calc(10px + env(safe-area-inset-bottom)) !important;
+  width: auto !important;
+  border-radius: 28px !important;
+  padding: 6px 10px !important;
+}
+.dx-mob-item {
+  border-radius: 20px;
+  transition: transform var(--tr-fast), background var(--tr-fast);
+}
+.dx-mob-item.active {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.dx-ai-fab {
+  background: linear-gradient(135deg, rgba(247, 189, 65, 0.92), rgba(227, 139, 24, 0.88));
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  border-radius: 9999px;
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.55), 0 12px 30px rgba(227, 139, 24, 0.35);
+}
+
+/* Glassy iPhone Bento Cards + Shiny Specular Pills */
+.dx-card {
+  background: var(--glass-card-bg);
+  -webkit-backdrop-filter: saturate(175%) blur(20px);
+  backdrop-filter: saturate(175%) blur(20px);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  box-shadow: var(--glass-highlight), var(--shadow-card);
+  transition: transform var(--tr-fast), border-color var(--tr-fast);
+}
+.dx-card:hover {
+  border-color: rgba(252, 227, 142, 0.32);
+}
+.dx-btn-gold, .dx-btn-outline, .dx-pill, .dx-badge, .dx-mode-badge {
+  border-radius: 9999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+.dx-card-head h2, .dx-card h2 {
+  letter-spacing: -0.018em;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .dx-header, .dx-rail, .dx-drawer, .dx-mob-bar, .dx-sheet, .dx-modal, .dx-card {
+    background: var(--bg-charcoal);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

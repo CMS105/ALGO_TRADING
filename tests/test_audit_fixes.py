@@ -254,7 +254,8 @@ def test_postgres_sql_dialect_and_indexes_cover_all_work07_tables(tmp_path):
         assert pg_st.conn.is_postgres is True
         assert any("SERIAL PRIMARY KEY" in s for s in schema_sqls)
         assert any("ON CONFLICT DO NOTHING" in s for s in schema_sqls)
-        assert sum("CREATE INDEX IF NOT EXISTS" in s for s in schema_sqls) == 12
+        assert sum("CREATE INDEX IF NOT EXISTS" in s for s in schema_sqls) >= 14
+        assert any("idx_paper_pos_unique_active" in s for s in schema_sqls)
         pg_st.record_shadow_signal({
             "signal_id": "sig_pg_1",
             "created_ist": "2026-12-07T10:00:00+05:30",

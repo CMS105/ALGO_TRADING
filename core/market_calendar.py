@@ -753,6 +753,48 @@ class MarketCalendarService:
         }
         return out
 
+    def sync_live_holidays(self, timeout_sec: float = 8.0) -> Dict[str, Any]:
+        """
+        Attempt non-destructive refresh of NSE/BSE future holidays from NSE public circular endpoint.
+        Preserves verified local calendar on failure (never fabricates open status).
+        """
+        try:
+            fetched = fetch_nse_holidays_live(timeout_sec=timeout_sec)
+        except Exception as exc:
+            return {"ok": False, "updated": 0, "error": str(exc)}
+
+        if not fetched:
+            return {"ok": False, "updated": 0, "error": "Empty holiday payload"}
+
+        try:
+            raw = load_calendar_file(self.calendar_path)
+            years_set = set(int(y) for y in raw.get("covered_years", []) if y is not None)
+            added = 0
+            for iso_date, desc in fetched.items():
+                try:
+                    yr = int(str(iso_date)[:4])
+                    years_set.add(yr)
+                except Exception:
+                    continue
+                for ex in ("NSE", "BSE"):
+                    ex_block = raw.get("exchanges", {}).get(ex)
+                    if not isinstance(ex_block, dict):
+                        continue
+                    ex_holidays = ex_block.setdefault("holidays", {})
+                    if iso_date not in ex_holidays:
+                        ex_holidays[iso_date] = desc
+                        added += 1
+                    ex_block["covered_years"] = sorted(set(ex_block.get("covered_years", [])) | years_set)
+            raw["covered_years"] = sorted(years_set)
+            if added > 0:
+                with open(self.calendar_path, "w", encoding="utf-8") as f:
+                    json.dump(raw, f, indent=2)
+                    f.write("\n")
+                self.invalidate_cache()
+            return {"ok": True, "updated": added, "covered_years": raw["covered_years"]}
+        except Exception as exc:
+            return {"ok": False, "updated": 0, "error": str(exc)}
+
 
 # Shared singleton instance used across backend engines & API
 default_market_calendar = MarketCalendarService()

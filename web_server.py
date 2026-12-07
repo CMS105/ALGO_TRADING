@@ -14,6 +14,7 @@ import mimetypes
 import os
 import queue
 import re
+import time
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -99,6 +100,7 @@ _PROTECTED_POST_PREFIXES = (
     "/api/news/",
     "/api/paper/",
     "/api/validation/",
+    "/api/rl/",
     "/api/assistant/push-daily",
 )
 
@@ -173,6 +175,29 @@ class PaperResetRequest(BaseModel):
     capital_inr: float = Field(default=100_000.0, gt=0, le=100_000_000.0)
     initial_capital_inr: Optional[float] = Field(default=None, gt=0, le=100_000_000.0)
     leverage_x: float = Field(default=1.0, ge=1.0, le=5.0)
+
+
+class RLTrainRequest(BaseModel):
+    trigger_mode: str = Field(default="MANUAL", max_length=24)
+    symbol: str = Field(default="RELIANCE", max_length=24)
+    exchange: str = Field(default="NSE", max_length=8)
+    force: bool = False
+    min_experiences: int = Field(default=12, ge=2, le=500)
+    epochs: int = Field(default=12, ge=2, le=200)
+
+
+class RLPromoteRequest(BaseModel):
+    model_version: str = Field(..., min_length=1, max_length=120)
+    approved_by: str = Field(default="operator", min_length=1, max_length=64)
+    notes: str = Field(default="", max_length=500)
+    approve: bool = False
+
+
+class RLRollbackRequest(BaseModel):
+    target_version: str = Field(..., min_length=1, max_length=120)
+    rolled_back_by: str = Field(default="operator", min_length=1, max_length=64)
+    reason: str = Field(default="Operator rollback to prior approved model", max_length=500)
+    approve: bool = False
 
 
 @app.get("/healthz")
@@ -555,6 +580,232 @@ def reset_paper_account_endpoint(req: PaperResetRequest):
     )
     ORCH.broadcast_state()
     return {"ok": True, "account": acct, "validation": ORCH.get_validation_state(), "state": ORCH.get_dashboard_state()}
+
+
+@app.get("/api/opportunities")
+def get_live_opportunities(limit: int = Query(30, ge=1, le=100)):
+    return {"ok": True, **ORCH.get_opportunities_payload(limit=limit)}
+
+
+@app.get("/api/paper/performance")
+def get_paper_performance(
+    strategy: Optional[str] = None,
+    symbol: Optional[str] = None,
+    exchange: Optional[str] = None,
+    outcome: Optional[str] = None,
+    limit: int = Query(300, ge=1, le=1000),
+):
+    return {
+        "ok": True,
+        **ORCH.get_paper_dashboard_payload(
+            strategy=strategy,
+            symbol=symbol,
+            exchange=exchange,
+            outcome=outcome,
+            limit=limit,
+        ),
+    }
+
+
+@app.get("/api/paper/positions")
+def get_paper_positions_endpoint(
+    status: Optional[str] = None,
+    symbol: Optional[str] = None,
+    exchange: Optional[str] = None,
+    limit: int = Query(100, ge=1, le=500),
+):
+    statuses = [s.strip().upper() for s in status.split(",") if s.strip()] if status else ["PENDING", "OPEN", "PARTIALLY_CLOSED"]
+    rows = ORCH.storage.get_paper_positions(
+        limit=limit,
+        statuses=statuses,
+        account_id="default_paper",
+        symbol=symbol.upper() if symbol else None,
+        exchange=exchange.upper() if exchange else None,
+    )
+    return {
+        "ok": True,
+        "simulated": True,
+        "allow_live_orders": settings.trading.ALLOW_LIVE_ORDERS,
+        "account": ORCH.paper_engine.get_account_summary(),
+        "positions": rows,
+    }
+
+
+@app.get("/api/paper/trades")
+def get_paper_trades_endpoint(
+    strategy: Optional[str] = None,
+    symbol: Optional[str] = None,
+    exchange: Optional[str] = None,
+    outcome: Optional[str] = None,
+    limit: int = Query(300, ge=1, le=1000),
+):
+    payload = ORCH.get_paper_dashboard_payload(
+        strategy=strategy,
+        symbol=symbol,
+        exchange=exchange,
+        outcome=outcome,
+        limit=limit,
+    )
+    return {
+        "ok": True,
+        "simulated": True,
+        "kpis": payload["kpis"],
+        "trades": payload["trade_history"],
+        "closed_trades": payload["closed_trades"],
+    }
+
+
+@app.get("/api/rl/models")
+def get_rl_models_endpoint():
+    return {"ok": True, **ORCH.get_rl_governance_payload()}
+
+
+@app.get("/api/rl/training-history")
+def get_rl_training_history_endpoint(limit: int = Query(30, ge=1, le=200)):
+    return {
+        "ok": True,
+        "jobs": ORCH.storage.get_rl_training_jobs(limit=limit),
+        "models": ORCH.storage.get_rl_models(limit=limit),
+    }
+
+
+@app.post("/api/rl/train")
+def trigger_rl_training_endpoint(req: RLTrainRequest):
+    from core.jobs import JobQueueService, JobType
+
+    queue_svc = JobQueueService(ORCH.storage)
+    bucket = int(time.time() // 15) if req.force else int(time.time() // 300)
+    enq = queue_svc.enqueue_job(
+        JobType.RL_TRAINING,
+        payload={
+            "trigger_mode": req.trigger_mode or "MANUAL",
+            "symbol": req.symbol.upper(),
+            "exchange": req.exchange.upper(),
+            "force": req.force,
+            "min_experiences": req.min_experiences,
+            "epochs": req.epochs,
+        },
+        idempotency_key=f"rl_manual_{req.symbol.upper()}_{req.exchange.upper()}_{bucket}",
+    )
+    return {
+        "ok": True,
+        "queued": enq.get("enqueued", True),
+        "duplicate": enq.get("duplicate", False),
+        "job_id": enq.get("job_id"),
+        "execution_worker": "rl_worker",
+        "auto_promotion": False,
+    }
+
+
+@app.post("/api/rl/evaluate")
+def evaluate_rl_candidates_endpoint(model_version: Optional[str] = None):
+    gov = ORCH.get_rl_governance_payload()
+    target = None
+    if model_version:
+        target = next((m for m in gov["models"] if m.get("model_version") == model_version), None)
+        if not target:
+            raise HTTPException(status_code=404, detail=f"RL model '{model_version}' not found")
+    return {
+        "ok": True,
+        "target_model": target or gov.get("active_model") or (gov["models"][0] if gov["models"] else None),
+        **gov,
+    }
+
+
+@app.post("/api/rl/promote")
+def promote_rl_model_endpoint(req: RLPromoteRequest):
+    if not req.approve:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit human confirmation required: pass approve=true to promote an RL model.",
+        )
+    try:
+        promoted = ORCH.storage.promote_rl_model(
+            req.model_version,
+            approve=True,
+            approved_by=req.approved_by,
+            notes=req.notes,
+        )
+        ORCH.rl_shadow._cached_policy = None
+        ORCH.rl_shadow._cached_version = None
+        ORCH.broadcast_state()
+        return {"ok": True, "promoted_model": promoted, "auto_promotion": False}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/rl/rollback")
+def rollback_rl_model_endpoint(req: RLRollbackRequest):
+    if not req.approve:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit human confirmation required: pass approve=true to roll back an RL model.",
+        )
+    try:
+        restored = ORCH.storage.rollback_rl_model(
+            req.target_version,
+            rolled_back_by=req.rolled_back_by,
+            reason=req.reason,
+        )
+        ORCH.rl_shadow._cached_policy = None
+        ORCH.rl_shadow._cached_version = None
+        ORCH.broadcast_state()
+        return {"ok": True, "active_model": restored, "auto_promotion": False}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/telegram/status")
+def telegram_status_endpoint(limit: int = Query(30, ge=1, le=200)):
+    ch = ORCH.alerts.channel_status()
+    return {
+        "ok": True,
+        "channel_status": ch,
+        "allowlist_configured": bool(settings.alerts.allowed_telegram_chat_ids()),
+        "user_positions": ORCH.storage.get_active_user_positions(),
+        "recent_messages": ORCH.storage.get_telegram_messages(limit=limit),
+    }
+
+
+@app.post("/webhooks/telegram")
+async def telegram_webhook_events(request: Request):
+    secret = (settings.alerts.TELEGRAM_WEBHOOK_SECRET or "").strip()
+    if secret:
+        supplied = (request.headers.get("X-Telegram-Bot-Api-Secret-Token") or "").strip()
+        if not supplied or not hmac.compare_digest(supplied, secret):
+            raise HTTPException(status_code=403, detail="Invalid Telegram webhook secret token")
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON Telegram webhook payload")
+
+    msg = payload.get("message") or payload.get("edited_message") or {}
+    chat_id = str((msg.get("chat") or {}).get("id") or "")
+    text = str(msg.get("text") or "").strip()
+    upd_id = str(payload.get("update_id") or "") or None
+    sender_name = str((msg.get("from") or {}).get("username") or (msg.get("from") or {}).get("first_name") or "")
+
+    if not chat_id or not text:
+        return {"ok": True, "ignored": True, "reason": "No chat message text"}
+
+    res = ORCH.handle_telegram_inbound_event(
+        text=text,
+        chat_id=chat_id,
+        update_id=upd_id,
+        sender_name=sender_name,
+    )
+    reply = str(res.get("reply") or "")
+    token = (settings.alerts.TELEGRAM_BOT_TOKEN or "").strip()
+    if reply and res.get("authorized") and token:
+        try:
+            ORCH.alerts.telegram.send_message(reply, symbol="BOT_REPLY", chat_id=chat_id, allow_duplicate=True)
+        except Exception:
+            pass
+    return res
 
 
 @app.get("/api/stream")

@@ -758,7 +758,11 @@ class AlertDispatcher:
             )
         return outcomes
 
-    def start_telegram_bot(self, query_handler: Callable[[str], str]):
+    def start_telegram_bot(
+        self,
+        query_handler: Callable[[str], str],
+        meta_handler: Optional[Callable[..., Dict[str, Any]]] = None,
+    ):
         """Starts optional background long-polling listener when TELEGRAM_BOT_TOKEN is configured."""
         token = (self.cfg.TELEGRAM_BOT_TOKEN or "").strip()
         if not token or not getattr(self.cfg, "TELEGRAM_ENABLED", True) or self._bot_running:
@@ -767,10 +771,14 @@ class AlertDispatcher:
 
         def _poll_loop():
             offset = 0
-            allowed_chats = set(self.telegram._chat_ids())
             base_url = f"https://api.telegram.org/bot{token}"
             while self._bot_running:
                 try:
+                    allowed_chats = set(
+                        self.cfg.allowed_telegram_chat_ids()
+                        if hasattr(self.cfg, "allowed_telegram_chat_ids")
+                        else self.telegram._chat_ids()
+                    )
                     resp = requests.get(
                         f"{base_url}/getUpdates",
                         params={"timeout": 25, "offset": offset},
@@ -784,23 +792,56 @@ class AlertDispatcher:
                         continue
                     updates = (resp.json() or {}).get("result", [])
                     for upd in updates:
-                        offset = max(offset, int(upd["update_id"]) + 1)
+                        uid_raw = str(upd.get("update_id") or "")
+                        if uid_raw.isdigit():
+                            offset = max(offset, int(uid_raw) + 1)
                         msg = upd.get("message") or upd.get("edited_message") or {}
-                        chat_id = str((msg.get("chat") or {}).get("id") or "")
+                        chat_obj = msg.get("chat") or {}
+                        chat_id = str(chat_obj.get("id") or "")
+                        sender_name = str(
+                            (msg.get("from") or {}).get("username")
+                            or (msg.get("from") or {}).get("first_name")
+                            or ""
+                        )
                         txt = (msg.get("text") or "").strip()
                         if not txt or not chat_id:
                             continue
-                        if allowed_chats and chat_id not in allowed_chats:
+                        if uid_raw and self.storage and hasattr(self.storage, "has_telegram_update_id"):
+                            if self.storage.has_telegram_update_id(uid_raw):
+                                continue
+                        if not allowed_chats or chat_id not in allowed_chats:
+                            if self.storage and hasattr(self.storage, "record_telegram_message"):
+                                self.storage.record_telegram_message(
+                                    update_id=uid_raw or None,
+                                    chat_id=chat_id,
+                                    sender_name=sender_name,
+                                    direction="INBOUND",
+                                    command="UNAUTHORIZED",
+                                    raw_text=txt,
+                                    response_text="",
+                                    authorized=False,
+                                    status="REJECTED_UNAUTHORIZED",
+                                )
                             continue
                         try:
-                            reply = query_handler(txt)
+                            if meta_handler is not None:
+                                res = meta_handler(
+                                    text=txt,
+                                    chat_id=chat_id,
+                                    update_id=uid_raw or None,
+                                    sender_name=sender_name,
+                                )
+                                reply = str((res or {}).get("reply") or "")
+                            else:
+                                reply = str(query_handler(txt) or "")
                         except Exception as q_exc:
                             reply = f"Error analyzing request: {q_exc}"
-                        requests.post(
-                            f"{base_url}/sendMessage",
-                            json={"chat_id": chat_id, "text": reply[:4000]},
-                            timeout=8,
-                        )
+                        if reply:
+                            requests.post(
+                                f"{base_url}/sendMessage",
+                                json={"chat_id": chat_id, "text": reply[:4000]},
+                                timeout=8,
+                            )
                 except Exception as exc:
                     logger.debug(f"Telegram bot poll retry: {exc}")
                     time.sleep(5)

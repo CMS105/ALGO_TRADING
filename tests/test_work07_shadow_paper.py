@@ -331,7 +331,7 @@ def test_11_transaction_costs(tmp_path):
 
 def test_12_simulated_position_sizing(tmp_path):
     st = AssistantStorage(str(tmp_path / "w07_12.db"))
-    pe = PaperTradingEngine(st, risk_config=PaperRiskConfig(initial_capital_inr=100_000.0, risk_per_trade_pct=1.0, allow_leverage=False))
+    pe = PaperTradingEngine(st, risk_config=PaperRiskConfig(initial_capital_inr=100_000.0, risk_per_trade_pct=1.0, max_position_pct=100.0, allow_leverage=False))
     t0 = datetime.datetime(2026, 11, 20, 10, 30, tzinfo=IST)
     # 1% of 100k = 1000 risk / 10 risk_per_share = 100 max shares (notional = 100 * 1000 = 100,000 <= 1X cap)
     res = pe.submit_simulated_entry(_sample_setup(entry=1000.0, sl=990.0, t1=1020.0, data_ts=t0.isoformat()), now_dt=t0, is_market_open=True)

@@ -33,6 +33,7 @@ class PaperPositionStatus(str, Enum):
     EXPIRED = "EXPIRED"
     INVALIDATED = "INVALIDATED"
     REJECTED = "REJECTED"
+    CANCELLED = "CANCELLED"
 
 
 ACTIVE_PAPER_STATUSES = [
@@ -49,6 +50,9 @@ class PaperRiskConfig:
     daily_loss_cap_pct: float = 2.5
     max_trades_per_day: int = 3
     max_open_positions: int = 3
+    max_position_pct: float = 25.0
+    min_order_qty: int = 10
+    min_notional_inr: float = 5000.0
     max_aggregate_exposure_pct: float = 100.0
     cooldown_losses_limit: int = 3
     leverage_x: float = 1.0
@@ -87,6 +91,10 @@ class PaperTradingEngine:
             risk_per_trade_pct=settings.backtest.RISK_PER_TRADE_PCT,
             daily_loss_cap_pct=settings.trading.DAILY_LOSS_CAP_PCT,
             max_trades_per_day=settings.trading.MAX_TRADES_PER_DAY,
+            max_open_positions=settings.trading.MAX_CONCURRENT_POSITIONS,
+            max_position_pct=settings.trading.MAX_POSITION_PCT,
+            min_order_qty=settings.trading.MIN_ORDER_QTY,
+            min_notional_inr=settings.trading.MIN_NOTIONAL_INR,
         )
         self.base_cost_config = (cost_config or IndiaEquityCostConfig()).normalized()
         self.reward_config = reward_config or RewardConfig()
@@ -343,7 +351,8 @@ class PaperTradingEngine:
                 cost_ver=cost_ver,
             )
 
-        # Duplicate position check & max simultaneous / aggregate exposure check
+        # Duplicate position check & max simultaneous / aggregate exposure check (serialized for PostgreSQL)
+        self.storage.acquire_pg_advisory_lock(f"paper:{self.account_id}:{ex}:{sym}:{direction}")
         active_cnt, active_exp = self._active_exposure_inr()
         existing_same = self.storage.get_paper_positions(
             limit=20, statuses=ACTIVE_PAPER_STATUSES, account_id=self.account_id, symbol=sym, exchange=ex,
@@ -367,61 +376,81 @@ class PaperTradingEngine:
                 cost_ver=cost_ver,
             )
 
-        # Conservative position sizing: min(1% risk budget / risk_per_share, free cash / trigger, remaining exposure / trigger)
+        # Conservative position sizing: min(1% risk budget / risk_per_share, MAX_POSITION_PCT of capital / trigger, free cash / trigger, remaining exposure / trigger)
         risk_sh = max(0.05, abs(trigger - sl))
         eq_now = float(acct["equity_inr"])
+        init_cap = float(acct["initial_capital_inr"])
         free_cash = float(acct["cash_available_inr"])
         max_total_exp = eq_now * req_lev * (self.risk_config.max_aggregate_exposure_pct / 100.0)
-        rem_exp_budget = max(0.0, max_total_exp - active_exp)
+        rem_exp_budget = max(0.0, min(free_cash, max_total_exp - active_exp))
+        max_pos_notional = init_cap * (float(self.risk_config.max_position_pct) / 100.0)
         size_frac = float(setup.get("initial_size_fraction") or 1.0)
         risk_budget = eq_now * (self.risk_config.risk_per_trade_pct / 100.0)
 
         qty_risk = int(risk_budget // risk_sh)
+        qty_pos_cap = int(max_pos_notional // trigger)
+        ideal_qty = int(min(qty_risk, qty_pos_cap) * size_frac)
         qty_cash = int((free_cash * req_lev) // trigger)
         qty_exp = int(rem_exp_budget // trigger)
-        qty_full = min(qty_risk, qty_cash, qty_exp)
-        qty = max(1, int(qty_full * size_frac)) if qty_full >= 1 else 0
-        if qty < 1:
+        qty_full = min(qty_risk, qty_pos_cap, qty_cash, qty_exp)
+        qty = int(qty_full * size_frac) if qty_full >= 1 else 0
+        if ideal_qty >= self.risk_config.min_order_qty and qty < ideal_qty and (qty < self.risk_config.min_order_qty or (qty * trigger) < self.risk_config.min_notional_inr):
             return self._record_rejected(
                 setup={**setup, "rl_model_version": rl_model_version},
                 signal_id=signal_id,
-                veto_reason="Insufficient simulated cash or exposure budget for >=1 share.",
+                veto_reason=f"Insufficient free cash (₹{free_cash:,.2f}) for full sized order; never clamping to leftover cash.",
+                ref_dt=ref_dt,
+                cost_ver=cost_ver,
+            )
+        if qty < self.risk_config.min_order_qty or (qty * trigger) < self.risk_config.min_notional_inr:
+            return self._record_rejected(
+                setup={**setup, "rl_model_version": rl_model_version},
+                signal_id=signal_id,
+                veto_reason=(
+                    f"Order size below minimum floor: qty={qty} (min {self.risk_config.min_order_qty}) "
+                    f"or notional=₹{qty * trigger:,.2f} (min ₹{self.risk_config.min_notional_inr:,.2f})."
+                ),
+                ref_dt=ref_dt,
+                cost_ver=cost_ver,
+            )
+
+        # Cost-aware gate: target distance >= 3x estimated round-trip cost AND net R:R after costs >= 1.5
+        est_cost_res = calculate_trade_costs(direction, trigger, t1, qty, cost_config=cost_cfg)
+        est_rt_cost = float(est_cost_res["total_friction_inr"])
+        target_dist_inr = abs(t1 - trigger) * qty
+        risk_dist_inr = risk_sh * qty
+        net_reward_inr = target_dist_inr - est_rt_cost
+        net_rr = net_reward_inr / max(0.01, risk_dist_inr)
+        if target_dist_inr < (3.0 * est_rt_cost) or net_rr < 1.5:
+            return self._record_rejected(
+                setup={**setup, "rl_model_version": rl_model_version},
+                signal_id=signal_id,
+                veto_reason=(
+                    f"COST_AWARE_GATE_VETO: target_dist=₹{target_dist_inr:.2f} vs 3x_cost=₹{3.0 * est_rt_cost:.2f} "
+                    f"(est_rt_cost=₹{est_rt_cost:.2f}), net_RR={net_rr:.2f} (min 1.50)."
+                ),
                 ref_dt=ref_dt,
                 cost_ver=cost_ver,
             )
 
         ind = setup.get("supporting_indicators") or {}
-        eff_atr = float(atr_val if atr_val is not None else (ind.get("atr14") or risk_sh * 0.8))
+        eff_atr = float(atr_val if atr_val is not None else (ind.get("atr14") or setup.get("atr") or risk_sh * 0.8))
         ev_var = str(exit_variant or setup.get("exit_variant") or self.risk_config.default_exit_variant)
-        strat_id = str(setup.get("strategy_id") or setup.get("strategy_name") or "UNKNOWN")
+        strat_id = str(setup.get("strategy_id") or setup.get("strategy_name") or setup.get("strategy") or "UNKNOWN")
 
-        # Record linked RL experience row in mode='PAPER'
-        rl_did = f"paper_{sym}_{uuid.uuid4().hex[:10]}"
-        if observation_dict is not None:
-            self.storage.record_rl_decision(
-                {
-                    "decision_id": rl_did,
-                    "timestamp_ist": ref_dt.isoformat(timespec="seconds"),
-                    "data_timestamp": setup.get("data_timestamp"),
-                    "symbol": sym,
-                    "exchange": ex,
-                    "timeframe": tf,
-                    "mode": "PAPER",
-                    "model_version": rl_model_version,
-                    "strategy_context": f"{strat_id} ({direction})",
-                    "market_regime": setup.get("market_regime", "UNVERIFIED"),
-                    "observation": observation_dict,
-                    "selected_action": direction,
-                    "decision_explanation": f"Paper simulation created ({ev_var}).",
-                    "entry_price": trigger,
-                    "stop_loss": sl,
-                    "target_1": t1,
-                    "qty_shares": qty,
-                    "status": "OPEN",
-                }
-            )
-        else:
-            rl_did = ""
+        # Normalize & guarantee canonical 26-D schema_version="2.0.0" observation for every simulated entry
+        from core.rl.experience_adapter import normalize_observation_payload
+
+        raw_obs_in = observation_dict if observation_dict is not None else setup.get("rl_observation")
+        canonical_obs = normalize_observation_payload(
+            raw_obs_in,
+            symbol=sym,
+            exchange=ex,
+            market_regime=str(setup.get("market_regime") or "UNVERIFIED"),
+            session_bucket=str(setup.get("session_bucket") or "MIDDAY"),
+            atr=eff_atr,
+            entry_price=trigger,
+        )
 
         # Reserve cash collateral & create PENDING (or immediate_fill simulated OPEN) position
         notional = round(qty * trigger, 2)
@@ -431,6 +460,76 @@ class PaperTradingEngine:
             status = PaperPositionStatus.OPEN.value
             filled_ist = ref_dt.isoformat(timespec="seconds")
             fill_note = f"SIMULATED_FILL @ ₹{fill_px:.2f} (trigger ₹{trigger:.2f} + slippage/spread/impact)"
+        else:
+            fill_px = None
+            status = PaperPositionStatus.PENDING.value
+            filled_ist = ""
+            fill_note = f"PENDING_TRIGGER @ ₹{trigger:.2f} (requires subsequent bar touch; never assumes guaranteed LTP fill)"
+
+        rl_did = f"paper_{sym}_{uuid.uuid4().hex[:10]}"
+        src_agent = str(setup.get("source_agent") or "shadow_validation")
+        sig_source = str(setup.get("signal_source") or "SHADOW")
+        conf_sig_id = setup.get("confluence_signal_id")
+        reason_sum = str(setup.get("explanation") or setup.get("reasoning_summary") or "")[:500]
+
+        try:
+            pid = self.storage.create_paper_position(
+                {
+                    "account_id": self.account_id,
+                    "signal_id": signal_id,
+                    "exchange": ex,
+                    "symbol": sym,
+                    "timeframe": tf,
+                    "strategy_id": strat_id,
+                    "strategy_version": setup.get("strategy_version", "1.0.0"),
+                    "rl_model_version": rl_model_version,
+                    "session_bucket": setup.get("session_bucket", "MIDDAY"),
+                    "market_regime": setup.get("market_regime", "UNVERIFIED"),
+                    "direction": direction,
+                    "status": status,
+                    "trigger_price": trigger,
+                    "fill_entry_price": fill_px,
+                    "qty_initial": qty,
+                    "qty_remaining": qty,
+                    "initial_sl": sl,
+                    "current_sl": sl,
+                    "target_1": t1,
+                    "target_2": t2,
+                    "atr_at_entry": eff_atr,
+                    "exit_variant": ev_var,
+                    "simulated_fill_assumption": fill_note,
+                    "cost_model_version": cost_ver,
+                    "last_mark_price": trigger,
+                    "data_timestamp": str(setup.get("data_timestamp") or ""),
+                    "opened_ist": ref_dt.isoformat(timespec="seconds"),
+                    "filled_ist": filled_ist,
+                    "rl_decision_id": rl_did,
+                    "notes": fill_note,
+                    "source_agent": src_agent,
+                    "signal_source": sig_source,
+                    "confluence_signal_id": conf_sig_id,
+                    "reasoning_summary": reason_sum,
+                    "experience_recorded": 1,
+                }
+            )
+        except Exception as exc:
+            # Handle DB-level unique constraint enforcement under concurrent multi-worker race cleanly
+            if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
+                existing_after = self.storage.get_paper_positions(
+                    limit=5, statuses=ACTIVE_PAPER_STATUSES, account_id=self.account_id, symbol=sym, exchange=ex,
+                )
+                return {
+                    "accepted": False,
+                    "duplicate": True,
+                    "status": "DUPLICATE_BLOCKED",
+                    "position_id": existing_after[0]["position_id"] if existing_after else "",
+                    "veto_reason": f"DB unique constraint blocked concurrent duplicate {direction} position on {ex}:{sym}.",
+                    "simulated": True,
+                    "order_executed": False,
+                }
+            raise
+
+        if immediate_fill:
             self.storage.update_paper_account(
                 self.account_id,
                 {
@@ -438,44 +537,27 @@ class PaperTradingEngine:
                     "trades_today": int(acct["trades_today"]) + 1,
                 },
             )
-        else:
-            fill_px = None
-            status = PaperPositionStatus.PENDING.value
-            filled_ist = ""
-            fill_note = f"PENDING_TRIGGER @ ₹{trigger:.2f} (requires subsequent bar touch; never assumes guaranteed LTP fill)"
 
-        pid = self.storage.create_paper_position(
+        self.storage.record_rl_decision(
             {
-                "account_id": self.account_id,
-                "signal_id": signal_id,
-                "exchange": ex,
+                "decision_id": rl_did,
+                "timestamp_ist": ref_dt.isoformat(timespec="seconds"),
+                "data_timestamp": setup.get("data_timestamp"),
                 "symbol": sym,
+                "exchange": ex,
                 "timeframe": tf,
-                "strategy_id": strat_id,
-                "strategy_version": setup.get("strategy_version", "1.0.0"),
-                "rl_model_version": rl_model_version,
-                "session_bucket": setup.get("session_bucket", "MIDDAY"),
+                "mode": "PAPER",
+                "model_version": rl_model_version,
+                "strategy_context": f"{strat_id} ({direction}) [{sig_source}]",
                 "market_regime": setup.get("market_regime", "UNVERIFIED"),
-                "direction": direction,
-                "status": status,
-                "trigger_price": trigger,
-                "fill_entry_price": fill_px,
-                "qty_initial": qty,
-                "qty_remaining": qty,
-                "initial_sl": sl,
-                "current_sl": sl,
+                "observation": canonical_obs,
+                "selected_action": direction,
+                "decision_explanation": f"Paper simulation created ({ev_var}, source={src_agent}).",
+                "entry_price": trigger,
+                "stop_loss": sl,
                 "target_1": t1,
-                "target_2": t2,
-                "atr_at_entry": eff_atr,
-                "exit_variant": ev_var,
-                "simulated_fill_assumption": fill_note,
-                "cost_model_version": cost_ver,
-                "last_mark_price": trigger,
-                "data_timestamp": str(setup.get("data_timestamp") or ""),
-                "opened_ist": ref_dt.isoformat(timespec="seconds"),
-                "filled_ist": filled_ist,
-                "rl_decision_id": rl_did,
-                "notes": fill_note,
+                "qty_shares": qty,
+                "status": "OPEN",
             }
         )
         self.storage.add_paper_position_event(
@@ -731,6 +813,33 @@ class PaperTradingEngine:
                     })
                     break
 
+                # Variant C: move SL to breakeven automatically once +1R is cleanly achieved
+                if (
+                    ex_var == ExitVariant.VARIANT_C_ATR_TRAIL.value
+                    and not be_moved
+                    and cur_status in (PaperPositionStatus.OPEN.value, PaperPositionStatus.PARTIALLY_CLOSED.value)
+                ):
+                    init_sl_c = float(pos.get("initial_sl") or sl)
+                    risk_sh_c = max(0.05, (trigger - init_sl_c) if is_long else (init_sl_c - trigger))
+                    one_r_c = (trigger + risk_sh_c) if is_long else max(0.05, trigger - risk_sh_c)
+                    hit_1r_c = (hi >= one_r_c) if is_long else (lo <= one_r_c)
+                    ambiguous_init_sl = (lo <= init_sl_c) if is_long else (hi >= init_sl_c)
+                    if hit_1r_c and not ambiguous_init_sl:
+                        sl = trigger
+                        be_moved = True
+                        self.storage.update_paper_position(
+                            pid,
+                            {"breakeven_moved": 1, "current_sl": sl, "last_mark_price": cls},
+                        )
+                        self.storage.add_paper_position_event({
+                            "position_id": pid,
+                            "event_type": "BREAKEVEN_MOVED",
+                            "event_ist": ts_iso,
+                            "data_timestamp": ts_iso,
+                            "price": sl,
+                            "details": f"Variant C moved stop-loss to breakeven ₹{sl:.2f} at +1R (₹{one_r_c:.2f}).",
+                        })
+
                 # Trailing stop activation (Variant C or after partial breakeven in Variant B)
                 if (ex_var == ExitVariant.VARIANT_C_ATR_TRAIL.value or partial_done) and be_moved:
                     if is_long:
@@ -938,7 +1047,8 @@ class PaperTradingEngine:
 
         self.storage.update_paper_account(self.account_id, acc_updates)
 
-        risk_sh = max(0.05, abs(raw_entry_ref - float(pos["initial_sl"])))
+        entry_ref = float(pos.get("fill_entry_price") or raw_entry_ref)
+        risk_sh = max(0.05, abs(entry_ref - float(pos["initial_sl"])))
         init_risk_inr = risk_sh * int(pos["qty_initial"] or 1)
         realized_r = round(n_tot / max(0.01, init_risk_inr), 4)
 
@@ -948,10 +1058,16 @@ class PaperTradingEngine:
             "slippage_inr": sl_tot,
             "net_pnl_inr": n_tot,
             "realized_r": realized_r,
+            "r_multiple": realized_r,
             "last_mark_price": raw_exit,
             "notes": note,
         }
         if is_final:
+            filled_ts = str(pos.get("filled_ist") or "")
+            is_same_bar = bool(filled_ts and filled_ts == ts_iso)
+            if is_same_bar:
+                from loguru import logger
+                logger.warning(f"[PaperTrading] SAME_BAR_ENTRY_AND_EXIT flagged for {pid} ({pos.get('symbol')} {exit_reason} @ {ts_iso}).")
             pos_updates.update(
                 {
                     "status": PaperPositionStatus.CLOSED.value,
@@ -959,6 +1075,7 @@ class PaperTradingEngine:
                     "unrealized_pnl_inr": 0.0,
                     "closed_ist": ts_iso,
                     "exit_reason": exit_reason,
+                    "same_bar_exit": 1 if is_same_bar else 0,
                 }
             )
             # Finalize linked RL experience for PAPER outcome separately from SHADOW
@@ -986,6 +1103,7 @@ class PaperTradingEngine:
                         mfe_r=max(0.0, realized_r),
                         reward_components=r_obj.to_dict(),
                         final_reward=r_obj.final_reward,
+                        r_multiple=realized_r,
                     )
                 except Exception:
                     pass
@@ -1112,5 +1230,39 @@ class PaperTradingEngine:
             "by_session_bucket": _bucket(lambda r: r.get("session_bucket")),
             "by_market_regime": _bucket(lambda r: r.get("market_regime")),
             "by_rl_model_version": _bucket(lambda r: r.get("rl_model_version")),
-            "equity_curve": self.storage.get_paper_equity_curve(account_id=self.account_id, limit=120),
+            "by_source_agent": _bucket(lambda r: r.get("source_agent") or r.get("signal_source") or "shadow_validation"),
+            "equity_curve": self.storage.get_paper_equity_curve(account_id=self.account_id, limit=250),
         }
+
+    def submit_signal(
+        self,
+        normalized_signal: Dict[str, Any],
+        *,
+        now_dt: Optional[datetime.datetime] = None,
+        is_market_open: Optional[bool] = None,
+        enforce_time_rules: bool = True,
+        immediate_fill: bool = False,
+    ) -> Dict[str, Any]:
+        """Unified paper entry gateway accepting normalized Confluence / Shadow / Multi-Agent signals."""
+        if settings.trading.ALLOW_LIVE_ORDERS:
+            raise RuntimeError("Safety violation: ALLOW_LIVE_ORDERS must remain False.")
+        sig = dict(normalized_signal or {})
+        targets = sig.get("targets") or [sig.get("target_1"), sig.get("target_2") or sig.get("target_1")]
+        setup = {
+            **sig,
+            "targets": targets,
+            "strategy_id": sig.get("selected_strategy_id") or sig.get("strategy") or sig.get("strategy_id") or "CONFLUENCE_CORE",
+            "data_timestamp": sig.get("data_timestamp") or sig.get("signal_timestamp") or "",
+        }
+        return self.submit_simulated_entry(
+            setup,
+            signal_id=str(sig.get("signal_id") or sig.get("id") or sig.get("confluence_signal_id") or ""),
+            rl_model_version=str(sig.get("rl_model_version") or "NONE_UNAPPROVED"),
+            observation_dict=sig.get("rl_observation") or sig.get("observation"),
+            now_dt=now_dt,
+            is_market_open=is_market_open,
+            enforce_time_rules=enforce_time_rules,
+            atr_val=float(sig.get("atr") or 0.0) or None,
+            immediate_fill=immediate_fill,
+            exit_variant=sig.get("exit_variant"),
+        )
