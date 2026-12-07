@@ -78,3 +78,63 @@ def test_a1_r_multiple_computed_migrated_and_rl_experience_synced(tmp_path):
     exp_after = st.get_rl_experiences(limit=5, status="FINALIZED")[0]
     assert pos_after["r_multiple"] != 0.0
     assert exp_after["r_multiple"] == pos_after["r_multiple"]
+
+
+def test_a2_max_position_pct_and_same_bar_multi_signal_exposure(tmp_path):
+    st = AssistantStorage(db_path=str(tmp_path / "a2.db"))
+    engine = PaperTradingEngine(
+        storage=st,
+        risk_config=PaperRiskConfig(
+            initial_capital_inr=100_000.0,
+            risk_per_trade_pct=1.0,
+            max_position_pct=25.0,
+            max_open_positions=3,
+        ),
+        cost_config=IndiaEquityCostConfig(exchange="NSE", segment_mode="INTRADAY"),
+    )
+    t0 = datetime.datetime(2026, 12, 1, 9, 30, tzinfo=IST)
+    # Two same-bar signals at 09:30 with tight SL (would exceed 25% without MAX_POSITION_PCT)
+    r1 = engine.submit_simulated_entry(
+        setup={
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "timeframe": "5m",
+            "strategy_id": "ORB_MOMENTUM",
+            "direction": "LONG",
+            "entry_price": 1000.0,
+            "stop_loss": 995.0,
+            "targets": [1015.0, 1020.0],
+            "data_timestamp": t0.isoformat(timespec="seconds"),
+        },
+        signal_id="sig_a2_1",
+        now_dt=t0,
+        is_market_open=True,
+        enforce_time_rules=True,
+        immediate_fill=True,
+    )
+    r2 = engine.submit_simulated_entry(
+        setup={
+            "symbol": "TCS",
+            "exchange": "NSE",
+            "timeframe": "5m",
+            "strategy_id": "ORB_MOMENTUM",
+            "direction": "LONG",
+            "entry_price": 500.0,
+            "stop_loss": 497.0,
+            "targets": [510.0, 515.0],
+            "data_timestamp": t0.isoformat(timespec="seconds"),
+        },
+        signal_id="sig_a2_2",
+        now_dt=t0,
+        is_market_open=True,
+        enforce_time_rules=True,
+        immediate_fill=True,
+    )
+    assert r1["accepted"] is True and r2["accepted"] is True
+    assert r1["qty"] * 1000.0 <= 25_000.0
+    assert r2["qty"] * 500.0 <= 25_000.0
+    acct = engine.get_account_summary(now_dt=t0)
+    total_exp = (r1["qty"] * 1000.0) + (r2["qty"] * 500.0)
+    assert total_exp <= 50_000.0
+    assert float(acct["cash_available_inr"]) >= 50_000.0
+

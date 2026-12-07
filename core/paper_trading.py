@@ -50,6 +50,7 @@ class PaperRiskConfig:
     daily_loss_cap_pct: float = 2.5
     max_trades_per_day: int = 3
     max_open_positions: int = 3
+    max_position_pct: float = 25.0
     max_aggregate_exposure_pct: float = 100.0
     cooldown_losses_limit: int = 3
     leverage_x: float = 1.0
@@ -88,6 +89,8 @@ class PaperTradingEngine:
             risk_per_trade_pct=settings.backtest.RISK_PER_TRADE_PCT,
             daily_loss_cap_pct=settings.trading.DAILY_LOSS_CAP_PCT,
             max_trades_per_day=settings.trading.MAX_TRADES_PER_DAY,
+            max_open_positions=settings.trading.MAX_CONCURRENT_POSITIONS,
+            max_position_pct=settings.trading.MAX_POSITION_PCT,
         )
         self.base_cost_config = (cost_config or IndiaEquityCostConfig()).normalized()
         self.reward_config = reward_config or RewardConfig()
@@ -369,19 +372,22 @@ class PaperTradingEngine:
                 cost_ver=cost_ver,
             )
 
-        # Conservative position sizing: min(1% risk budget / risk_per_share, free cash / trigger, remaining exposure / trigger)
+        # Conservative position sizing: min(1% risk budget / risk_per_share, MAX_POSITION_PCT of capital / trigger, free cash / trigger, remaining exposure / trigger)
         risk_sh = max(0.05, abs(trigger - sl))
         eq_now = float(acct["equity_inr"])
+        init_cap = float(acct["initial_capital_inr"])
         free_cash = float(acct["cash_available_inr"])
         max_total_exp = eq_now * req_lev * (self.risk_config.max_aggregate_exposure_pct / 100.0)
-        rem_exp_budget = max(0.0, max_total_exp - active_exp)
+        rem_exp_budget = max(0.0, min(free_cash, max_total_exp - active_exp))
+        max_pos_notional = init_cap * (float(self.risk_config.max_position_pct) / 100.0)
         size_frac = float(setup.get("initial_size_fraction") or 1.0)
         risk_budget = eq_now * (self.risk_config.risk_per_trade_pct / 100.0)
 
         qty_risk = int(risk_budget // risk_sh)
+        qty_pos_cap = int(max_pos_notional // trigger)
         qty_cash = int((free_cash * req_lev) // trigger)
         qty_exp = int(rem_exp_budget // trigger)
-        qty_full = min(qty_risk, qty_cash, qty_exp)
+        qty_full = min(qty_risk, qty_pos_cap, qty_cash, qty_exp)
         qty = max(1, int(qty_full * size_frac)) if qty_full >= 1 else 0
         if qty < 1:
             return self._record_rejected(
