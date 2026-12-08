@@ -59,9 +59,24 @@ async def lifespan(app: FastAPI):
     if settings.worker.ENABLE_EMBEDDED_WORKERS:
         ORCH.start_background_loops(force_embedded=True)
     else:
-        # API-only Render deployments have no market worker attached. Start a
-        # small scanner/trending warmup so the homepage is not permanently empty.
+        # API-only deployments have no embedded market worker attached. Start
+        # scanner warmup and hydrate default symbol analysis in the background.
         ORCH.start_market_data_refresh_loop()
+        import threading
+
+        def _hydrate_default_analysis():
+            try:
+                if not ORCH.latest_analysis:
+                    ORCH.analyze_symbol(
+                        ORCH.active_symbol or "RELIANCE",
+                        timeframe=ORCH.active_timeframe or "5m",
+                        enforce_time_rules=True,
+                        prefer_cache=True,
+                    )
+            except Exception:
+                pass
+
+        threading.Thread(target=_hydrate_default_analysis, daemon=True, name="api-analysis-warmup").start()
     yield
     ORCH.stop_market_data_refresh_loop()
     ORCH.running = False
