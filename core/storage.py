@@ -613,7 +613,7 @@ class AssistantStorage:
             ):
                 self.conn.execute(idx_sql)
             # Clean pre-Work-02 mixed-timeframe backtest rows that poison live scoreboards
-            self.conn.execute("DELETE FROM strategy_stats WHERE timeframe_desc LIKE '%Hybrid 1h+5m%'")
+            self.conn.execute("DELETE FROM strategy_stats WHERE timeframe_desc LIKE ?", ("%Hybrid 1h+5m%",))
             self.conn.commit()
         self.migrate_recalculate_r_multiple()
 
@@ -2545,7 +2545,8 @@ class AssistantStorage:
         """Remove pre-Work-02 mixed-timeframe ('Hybrid 1h+5m') rows from strategy_stats."""
         with self.lock:
             cur = self.conn.execute(
-                "DELETE FROM strategy_stats WHERE timeframe_desc LIKE '%Hybrid 1h+5m%'"
+                "DELETE FROM strategy_stats WHERE timeframe_desc LIKE ?",
+                ("%Hybrid 1h+5m%",),
             )
             self.conn.commit()
             return int(cur.rowcount or 0)
