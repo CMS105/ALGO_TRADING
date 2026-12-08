@@ -3098,8 +3098,12 @@ class MultiAgentOrchestrator:
             nse_pool = [self.active_symbol] + [str(w.get("symbol")) for w in wl if w.get("symbol") and str(w.get("exchange", "NSE")).upper() == "NSE"]
             with self.lock:
                 nse_pool.extend([str(s.get("symbol")) for s in self.scanner_stocks[:10] if s.get("symbol")])
+            def _sym_str(item: Any) -> str:
+                raw = item.get("symbol") if isinstance(item, dict) else item
+                return str(raw or "").strip().upper()
+
             nse_pool.extend(list(CASH_UNIVERSE[:nse_cap]))
-            exchange_targets["NSE"] = list(dict.fromkeys([s.upper() for s in nse_pool if s]))[:nse_cap]
+            exchange_targets["NSE"] = list(dict.fromkeys([sym for s in nse_pool if (sym := _sym_str(s))]))[:nse_cap]
 
             bse_cap = max(0, settings.worker.VALIDATION_BSE_MAX_SYMBOLS)
             if bse_cap > 0 and str(exchange or "NSE").upper() == "NSE":
