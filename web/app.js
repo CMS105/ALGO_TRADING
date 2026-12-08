@@ -29,8 +29,12 @@ function ensurePaperRlDotStyles() {
 
 async function updatePaperRlDot() {
   ensurePaperRlDotStyles();
-  const dot = document.getElementById("dx-paper-rl-dot");
-  if (!dot) return;
+  const dots = [
+    document.getElementById("dx-paper-rl-dot"),
+    document.getElementById("dx-hdr-rl-dot"),
+  ].filter(Boolean);
+  const chip = document.getElementById("hdr-rl-chip");
+  if (!dots.length) return;
   try {
     const r = await fetch("/healthz", { cache: "no-store" });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -42,21 +46,28 @@ async function updatePaperRlDot() {
     const allReady = dbOk && workerOk && schedOk && rlOk;
     const isOpen = String(h?.market_status?.status || "").toUpperCase() === "OPEN";
     const rlTraining = Boolean(h?.rl_worker?.meta?.training_active);
-    dot.classList.remove("is-green-blink", "is-yellow", "is-red");
+    let cls = "is-yellow";
+    let title = "All services ready — waiting for market to open";
     if (!allReady) {
-      dot.classList.add("is-red");
-      dot.title = "RL / Paper Trading error or service offline";
+      cls = "is-red";
+      title = "RL / Paper Trading error or service offline";
     } else if (isOpen || rlTraining) {
-      dot.classList.add("is-green-blink");
-      dot.title = rlTraining ? "RL training active" : "RL & Paper Trading running live";
-    } else {
-      dot.classList.add("is-yellow");
-      dot.title = "All services ready — waiting for market to open";
+      cls = "is-green-blink";
+      title = rlTraining ? "RL training active" : "RL & Paper Trading running live";
     }
+    dots.forEach((dot) => {
+      dot.classList.remove("is-green-blink", "is-yellow", "is-red");
+      dot.classList.add(cls);
+      dot.title = title;
+    });
+    if (chip) chip.title = title;
   } catch (err) {
-    dot.classList.remove("is-green-blink", "is-yellow", "is-red");
-    dot.classList.add("is-red");
-    dot.title = "RL / Paper Trading health check failed";
+    dots.forEach((dot) => {
+      dot.classList.remove("is-green-blink", "is-yellow", "is-red");
+      dot.classList.add("is-red");
+      dot.title = "RL / Paper Trading health check failed";
+    });
+    if (chip) chip.title = "RL / Paper Trading health check failed";
   }
 }
 
@@ -86,7 +97,7 @@ function renderNavMenus(router) {
 
   // Optional desktop compact rail (>=1200px) mirrors key quick routes
   const railLinks = document.getElementById("dx-rail-links");
-  const pinnedIds = ["home", "signals", "pro-chart", "smc-chart", "technical", "planner", "scanner", "risk-desk", "news", "assistant", "backtest", "journal", "alerts", "settings"];
+  const pinnedIds = ["home", "signals", "pro-chart", "smc-chart", "technical", "planner", "scanner", "risk-desk", "news", "assistant", "paper-trading", "backtest", "journal", "alerts", "settings"];
   const byId = Object.fromEntries(NAV_GROUPS.flatMap((g) => g.items).map((x) => [x.id, x]));
   if (railLinks) {
     railLinks.innerHTML = pinnedIds.map((id) => {
