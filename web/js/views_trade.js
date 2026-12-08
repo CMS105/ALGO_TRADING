@@ -304,7 +304,7 @@ export function mountHome(mountEl, store, router) {
       btn.disabled = true;
       btn.textContent = "Analyzing...";
       try {
-        const res = await apiPost("/api/assistant/send-best-pick-telegram", {});
+        const res = await store.post("/api/assistant/send-best-pick-telegram", {});
         const p = res?.pick || {};
         showToast(`Sent 09:15 pick to Telegram: ${p.direction || "BUY"} ${p.symbol || ""}`, "pos");
       } catch (err) {
