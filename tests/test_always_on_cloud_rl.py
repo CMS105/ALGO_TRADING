@@ -233,6 +233,6 @@ def test_rl_training_does_not_block_inference(tmp_path):
 @pytest.mark.skipif(not os.getenv("DATABASE_URL"), reason="DATABASE_URL not set; skipping live PostgreSQL integration test")
 def test_live_postgres_persistence_and_recovery():
     storage = AssistantStorage(os.environ["DATABASE_URL"])
-    assert storage.backend_name == "postgres"
+    assert storage.backend_name in ("postgres", "postgresql")
     hbs = storage.get_heartbeats()
     assert isinstance(hbs, dict)

@@ -38,6 +38,7 @@ def _translate_sql_to_postgres(sql: str) -> str:
     if re.search(r"INSERT\s+OR\s+REPLACE\s+INTO", sql, flags=re.IGNORECASE):
         raise ValueError("Unsupported SQLite 'INSERT OR REPLACE' syntax for PostgreSQL; use explicit ON CONFLICT DO UPDATE.")
     out = sql.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+    out = re.sub(r"\bBLOB\b", "BYTEA", out)
     # Convert INSERT OR IGNORE INTO tbl(...) VALUES (...) -> INSERT INTO tbl(...) VALUES (...) ON CONFLICT DO NOTHING
     if re.search(r"INSERT\s+OR\s+IGNORE\s+INTO", out, flags=re.IGNORECASE):
         out = re.sub(r"INSERT\s+OR\s+IGNORE\s+INTO", "INSERT INTO", out, flags=re.IGNORECASE)
