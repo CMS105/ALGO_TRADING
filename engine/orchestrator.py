@@ -2232,8 +2232,15 @@ class MultiAgentOrchestrator:
                 detailed=False,
             )
 
-        # Exit / Sold Intent
-        is_sold = bool(re.search(r"\b(?:i(?:'?ve|\s+have)?\s+sold|sold|exited|closed|squared\s+off|/sold|/exit)\b", low))
+        # Short-entry intent (must be checked before Exit/Sold so "sold fresh <SYM>" opens a SHORT)
+        is_short_entry = bool(
+            re.search(r"\b(?:i(?:'?ve|\s+have)?\s+shorted|shorted|sold\s+fresh|/short)\b", low)
+        ) and not re.search(r"\b(?:should|can|could|shall|which|what|if|when|good\s+to)\b", low)
+
+        # Exit / Sold / Covered Intent
+        is_sold = (not is_short_entry) and bool(
+            re.search(r"\b(?:i(?:'?ve|\s+have)?\s+(?:sold|covered)|sold|covered|bought\s+back|exited|closed|squared\s+off|/sold|/cover|/exit)\b", low)
+        )
         if is_sold and not re.search(r"\b(?:should|can|if|when|why)\b", low):
             if "all" in re.findall(r"[a-z]+", low):
                 closed = self.storage.close_user_position(None)
@@ -2248,22 +2255,27 @@ class MultiAgentOrchestrator:
                 if closed:
                     return f"Exited & stopped live monitoring for {sym}."
                 return f"{sym} was not in your active monitored holdings."
-            return "Please specify which stock you sold (example: 'Sold TATASTEEL' or 'Sold all')."
+            return "Please specify which stock you exited (example: 'Sold TATASTEEL', 'Covered TATASTEEL', or 'Sold all')."
 
-        # Bought / Holding Intent (never hijack "should i buy / which stock to buy")
-        is_bought = bool(
-            re.search(r"\b(?:i(?:'?ve|\s+have)?\s+bought|bought|buyed|purchased|entered|holding|took\s+(?:a\s+)?(?:trade|buy|position)|/bought)\b", low)
-        ) and not re.search(r"\b(?:should|can|could|shall|which|what|if|when|good\s+to)\b", low)
+        # Bought / Shorted / Holding Intent (never hijack "should i buy / which stock to buy")
+        is_bought = is_short_entry or (
+            bool(
+                re.search(r"\b(?:i(?:'?ve|\s+have)?\s+bought|bought|buyed|purchased|entered|holding|took\s+(?:a\s+)?(?:trade|buy|short|position)|/bought)\b", low)
+            )
+            and not re.search(r"\b(?:should|can|could|shall|which|what|if|when|good\s+to)\b", low)
+        )
         if is_bought:
             reg = self.register_user_position_from_text(raw)
             if not reg.get("ok"):
                 return reg.get("error", "Could not start position tracking.")
             p = reg["position"]
+            exit_action = "COVER / EXIT SHORT ASAP" if p["side"] == "SELL" else "SELL ASAP"
+            close_hint = f"Reply 'Covered {p['symbol']}' when you exit." if p["side"] == "SELL" else f"Reply 'Sold {p['symbol']}' when you exit."
             lines = [
                 f"LIVE MONITORING ACTIVE: {p['side']} {p['symbol']} @ ₹{p['buy_price']:.2f}",
                 f"Target: ₹{p['target_1']:.2f} (T2 ₹{p['target_2']:.2f}) | SL: ₹{p['stop_loss']:.2f} | Exit: 15:10 IST",
-                "All agents active (Technical 5m/15m, MA 20/200, SMC, Pattern, AI/ML, News, Risk). I will alert SELL ASAP immediately if anything turns wrong.",
-                f"Reply 'Sold {p['symbol']}' when you exit.",
+                f"All agents active (Technical 5m/15m, MA 20/200, SMC, Pattern, AI/ML, News, Risk). I will alert {exit_action} immediately if anything turns wrong.",
+                close_hint,
             ]
             if reg.get("immediate_warnings"):
                 lines.append("")
