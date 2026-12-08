@@ -13,6 +13,56 @@ import { initBg3D } from "/js/bg3d.js";
 
 initBg3D("dx-bg3d");
 
+function ensurePaperRlDotStyles() {
+  if (document.getElementById("dx-paper-rl-dot-css")) return;
+  const st = document.createElement("style");
+  st.id = "dx-paper-rl-dot-css";
+  st.textContent = `
+    .dx-status-dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:auto; flex-shrink:0; }
+    .dx-status-dot.is-green-blink { background:#22c55e; box-shadow:0 0 8px #22c55e; animation:dx-dot-blink 1.2s ease-in-out infinite; }
+    .dx-status-dot.is-yellow { background:#eab308; box-shadow:0 0 6px rgba(234,179,8,0.65); }
+    .dx-status-dot.is-red { background:#ef4444; box-shadow:0 0 8px rgba(239,68,68,0.75); }
+    @keyframes dx-dot-blink { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:0.3; transform:scale(0.85); } }
+  `;
+  document.head.appendChild(st);
+}
+
+async function updatePaperRlDot() {
+  ensurePaperRlDotStyles();
+  const dot = document.getElementById("dx-paper-rl-dot");
+  if (!dot) return;
+  try {
+    const r = await fetch("/healthz", { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const h = await r.json();
+    const dbOk = Boolean(h?.database?.ok);
+    const workerOk = Boolean(h?.worker?.operational);
+    const schedOk = Boolean(h?.scheduler?.operational);
+    const rlOk = Boolean(h?.rl_worker?.operational);
+    const allReady = dbOk && workerOk && schedOk && rlOk;
+    const isOpen = String(h?.market_status?.status || "").toUpperCase() === "OPEN";
+    const rlTraining = Boolean(h?.rl_worker?.meta?.training_active);
+    dot.classList.remove("is-green-blink", "is-yellow", "is-red");
+    if (!allReady) {
+      dot.classList.add("is-red");
+      dot.title = "RL / Paper Trading error or service offline";
+    } else if (isOpen || rlTraining) {
+      dot.classList.add("is-green-blink");
+      dot.title = rlTraining ? "RL training active" : "RL & Paper Trading running live";
+    } else {
+      dot.classList.add("is-yellow");
+      dot.title = "All services ready — waiting for market to open";
+    }
+  } catch (err) {
+    dot.classList.remove("is-green-blink", "is-yellow", "is-red");
+    dot.classList.add("is-red");
+    dot.title = "RL / Paper Trading health check failed";
+  }
+}
+
+updatePaperRlDot();
+setInterval(updatePaperRlDot, 30000);
+
 function renderNavMenus(router) {
   const navEl = document.getElementById("dx-drawer-nav");
   if (navEl) {
@@ -22,7 +72,7 @@ function renderNavMenus(router) {
         ${grp.items.map((it) => `
           <a href="${esc(it.path)}" class="dx-nav-item" data-route-id="${esc(it.id)}">
             <span class="dx-nav-ico" aria-hidden="true">${it.icon}</span>
-            <span class="dx-nav-lbl">${esc(it.label)}</span>
+            <span class="dx-nav-lbl">${esc(it.label)}</span>${it.id === "paper-trading" ? '<span id="dx-paper-rl-dot" class="dx-status-dot is-yellow" title="Checking RL & Paper Trading status..."></span>' : ""}
           </a>`).join("")}
       </div>`).join("");
 
