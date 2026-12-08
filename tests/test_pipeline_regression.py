@@ -86,3 +86,19 @@ def test_missing_data_returns_empty_candles_and_no_signal(tmp_path, monkeypatch)
     assert res["candles"] == []
     assert not res["decision"].get("signal_active")
     assert res["error"] is not None
+
+
+def test_run_live_validation_cycle_handles_dict_cash_universe(tmp_path, monkeypatch):
+    orch = MultiAgentOrchestrator(storage=AssistantStorage(str(tmp_path / "cycle.db")))
+    monkeypatch.setattr(
+        orch.market_adapter,
+        "get_ohlcv_with_meta",
+        lambda *args, **kwargs: {
+            "df": _make_ohlcv_df(60),
+            "quality": {"provider": "yfinance", "freshness": FreshnessStatus.STALE.value},
+            "provider": "yfinance",
+        },
+    )
+    res = orch.run_live_validation_cycle(symbols=None, timeframe="5m", enforce_time_rules=True)
+    assert isinstance(res, dict)
+    assert res.get("symbols_checked")
