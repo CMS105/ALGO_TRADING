@@ -328,6 +328,29 @@ class YFinanceMarketAdapter(MarketDataAdapter):
             allow_stale_cache=allow_stale_cache,
         )["df"]
 
+    def get_historical_data_with_meta(
+        self,
+        symbol: str,
+        interval: str = "5m",
+        period: str = "5d",
+        exchange: Optional[str] = None,
+        allow_stale_cache: bool = False,
+        is_market_open: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Compatibility alias for get_ohlcv_with_meta returning df, quality, and provider."""
+        res = self.get_ohlcv_with_meta(
+            symbol=symbol,
+            interval=interval,
+            period=period,
+            exchange=exchange,
+            allow_stale_cache=allow_stale_cache,
+            is_market_open=is_market_open,
+        )
+        if isinstance(res, dict) and "provider" not in res:
+            res = dict(res)
+            res["provider"] = str((res.get("quality") or {}).get("provider") or "yfinance")
+        return res
+
     def _call_get_ohlcv_compat(
         self,
         symbol: str,

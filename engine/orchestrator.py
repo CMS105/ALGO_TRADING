@@ -1184,31 +1184,13 @@ class MultiAgentOrchestrator:
                     "swings": [],
                 }
 
-            if strict_freshness and chart_meta.get("freshness") == FreshnessStatus.STALE.value:
-                msg = (
-                    f"Blocked strategy evaluation for {ex}:{sym} ({tf}): data is STALE "
-                    f"({chart_meta.get('age_seconds')}s old; last bar {chart_meta.get('source_timestamp')})."
+            read_only_stale = bool(strict_freshness and chart_meta.get("freshness") == FreshnessStatus.STALE.value)
+            stale_read_only_msg = ""
+            if read_only_stale:
+                stale_read_only_msg = (
+                    f"READ-ONLY HISTORICAL SESSION for {ex}:{sym} ({tf}): data is STALE/DELAYED "
+                    f"({chart_meta.get('age_seconds')}s old; last bar {chart_meta.get('source_timestamp')}) — new trade entries disabled."
                 )
-                for ag in ("risk_agent", "confluence_agent"):
-                    self._set_agent_state(ag, "IDLE", confidence=0, summary=msg, error=None)
-                return {
-                    "symbol": sym,
-                    "exchange": ex,
-                    "timeframe": tf,
-                    "updated_ist": now_ist_str(),
-                    "data_quality": chart_meta,
-                    "error": msg,
-                    "decision": {"signal_active": False, "veto_reasons": ["STALE_MARKET_DATA"]},
-                    "confidence": 0,
-                    "summary": msg,
-                    "reasons": [msg],
-                    "candles": [],
-                    "indicators": {},
-                    "series": {},
-                    "smc_zones": [],
-                    "patterns": [],
-                    "swings": [],
-                }
 
             self.adapters_health["yfinance"] = {
                 "status": "OK",
@@ -1234,20 +1216,34 @@ class MultiAgentOrchestrator:
                     sb_map[sid_k] = merged
             daily = self._compute_real_daily_risk()
 
-            conf_res = self.confluence_agent.evaluate(
-                symbol=sym,
-                df_5m=df_5m if not df_5m.empty else chart_df,
-                df_15m=df_15m if not df_15m.empty else chart_df,
-                trades_today=daily["trades_today"],
-                daily_pnl_inr=daily["daily_realized_pnl_inr"],
-                disabled_strategies=disabled,
-                enforce_time_rules=enforce_time_rules,
-                exchange=ex,
-                timeframe=tf,
-                provider=chart_meta.get("provider", "yfinance"),
-                is_market_open=cal_open,
-                scoreboard_by_strategy=sb_map,
-            )
+            if read_only_stale:
+                from types import SimpleNamespace
+                conf_res = SimpleNamespace(
+                    data={
+                        "signal_active": False,
+                        "trade_decision": "NO_TRADE",
+                        "veto_reasons": ["STALE_MARKET_DATA", "READ_ONLY_HISTORICAL"],
+                        "agent_scores": {},
+                    },
+                    confidence=0,
+                    summary=stale_read_only_msg,
+                    reasons=[stale_read_only_msg],
+                )
+            else:
+                conf_res = self.confluence_agent.evaluate(
+                    symbol=sym,
+                    df_5m=df_5m if not df_5m.empty else chart_df,
+                    df_15m=df_15m if not df_15m.empty else chart_df,
+                    trades_today=daily["trades_today"],
+                    daily_pnl_inr=daily["daily_realized_pnl_inr"],
+                    disabled_strategies=disabled,
+                    enforce_time_rules=enforce_time_rules,
+                    exchange=ex,
+                    timeframe=tf,
+                    provider=chart_meta.get("provider", "yfinance"),
+                    is_market_open=cal_open,
+                    scoreboard_by_strategy=sb_map,
+                )
 
             candles_out = []
             ind_series: Dict[str, Any] = {}
@@ -1336,7 +1332,7 @@ class MultiAgentOrchestrator:
                             dedup_key=note_evt.get("dedup_key"),
                         )
                     sel_setup = validation_res.get("selected_setup")
-                    if sel_setup and validation_res.get("decision") in ("LONG", "SHORT") and not validation_res.get("duplicate_skipped"):
+                    if (not read_only_stale) and sel_setup and validation_res.get("decision") in ("LONG", "SHORT") and not validation_res.get("duplicate_skipped"):
                         p_res = self.paper_engine.submit_simulated_entry(
                             {**sel_setup, "source_agent": "shadow_validation", "signal_source": "SHADOW"},
                             signal_id=validation_res.get("signal_id") or "",
@@ -1366,6 +1362,13 @@ class MultiAgentOrchestrator:
                     logger.warning(f"Live shadow/paper evaluation skipped for {ex}:{sym}: {exc}")
                     rl_shadow_res["explanation"] = f"RL shadow skipped: {exc}"
 
+            if read_only_stale:
+                d = dict(d or {})
+                d["signal_active"] = False
+                d["trade_decision"] = "NO_TRADE"
+                d["veto_reasons"] = list(dict.fromkeys([*(d.get("veto_reasons") or []), "STALE_MARKET_DATA", "READ_ONLY_HISTORICAL"]))
+                for k in ("entry", "stop_loss", "target_1", "target_2"):
+                    d[k] = None
             scores = d.get("agent_scores", {})
             self._set_agent_state("technical_agent", "IDLE", confidence=scores.get("technical", 50), summary=f"{sym} VWAP ₹{tf_metrics.get('vwap', 0)} · RSI {tf_metrics.get('rsi', 0)}")
             self._set_agent_state("pattern_agent", "IDLE", confidence=pat_chart.confidence, summary=pat_chart.summary)
@@ -1445,11 +1448,11 @@ class MultiAgentOrchestrator:
                 "timeframe": tf,
                 "updated_ist": now_ist_str(),
                 "data_quality": chart_meta,
-                "error": None,
+                "error": stale_read_only_msg if read_only_stale else None,
                 "decision": d,
-                "confidence": conf_res.confidence,
-                "summary": conf_res.summary,
-                "reasons": conf_res.reasons + aiml_res.reasons[:1],
+                "confidence": 0 if read_only_stale else conf_res.confidence,
+                "summary": stale_read_only_msg if read_only_stale else conf_res.summary,
+                "reasons": ([stale_read_only_msg] + conf_res.reasons + aiml_res.reasons[:1]) if read_only_stale else (conf_res.reasons + aiml_res.reasons[:1]),
                 "aiml": aiml_res.data,
                 "rl_shadow": rl_shadow_res,
                 "validation": validation_res,
