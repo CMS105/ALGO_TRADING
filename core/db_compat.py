@@ -174,7 +174,11 @@ class DBConnectionCompat:
 
         for attempt in (0, 1):
             try:
-                cur = self.conn.execute(run_sql, tuple(params))
+                if params:
+                    safe_sql = re.sub(r"%(?![sbt%])", "%%", run_sql)
+                    cur = self.conn.execute(safe_sql, tuple(params))
+                else:
+                    cur = self.conn.execute(run_sql)
                 wrapped = _CompatCursor(cur, is_pg=True)
                 if want_returning_id:
                     row = cur.fetchone()
