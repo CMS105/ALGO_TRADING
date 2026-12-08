@@ -158,6 +158,7 @@ export function mountHome(mountEl, store, router) {
           <p class="dx-sub">Curated non-penny NSE setups (&ge; ₹90) — vetted across volume, chart structure &amp; live news.</p>
         </div>
         <div class="dx-head-meta">
+          <button type="button" class="dx-btn-gold dx-btn-sm" id="home-send-tg-pick">Send 09:15 Best Pick to Telegram</button>
           <span class="dx-muted-sm">${esc(fresh.shortText)}</span>
           <button type="button" class="dx-btn-outline dx-btn-sm" id="home-refresh-btn">↻ Refresh</button>
         </div>
@@ -297,6 +298,22 @@ export function mountHome(mountEl, store, router) {
         </section>
       </div>
     `;
+
+    mountEl.querySelector("#home-send-tg-pick")?.addEventListener("click", async (event) => {
+      const btn = event.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Analyzing...";
+      try {
+        const res = await apiPost("/api/assistant/send-best-pick-telegram", {});
+        const p = res?.pick || {};
+        showToast(`Sent 09:15 pick to Telegram: ${p.direction || "BUY"} ${p.symbol || ""}`, "pos");
+      } catch (err) {
+        showToast(`Telegram pick error: ${err.message}`, "neg");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Send 09:15 Best Pick to Telegram";
+      }
+    });
 
     mountEl.querySelector("#home-refresh-btn")?.addEventListener("click", async (event) => {
       const button = event.currentTarget;

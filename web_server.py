@@ -548,6 +548,44 @@ def assistant_daily_picks(
     }
 
 
+@app.post("/api/assistant/send-best-pick-telegram")
+def assistant_send_best_pick_telegram():
+    """Select the single highest-conviction LONG or SHORT stock across agents and send it to Telegram."""
+    picks = ORCH.get_daily_affordable_picks()
+    if not picks:
+        raise HTTPException(status_code=404, detail="No eligible NSE stock picks available right now.")
+    best = picks[0]
+    sym = str(best.get("symbol") or "RELIANCE")
+    raw_dir = str(best.get("direction") or "BUY").upper()
+    side = "LONG (BUY)" if raw_dir in ("BUY", "LONG") else "SHORT (SELL)"
+    entry = float(best.get("entry") or best.get("ltp") or 0.0)
+    sl = float(best.get("sl") or best.get("stop_loss") or 0.0)
+    t1 = float(best.get("t1") or best.get("target_1") or 0.0)
+    t2 = float(best.get("t2") or best.get("target_2") or 0.0)
+    rr = best.get("rr") or best.get("risk_reward") or "-"
+    conf = best.get("confidence") or "-"
+    setup = best.get("setup") or "MULTI_AGENT"
+    msg = (
+        f"DHANVIX 09:15 BEST PICK (1 STOCK)\n"
+        f"Symbol: {sym} (NSE)\n"
+        f"Action: {side}\n"
+        f"Entry: ₹{entry:.2f} | SL: ₹{sl:.2f}\n"
+        f"Target 1: ₹{t1:.2f} | Target 2: ₹{t2:.2f}\n"
+        f"R:R: {rr} | Confidence: {conf}% | Setup: {setup}\n\n"
+        f"Reply 'I bought {sym}' or 'I shorted {sym}' after entering for live monitoring.\n"
+        f"(DECISION_SUPPORT / PAPER — no auto-order)"
+    )
+    outcomes = ORCH.alerts.broadcast(
+        msg,
+        symbol=sym,
+        channels=["TELEGRAM"],
+        title=f"DHANVIX 09:15 Best Pick: {sym}",
+        category="DAILY_PICK",
+        allow_duplicate=True,
+    )
+    return {"ok": True, "pick": best, "outcomes": outcomes}
+
+
 @app.post("/api/assistant/push-daily")
 def assistant_push_daily(
     capital: float = Query(settings.trading.ASSISTANT_DEFAULT_CAPITAL_INR, gt=0),
