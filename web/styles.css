@@ -827,18 +827,23 @@ html[data-mode="pro"] .dx-info-btn { display: none; }
   box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.55), 0 12px 30px rgba(227, 139, 24, 0.35);
 }
 
-/* Glassy iPhone Bento Cards + Shiny Specular Pills */
-.dx-card {
+/* Glassy Apple Liquid Glass Bento Cards, KPIs, Tables & Specular Pills across all tabs */
+.dx-card, .dx-kpi, .dx-stat-card, .dx-table-wrap, .dx-banner, .dx-panel {
   background: var(--glass-card-bg);
-  -webkit-backdrop-filter: saturate(175%) blur(20px);
-  backdrop-filter: saturate(175%) blur(20px);
+  -webkit-backdrop-filter: saturate(185%) blur(22px);
+  backdrop-filter: saturate(185%) blur(22px);
   border: 1px solid var(--glass-border);
   border-radius: 20px;
-  box-shadow: var(--glass-highlight), var(--shadow-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), var(--glass-highlight), var(--shadow-card);
   transition: transform var(--tr-fast), border-color var(--tr-fast);
 }
-.dx-card:hover {
-  border-color: rgba(252, 227, 142, 0.32);
+.dx-card:hover, .dx-kpi:hover {
+  border-color: rgba(252, 227, 142, 0.34);
+}
+.dx-tab {
+  -webkit-backdrop-filter: saturate(170%) blur(16px);
+  backdrop-filter: saturate(170%) blur(16px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 .dx-btn-gold, .dx-btn-outline, .dx-pill, .dx-badge, .dx-mode-badge {
   border-radius: 9999px;
