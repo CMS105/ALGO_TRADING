@@ -393,9 +393,173 @@ function boot() {
     tickClock();
     updateChromeFromStore();
   });
-  store.init();
-  router.start();
-  maybeShowOnboarding(store);
+
+  function ensureAuthGateStyles() {
+    if (document.getElementById("dx-auth-gate-css")) return;
+    const st = document.createElement("style");
+    st.id = "dx-auth-gate-css";
+    st.textContent = `
+      .dx-auth-gate { position:fixed; inset:0; z-index:9999; background:rgba(8,10,15,0.94); backdrop-filter:blur(10px); display:flex; align-items:center; justify-content:center; padding:20px; }
+      .dx-auth-gate.hidden { display:none !important; }
+      .dx-auth-card { width:100%; max-width:400px; background:#111520; border:1px solid rgba(212,175,55,0.35); border-radius:16px; padding:28px 24px; box-shadow:0 24px 60px rgba(0,0,0,0.65); color:#f1f5f9; }
+      .dx-auth-title { font-size:1.25rem; font-weight:700; margin:0 0 6px; color:#f8fafc; }
+      .dx-auth-sub { font-size:0.85rem; color:#94a3b8; margin:0 0 18px; }
+      .dx-auth-field { display:flex; flex-direction:column; gap:6px; margin-bottom:14px; }
+      .dx-auth-field label { font-size:0.78rem; color:#cbd5e1; font-weight:600; }
+      .dx-auth-field input { background:#0b0e16; border:1px solid rgba(148,163,184,0.28); border-radius:10px; padding:10px 12px; color:#f8fafc; font-size:0.95rem; outline:none; }
+      .dx-auth-field input:focus { border-color:#d4af37; }
+      .dx-auth-pin { letter-spacing:0.45em; text-align:center; font-size:1.35rem !important; font-weight:700; }
+      .dx-auth-err { color:#f87171; font-size:0.82rem; min-height:18px; margin-bottom:10px; }
+      .dx-auth-btn { width:100%; padding:11px 14px; border:0; border-radius:10px; background:linear-gradient(135deg,#d4af37,#b8860b); color:#0b0e16; font-weight:700; font-size:0.95rem; cursor:pointer; }
+      .dx-auth-btn:disabled { opacity:0.6; cursor:not-allowed; }
+      .dx-auth-link { display:inline-block; margin-top:12px; background:none; border:0; color:#d4af37; font-size:0.82rem; cursor:pointer; padding:0; text-decoration:underline; }
+    `;
+    document.head.appendChild(st);
+  }
+
+  let appStarted = false;
+  function startDashboard() {
+    document.getElementById("dx-auth-gate")?.classList.add("hidden");
+    document.getElementById("hdr-lock-btn")?.classList.remove("hidden");
+    if (!appStarted) {
+      appStarted = true;
+      store.init();
+      router.start();
+      maybeShowOnboarding(store);
+    }
+  }
+
+  function renderAuthGate(st) {
+    ensureAuthGateStyles();
+    const gate = document.getElementById("dx-auth-gate");
+    if (!gate) return startDashboard();
+    document.getElementById("hdr-lock-btn")?.classList.add("hidden");
+    gate.classList.remove("hidden");
+    const registered = Boolean(st?.registered);
+    let usePasswordFallback = false;
+
+    const draw = () => {
+      if (!registered) {
+        gate.innerHTML = `
+          <form class="dx-auth-card" id="dx-reg-form">
+            <h2 class="dx-auth-title">Create DHANVIX Account</h2>
+            <p class="dx-auth-sub">Register once with email, password &amp; a 4-digit PIN. Next time you only need your 4-digit PIN.</p>
+            <div class="dx-auth-field"><label for="auth-email">Email</label><input id="auth-email" type="email" required autocomplete="email" placeholder="you@example.com" /></div>
+            <div class="dx-auth-field"><label for="auth-pw">Password (min 6 chars)</label><input id="auth-pw" type="password" required minlength="6" autocomplete="new-password" /></div>
+            <div class="dx-auth-field"><label for="auth-pin">4-Digit PIN</label><input id="auth-pin" class="dx-auth-pin" type="password" inputmode="numeric" pattern="\\d{4}" maxlength="4" required placeholder="••••" /></div>
+            <div class="dx-auth-field"><label for="auth-pin2">Confirm 4-Digit PIN</label><input id="auth-pin2" class="dx-auth-pin" type="password" inputmode="numeric" pattern="\\d{4}" maxlength="4" required placeholder="••••" /></div>
+            <div class="dx-auth-err" id="dx-auth-err"></div>
+            <button type="submit" class="dx-auth-btn" id="dx-auth-submit">Register &amp; Open Cockpit</button>
+          </form>`;
+        const form = document.getElementById("dx-reg-form");
+        form?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const errEl = document.getElementById("dx-auth-err");
+          const btn = document.getElementById("dx-auth-submit");
+          const email = document.getElementById("auth-email").value.trim();
+          const password = document.getElementById("auth-pw").value;
+          const pin = document.getElementById("auth-pin").value.trim();
+          const pin2 = document.getElementById("auth-pin2").value.trim();
+          if (!/^\d{4}$/.test(pin)) { errEl.textContent = "PIN must be exactly 4 digits."; return; }
+          if (pin !== pin2) { errEl.textContent = "PINs do not match."; return; }
+          btn.disabled = true; errEl.textContent = "";
+          try {
+            const r = await fetch("/api/auth/register", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email, password, pin }),
+            });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+            startDashboard();
+            showToast("Account registered & unlocked", "pos");
+          } catch (err) {
+            errEl.textContent = err.message;
+          } finally { btn.disabled = false; }
+        });
+      } else if (!usePasswordFallback) {
+        gate.innerHTML = `
+          <form class="dx-auth-card" id="dx-pin-form">
+            <h2 class="dx-auth-title">Unlock DHANVIX</h2>
+            <p class="dx-auth-sub">${st?.email ? `Account: ${esc(st.email)} · ` : ""}Enter your 4-digit PIN to continue.</p>
+            <div class="dx-auth-field"><label for="auth-login-pin">4-Digit PIN</label><input id="auth-login-pin" class="dx-auth-pin" type="password" inputmode="numeric" pattern="\\d{4}" maxlength="4" required autofocus placeholder="••••" /></div>
+            <div class="dx-auth-err" id="dx-auth-err"></div>
+            <button type="submit" class="dx-auth-btn" id="dx-auth-submit">Unlock</button>
+            <button type="button" class="dx-auth-link" id="dx-use-pw-btn">Use Email &amp; Password instead</button>
+          </form>`;
+        document.getElementById("dx-use-pw-btn")?.addEventListener("click", () => { usePasswordFallback = true; draw(); });
+        document.getElementById("dx-pin-form")?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const errEl = document.getElementById("dx-auth-err");
+          const btn = document.getElementById("dx-auth-submit");
+          const pin = document.getElementById("auth-login-pin").value.trim();
+          if (!/^\d{4}$/.test(pin)) { errEl.textContent = "Enter your 4-digit PIN."; return; }
+          btn.disabled = true; errEl.textContent = "";
+          try {
+            const r = await fetch("/api/auth/login-pin", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ pin }),
+            });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+            startDashboard();
+          } catch (err) {
+            errEl.textContent = err.message;
+          } finally { btn.disabled = false; }
+        });
+      } else {
+        gate.innerHTML = `
+          <form class="dx-auth-card" id="dx-pw-form">
+            <h2 class="dx-auth-title">Sign In with Password</h2>
+            <p class="dx-auth-sub">Enter your registered email and password.</p>
+            <div class="dx-auth-field"><label for="auth-login-email">Email</label><input id="auth-login-email" type="email" required value="${esc(st?.email || "")}" /></div>
+            <div class="dx-auth-field"><label for="auth-login-pw">Password</label><input id="auth-login-pw" type="password" required /></div>
+            <div class="dx-auth-err" id="dx-auth-err"></div>
+            <button type="submit" class="dx-auth-btn" id="dx-auth-submit">Sign In</button>
+            <button type="button" class="dx-auth-link" id="dx-use-pin-btn">Back to 4-Digit PIN</button>
+          </form>`;
+        document.getElementById("dx-use-pin-btn")?.addEventListener("click", () => { usePasswordFallback = false; draw(); });
+        document.getElementById("dx-pw-form")?.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const errEl = document.getElementById("dx-auth-err");
+          const btn = document.getElementById("dx-auth-submit");
+          const email = document.getElementById("auth-login-email").value.trim();
+          const password = document.getElementById("auth-login-pw").value;
+          btn.disabled = true; errEl.textContent = "";
+          try {
+            const r = await fetch("/api/auth/login-password", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email, password }),
+            });
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+            startDashboard();
+          } catch (err) {
+            errEl.textContent = err.message;
+          } finally { btn.disabled = false; }
+        });
+      }
+    };
+    draw();
+  }
+
+  document.getElementById("hdr-lock-btn")?.addEventListener("click", async () => {
+    try { await fetch("/api/auth/logout", { method: "POST" }); } catch (_) {}
+    try {
+      const r = await fetch("/api/auth/status", { cache: "no-store" });
+      const st = await r.json();
+      renderAuthGate(st);
+    } catch (_) {
+      renderAuthGate({ registered: true, authenticated: false });
+    }
+  });
+
+  fetch("/api/auth/status", { cache: "no-store" })
+    .then((r) => r.json())
+    .then((st) => (st?.authenticated ? startDashboard() : renderAuthGate(st)))
+    .catch(() => startDashboard());
 }
 
 boot();

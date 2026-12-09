@@ -120,17 +120,36 @@ _PROTECTED_POST_PREFIXES = (
 )
 
 
+def _get_session_from_request(request: Request) -> Optional[dict]:
+    tok = (request.cookies.get("dhanvix_session") or "").strip()
+    if not tok:
+        return None
+    try:
+        return ORCH.storage.get_auth_session(tok)
+    except Exception:
+        return None
+
+
 @app.middleware("http")
 async def _enforce_optional_api_auth(request: Request, call_next):
     expected = (os.getenv("DHANVIX_API_TOKEN") or os.getenv("API_AUTH_TOKEN") or getattr(settings, "API_AUTH_TOKEN", "") or "").strip()
     path = request.url.path or "/"
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+    x_key = (request.headers.get("X-API-Key") or "").strip()
+    supplied = bearer or x_key
+    token_ok = bool(expected and supplied and hmac.compare_digest(supplied, expected))
+    session = _get_session_from_request(request)
     if expected and request.method.upper() == "POST" and any(path.startswith(p) for p in _PROTECTED_POST_PREFIXES):
-        auth_hdr = (request.headers.get("Authorization") or "").strip()
-        bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
-        x_key = (request.headers.get("X-API-Key") or "").strip()
-        supplied = bearer or x_key
-        if not supplied or not hmac.compare_digest(supplied, expected):
+        if not token_ok and not session:
             return JSONResponse({"ok": False, "detail": "Unauthorized: missing or invalid API token"}, status_code=401)
+    if path.startswith("/api/") and not path.startswith("/api/auth/") and path not in ("/api/system-health", "/api/market-status"):
+        try:
+            has_user = ORCH.storage.has_registered_user()
+        except Exception:
+            has_user = False
+        if has_user and not session and not token_ok:
+            return JSONResponse({"ok": False, "detail": "Authentication required"}, status_code=401)
     return await call_next(request)
 
 
@@ -213,6 +232,90 @@ class RLRollbackRequest(BaseModel):
     rolled_back_by: str = Field(default="operator", min_length=1, max_length=64)
     reason: str = Field(default="Operator rollback to prior approved model", max_length=500)
     approve: bool = False
+
+
+class RegisterRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=120)
+    password: str = Field(..., min_length=6, max_length=120)
+    pin: str = Field(..., min_length=4, max_length=4)
+
+
+class PinLoginRequest(BaseModel):
+    pin: str = Field(..., min_length=4, max_length=4)
+    email: Optional[str] = Field(default=None, max_length=120)
+
+
+class PasswordLoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=120)
+    password: str = Field(..., min_length=1, max_length=120)
+
+
+def _set_auth_cookie(response: JSONResponse, token: str) -> JSONResponse:
+    response.set_cookie(
+        key="dhanvix_session",
+        value=token,
+        max_age=7 * 86400,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+@app.get("/api/auth/status")
+def auth_status(request: Request):
+    user = ORCH.storage.get_primary_auth_user()
+    sess = _get_session_from_request(request)
+    return {
+        "ok": True,
+        "registered": bool(user),
+        "authenticated": bool(sess),
+        "email": (sess or {}).get("email") or ((user or {}).get("email") if user else None),
+    }
+
+
+@app.post("/api/auth/register")
+def auth_register(payload: RegisterRequest):
+    try:
+        user = ORCH.storage.create_auth_user(payload.email, payload.password, payload.pin)
+    except ValueError as exc:
+        status = 409 if "already registered" in str(exc).lower() else 400
+        raise HTTPException(status_code=status, detail=str(exc))
+    tok = ORCH.storage.create_auth_session(int(user["id"]), str(user["email"]))
+    resp = JSONResponse({"ok": True, "authenticated": True, "registered": True, "email": user["email"]})
+    return _set_auth_cookie(resp, tok)
+
+
+@app.post("/api/auth/login-pin")
+def auth_login_pin(payload: PinLoginRequest):
+    if not ORCH.storage.has_registered_user():
+        raise HTTPException(status_code=404, detail="No registered user yet. Please register first.")
+    user = ORCH.storage.verify_user_pin(payload.pin, email=payload.email)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid 4-digit PIN.")
+    tok = ORCH.storage.create_auth_session(int(user["id"]), str(user["email"]))
+    resp = JSONResponse({"ok": True, "authenticated": True, "registered": True, "email": user["email"]})
+    return _set_auth_cookie(resp, tok)
+
+
+@app.post("/api/auth/login-password")
+def auth_login_password(payload: PasswordLoginRequest):
+    user = ORCH.storage.verify_user_password(payload.email, payload.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    tok = ORCH.storage.create_auth_session(int(user["id"]), str(user["email"]))
+    resp = JSONResponse({"ok": True, "authenticated": True, "registered": True, "email": user["email"]})
+    return _set_auth_cookie(resp, tok)
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request):
+    tok = (request.cookies.get("dhanvix_session") or "").strip()
+    if tok:
+        ORCH.storage.delete_auth_session(tok)
+    resp = JSONResponse({"ok": True, "authenticated": False})
+    resp.delete_cookie("dhanvix_session", path="/")
+    return resp
 
 
 @app.get("/healthz")
