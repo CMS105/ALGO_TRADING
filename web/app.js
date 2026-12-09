@@ -393,7 +393,12 @@ function boot() {
     st.textContent = `
       .dx-auth-gate { position:fixed; inset:0; z-index:9999; background:rgba(8,10,15,0.94); backdrop-filter:blur(10px); display:flex; align-items:center; justify-content:center; padding:20px; }
       .dx-auth-gate.hidden { display:none !important; }
-      .dx-auth-card { width:100%; max-width:400px; background:#111520; border:1px solid rgba(212,175,55,0.35); border-radius:16px; padding:28px 24px; box-shadow:0 24px 60px rgba(0,0,0,0.65); color:#f1f5f9; }
+      .dx-auth-card { width:100%; max-width:400px; background:linear-gradient(165deg,#141926 0%,#0d111a 100%); border:1px solid rgba(212,175,55,0.42); border-radius:18px; padding:26px 24px; box-shadow:0 28px 70px rgba(0,0,0,0.75), 0 0 40px rgba(212,175,55,0.08); color:#f1f5f9; }
+      .dx-auth-bull-wrap { display:flex; flex-direction:column; align-items:center; margin-bottom:14px; perspective:600px; }
+      .dx-auth-bull-orb { width:72px; height:72px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:radial-gradient(circle at 32% 28%, rgba(212,175,55,0.28), rgba(15,20,32,0.92) 70%); border:1.5px solid rgba(212,175,55,0.55); box-shadow:0 10px 28px rgba(212,175,55,0.22), inset 0 0 16px rgba(212,175,55,0.18); transform-style:preserve-3d; animation:dx-bull-3d 5.5s ease-in-out infinite; }
+      .dx-auth-bull-orb svg { width:44px; height:44px; filter:drop-shadow(0 4px 10px rgba(212,175,55,0.55)); transform:translateZ(18px); }
+      .dx-auth-bull-tag { margin-top:8px; font-size:0.68rem; letter-spacing:0.18em; text-transform:uppercase; color:#d4af37; font-weight:700; }
+      @keyframes dx-bull-3d { 0%,100% { transform:rotateY(-14deg) rotateX(6deg) translateY(0); } 50% { transform:rotateY(14deg) rotateX(-4deg) translateY(-5px); } }
       .dx-auth-title { font-size:1.25rem; font-weight:700; margin:0 0 6px; color:#f8fafc; }
       .dx-auth-sub { font-size:0.85rem; color:#94a3b8; margin:0 0 18px; }
       .dx-auth-field { display:flex; flex-direction:column; gap:6px; margin-bottom:14px; }
@@ -430,10 +435,17 @@ function boot() {
     const registered = Boolean(st?.registered);
     let usePasswordFallback = false;
 
+    const authBullHeader = `
+      <div class="dx-auth-bull-wrap" aria-hidden="true">
+        <div class="dx-auth-bull-orb">${DHANVIX_BULL_SVG}</div>
+        <span class="dx-auth-bull-tag">DHANVIX QUANT COCKPIT</span>
+      </div>`;
+
     const draw = () => {
       if (!registered) {
         gate.innerHTML = `
           <form class="dx-auth-card" id="dx-reg-form">
+            ${authBullHeader}
             <h2 class="dx-auth-title">Create DHANVIX Account</h2>
             <p class="dx-auth-sub">Register once with email, password &amp; a 4-digit PIN. Next time you only need your 4-digit PIN.</p>
             <div class="dx-auth-field"><label for="auth-email">Email</label><input id="auth-email" type="email" required autocomplete="email" placeholder="you@example.com" /></div>
@@ -472,6 +484,7 @@ function boot() {
       } else if (!usePasswordFallback) {
         gate.innerHTML = `
           <form class="dx-auth-card" id="dx-pin-form">
+            ${authBullHeader}
             <h2 class="dx-auth-title">Unlock DHANVIX</h2>
             <p class="dx-auth-sub">${st?.email ? `Account: ${esc(st.email)} · ` : ""}Enter your 4-digit PIN to continue.</p>
             <div class="dx-auth-field"><label for="auth-login-pin">4-Digit PIN</label><input id="auth-login-pin" class="dx-auth-pin" type="password" inputmode="numeric" pattern="\\d{4}" maxlength="4" required autofocus placeholder="••••" /></div>
@@ -503,6 +516,7 @@ function boot() {
       } else {
         gate.innerHTML = `
           <form class="dx-auth-card" id="dx-pw-form">
+            ${authBullHeader}
             <h2 class="dx-auth-title">Sign In with Password</h2>
             <p class="dx-auth-sub">Enter your registered email and password.</p>
             <div class="dx-auth-field"><label for="auth-login-email">Email</label><input id="auth-login-email" type="email" required value="${esc(st?.email || "")}" /></div>
