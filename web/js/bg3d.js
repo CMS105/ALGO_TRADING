@@ -1,7 +1,7 @@
 /**
- * bg3d.js — Interactive 3D Stock Market Candlestick Wave, Moving-Average Ribbons & Ticker Sparks.
+ * bg3d.js — Full-Bleed Realistic 3D Institutional Market Depth, Lit Candlesticks,
+ * Bollinger/EMA Ribbons & Architectural Price Grid.
  * Uses locally bundled Three.js (/vendor/three.module.min.js).
- * Respects prefers-reduced-motion, pauses on hidden tab, and adapts to Dark/Light themes.
  */
 
 import * as THREE from "/vendor/three.module.min.js";
@@ -27,109 +27,158 @@ export function initBg3D(canvasId = "dx-bg3d") {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(46, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 120);
-  camera.position.set(0, 2.2, 18.0);
-  camera.lookAt(0, -0.3, 0);
+  scene.fog = new THREE.FogExp2(0x0b0e16, 0.022);
 
-  // 1. 3D Stock Candlestick Array (Bullish Emerald + Bearish Crimson)
-  const candleCount = 46;
-  const spanX = 32;
+  const camera = new THREE.PerspectiveCamera(50, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 140);
+  camera.position.set(0, 2.8, 19.5);
+  camera.lookAt(0, -0.4, 0);
+
+  // Realistic 3-point studio lighting for 3D candlesticks & volume pillars
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.75);
+  const keyLight = new THREE.DirectionalLight(0xfff3d6, 1.35);
+  keyLight.position.set(10, 18, 14);
+  const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.75);
+  rimLight.position.set(-14, 8, -10);
+  scene.add(ambientLight, keyLight, rimLight);
+
+  // 1. Full-bleed architectural financial price-level grid (eliminates empty voids)
+  const gridFloor = new THREE.GridHelper(64, 48, 0xd4af37, 0x64748b);
+  gridFloor.position.set(0, -4.6, -4);
+  gridFloor.material.transparent = true;
+  gridFloor.material.opacity = 0.18;
+
+  const gridCeiling = new THREE.GridHelper(64, 36, 0x38bdf8, 0x64748b);
+  gridCeiling.position.set(0, 7.6, -10);
+  gridCeiling.material.transparent = true;
+  gridCeiling.material.opacity = 0.09;
+  scene.add(gridFloor, gridCeiling);
+
+  // 2. Realistic 3D Lit Candlesticks across full viewport width
+  const candleCount = 58;
+  const spanX = 44;
   const candles = [];
-  const candleGroup = new THREE.Group();
-  candleGroup.position.set(0, -0.6, -4.5);
-  candleGroup.rotation.x = 0.08;
+  const marketGroup = new THREE.Group();
+  marketGroup.position.set(0, -0.4, -3.5);
 
-  const boxGeo = new THREE.BoxGeometry(0.36, 1, 0.36);
-  const bullMat = new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.34, wireframe: false });
-  const bearMat = new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.30, wireframe: false });
-  const bullEdgeMat = new THREE.LineBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.52 });
-  const bearEdgeMat = new THREE.LineBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.48 });
+  const boxGeo = new THREE.BoxGeometry(0.42, 1, 0.42);
+  const bullMat = new THREE.MeshStandardMaterial({
+    color: 0x16a34a,
+    emissive: 0x064e3b,
+    emissiveIntensity: 0.35,
+    roughness: 0.28,
+    metalness: 0.25,
+    transparent: true,
+    opacity: 0.72,
+  });
+  const bearMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.32,
+    roughness: 0.28,
+    metalness: 0.25,
+    transparent: true,
+    opacity: 0.68,
+  });
 
   const wickPositions = new Float32Array(candleCount * 6);
   const wickGeo = new THREE.BufferGeometry();
   wickGeo.setAttribute("position", new THREE.BufferAttribute(wickPositions, 3));
-  const wickMat = new THREE.LineBasicMaterial({ color: 0xfce38e, transparent: true, opacity: 0.28 });
+  const wickMat = new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.45 });
   const wickLines = new THREE.LineSegments(wickGeo, wickMat);
-  candleGroup.add(wickLines);
+  marketGroup.add(wickLines);
 
-  const edgeGeo = new THREE.EdgesGeometry(boxGeo);
   for (let i = 0; i < candleCount; i++) {
     const frac = i / (candleCount - 1);
     const x = (frac - 0.5) * spanX;
-    const isBull = Math.sin(i * 1.35) >= -0.15;
-    const bodyH = 0.55 + Math.abs(Math.sin(i * 2.17)) * 1.65;
-    const z = Math.sin(frac * Math.PI * 2.0) * 2.2;
+    const isBull = Math.sin(i * 1.28 + 0.4) >= -0.1;
+    const bodyH = 0.65 + Math.abs(Math.sin(i * 1.93)) * 1.9;
+    const z = Math.sin(frac * Math.PI * 2.5) * 2.4;
 
     const mesh = new THREE.Mesh(boxGeo, isBull ? bullMat : bearMat);
-    const wire = new THREE.LineSegments(edgeGeo, isBull ? bullEdgeMat : bearEdgeMat);
-    mesh.add(wire);
     mesh.scale.set(1, bodyH, 1);
     mesh.position.set(x, 0, z);
-    candleGroup.add(mesh);
+    marketGroup.add(mesh);
 
-    candles.push({ mesh, x, z, bodyH, wickHalf: bodyH * 0.85 + 0.45, phase: i * 0.28, isBull });
+    candles.push({ mesh, x, z, bodyH, wickHalf: bodyH * 0.75 + 0.45, phase: i * 0.22, isBull });
   }
-  scene.add(candleGroup);
 
-  // 2. Glowing Moving-Average Trend Ribbons (Golden EMA-20 & Cyan EMA-50)
-  const maPointsCount = 90;
-  const maPosGold = new Float32Array(maPointsCount * 3);
-  const maPosCyan = new Float32Array(maPointsCount * 3);
+  // 3. Full-width Depth-of-Market Volume Histogram along the lower plane
+  const volCount = 64;
+  const volGeo = new THREE.BoxGeometry(0.48, 1, 0.48);
+  const volBullMat = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.4, metalness: 0.2, transparent: true, opacity: 0.38 });
+  const volBearMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.4, metalness: 0.2, transparent: true, opacity: 0.34 });
+  const volBars = [];
+  for (let i = 0; i < volCount; i++) {
+    const frac = i / (volCount - 1);
+    const x = (frac - 0.5) * 48;
+    const h = 0.4 + Math.abs(Math.cos(i * 1.7)) * 2.1;
+    const isBull = i % 3 !== 0;
+    const m = new THREE.Mesh(volGeo, isBull ? volBullMat : volBearMat);
+    m.scale.set(1, h, 1);
+    m.position.set(x, -4.6 + h * 0.5, -5.5 + Math.cos(frac * Math.PI * 3) * 1.5);
+    scene.add(m);
+    volBars.push({ mesh: m, h, phase: i * 0.19, z: m.position.z });
+  }
+
+  // 4. Institutional EMA-20 (Gold) & EMA-50 (Slate-Blue) Trend Lines + Upper/Lower Envelope
+  const maCount = 110;
+  const maPosGold = new Float32Array(maCount * 3);
+  const maPosCyan = new Float32Array(maCount * 3);
+  const maPosBandHi = new Float32Array(maCount * 3);
+  const maPosBandLo = new Float32Array(maCount * 3);
   const maGeoGold = new THREE.BufferGeometry();
-  maGeoGold.setAttribute("position", new THREE.BufferAttribute(maPosGold, 3));
   const maGeoCyan = new THREE.BufferGeometry();
+  const bandHiGeo = new THREE.BufferGeometry();
+  const bandLoGeo = new THREE.BufferGeometry();
+  maGeoGold.setAttribute("position", new THREE.BufferAttribute(maPosGold, 3));
   maGeoCyan.setAttribute("position", new THREE.BufferAttribute(maPosCyan, 3));
+  bandHiGeo.setAttribute("position", new THREE.BufferAttribute(maPosBandHi, 3));
+  bandLoGeo.setAttribute("position", new THREE.BufferAttribute(maPosBandLo, 3));
 
-  const maMatGold = new THREE.LineBasicMaterial({ color: 0xf5b942, transparent: true, opacity: 0.55 });
-  const maMatCyan = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.42 });
-  const maLineGold = new THREE.Line(maGeoGold, maMatGold);
-  const maLineCyan = new THREE.Line(maGeoCyan, maMatCyan);
-  candleGroup.add(maLineGold, maLineCyan);
+  const maMatGold = new THREE.LineBasicMaterial({ color: 0xd97706, transparent: true, opacity: 0.72 });
+  const maMatCyan = new THREE.LineBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.55 });
+  const bandMat = new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.25 });
 
-  // 3. Subtle Price-Level Reference Grid & Floating Ticker Sparks
-  const sparkCount = 110;
-  const sparkGeo = new THREE.BufferGeometry();
-  const sparkPos = new Float32Array(sparkCount * 3);
-  const sparkBase = new Float32Array(sparkCount * 3);
-  const sparkSeed = new Float32Array(sparkCount);
-  for (let i = 0; i < sparkCount; i++) {
-    const x = (Math.random() - 0.5) * 34;
-    const y = (Math.random() - 0.5) * 14;
-    const z = (Math.random() - 0.5) * 14 - 4;
-    sparkPos[i * 3] = sparkBase[i * 3] = x;
-    sparkPos[i * 3 + 1] = sparkBase[i * 3 + 1] = y;
-    sparkPos[i * 3 + 2] = sparkBase[i * 3 + 2] = z;
-    sparkSeed[i] = Math.random() * Math.PI * 2;
-  }
-  sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
-  const sparkMat = new THREE.PointsMaterial({ color: 0xfce38e, size: 0.085, transparent: true, opacity: 0.40, sizeAttenuation: true });
-  const sparks = new THREE.Points(sparkGeo, sparkMat);
-  scene.add(sparks);
+  marketGroup.add(
+    new THREE.Line(maGeoGold, maMatGold),
+    new THREE.Line(maGeoCyan, maMatCyan),
+    new THREE.Line(bandHiGeo, bandMat),
+    new THREE.Line(bandLoGeo, bandMat),
+  );
+  scene.add(marketGroup);
 
   function applyThemeColors() {
     const isLight = document.documentElement.getAttribute("data-theme") === "light";
     if (isLight) {
-      bullMat.opacity = 0.24;
-      bearMat.opacity = 0.22;
-      maMatGold.color.setHex(0xb4690e);
-      maMatGold.opacity = 0.45;
-      maMatCyan.color.setHex(0x0284c7);
-      maMatCyan.opacity = 0.35;
-      wickMat.color.setHex(0x8f4a09);
-      wickMat.opacity = 0.22;
-      sparkMat.color.setHex(0x8f4a09);
-      sparkMat.opacity = 0.25;
+      scene.fog.color.setHex(0xeef2f7);
+      scene.fog.density = 0.016;
+      gridFloor.material.opacity = 0.22;
+      gridCeiling.material.opacity = 0.12;
+      bullMat.opacity = 0.62;
+      bearMat.opacity = 0.56;
+      volBullMat.opacity = 0.34;
+      volBearMat.opacity = 0.30;
+      wickMat.color.setHex(0x475569);
+      wickMat.opacity = 0.42;
+      maMatGold.color.setHex(0xb45309);
+      maMatCyan.color.setHex(0x0369a1);
+      bandMat.color.setHex(0x64748b);
+      bandMat.opacity = 0.28;
     } else {
-      bullMat.opacity = 0.34;
-      bearMat.opacity = 0.30;
+      scene.fog.color.setHex(0x0b0e16);
+      scene.fog.density = 0.022;
+      gridFloor.material.opacity = 0.18;
+      gridCeiling.material.opacity = 0.09;
+      bullMat.opacity = 0.72;
+      bearMat.opacity = 0.68;
+      volBullMat.opacity = 0.38;
+      volBearMat.opacity = 0.34;
+      wickMat.color.setHex(0x94a3b8);
+      wickMat.opacity = 0.45;
       maMatGold.color.setHex(0xf5b942);
-      maMatGold.opacity = 0.55;
       maMatCyan.color.setHex(0x38bdf8);
-      maMatCyan.opacity = 0.42;
-      wickMat.color.setHex(0xfce38e);
-      wickMat.opacity = 0.28;
-      sparkMat.color.setHex(0xfce38e);
-      sparkMat.opacity = 0.40;
+      bandMat.color.setHex(0x94a3b8);
+      bandMat.opacity = 0.22;
     }
   }
   applyThemeColors();
@@ -137,31 +186,20 @@ export function initBg3D(canvasId = "dx-bg3d") {
   const themeObserver = new MutationObserver(applyThemeColors);
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
-  // Interactive Pointer + Click Shockwave
+  // Subtle composed cursor parallax (institutional feel, not arcade-bouncy)
   let targetCamX = 0;
-  let targetCamY = 2.2;
+  let targetCamY = 2.8;
   let pointerX = 0;
-  let pointerY = 0;
   let smoothPX = 0;
-  let smoothPY = 0;
-  let pulseX = 0;
-  let pulseAge = 99;
 
   const onPointerMove = (e) => {
     const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
     const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
-    targetCamX = nx * 2.3;
-    targetCamY = 2.2 - ny * 1.1;
-    pointerX = nx * 15.0;
-    pointerY = -ny * 6.5;
-  };
-  const onPointerDown = (e) => {
-    const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
-    pulseX = nx * 15.0;
-    pulseAge = 0;
+    targetCamX = nx * 1.8;
+    targetCamY = 2.8 - ny * 0.85;
+    pointerX = nx * 16.0;
   };
   window.addEventListener("pointermove", onPointerMove, { passive: true });
-  window.addEventListener("pointerdown", onPointerDown, { passive: true });
 
   const onResize = () => {
     camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -172,84 +210,65 @@ export function initBg3D(canvasId = "dx-bg3d") {
   window.addEventListener("resize", onResize);
 
   function priceCurve(x, t) {
-    return Math.sin(x * 0.24 - t * 0.55) * 1.75 + Math.cos(x * 0.11 + t * 0.32) * 1.1;
+    return (
+      Math.sin(x * 0.18 - t * 0.18) * 1.9 +
+      Math.cos(x * 0.09 + t * 0.12) * 1.35 +
+      x * 0.045
+    );
   }
 
-  function updateGeometry(t, dt) {
-    smoothPX += (pointerX - smoothPX) * 0.08;
-    smoothPY += (pointerY - smoothPY) * 0.08;
-    pulseAge += dt;
-    const pulseR = pulseAge * 14.0;
-    const pulseAmp = pulseAge < 2.0 ? Math.exp(-pulseAge * 1.5) * 1.55 : 0;
-
+  function updateGeometry(t) {
+    smoothPX += (pointerX - smoothPX) * 0.05;
     const wP = wickGeo.attributes.position;
     for (let i = 0; i < candles.length; i++) {
       const c = candles[i];
       const dx = c.x - smoothPX;
-      const hoverBoost = Math.exp(-(dx * dx) / 14.0) * 1.15;
-      let shock = 0;
-      if (pulseAmp > 0.01) {
-        const pd = Math.abs(c.x - pulseX);
-        shock = Math.exp(-Math.pow(pd - pulseR, 2) / 5.0) * pulseAmp;
-      }
-      const baseY = priceCurve(c.x, t) + hoverBoost + shock;
-      const liveH = c.bodyH * (1 + Math.sin(t * 1.1 + c.phase) * 0.14 + hoverBoost * 0.22);
+      const focus = Math.exp(-(dx * dx) / 18.0) * 0.45;
+      const baseY = priceCurve(c.x, t) + focus;
+      const liveH = c.bodyH * (1 + Math.sin(t * 0.45 + c.phase) * 0.08 + focus * 0.18);
       c.mesh.position.y = baseY;
       c.mesh.scale.y = liveH;
-      c.mesh.rotation.y = Math.sin(t * 0.35 + c.phase) * 0.18 + hoverBoost * 0.35;
-
-      const wickTop = baseY + liveH * 0.5 + c.wickHalf * 0.45;
-      const wickBot = baseY - liveH * 0.5 - c.wickHalf * 0.45;
-      wP.setXYZ(i * 2, c.x, wickBot, c.z);
-      wP.setXYZ(i * 2 + 1, c.x, wickTop, c.z);
+      wP.setXYZ(i * 2, c.x, baseY - liveH * 0.5 - c.wickHalf * 0.42, c.z);
+      wP.setXYZ(i * 2 + 1, c.x, baseY + liveH * 0.5 + c.wickHalf * 0.42, c.z);
     }
     wP.needsUpdate = true;
 
+    for (let i = 0; i < volBars.length; i++) {
+      const v = volBars[i];
+      const liveH = v.h * (1 + Math.sin(t * 0.5 + v.phase) * 0.12);
+      v.mesh.scale.y = liveH;
+      v.mesh.position.y = -4.6 + liveH * 0.5;
+    }
+
     const gP = maGeoGold.attributes.position;
     const cP = maGeoCyan.attributes.position;
-    for (let i = 0; i < maPointsCount; i++) {
-      const frac = i / (maPointsCount - 1);
+    const hiP = bandHiGeo.attributes.position;
+    const loP = bandLoGeo.attributes.position;
+    for (let i = 0; i < maCount; i++) {
+      const frac = i / (maCount - 1);
       const x = (frac - 0.5) * spanX;
-      const z = Math.sin(frac * Math.PI * 2.0) * 2.2;
-      const dx = x - smoothPX;
-      const hoverBoost = Math.exp(-(dx * dx) / 16.0) * 0.95;
-      gP.setXYZ(i, x, priceCurve(x, t) + 0.35 + hoverBoost, z + 0.35);
-      cP.setXYZ(i, x, priceCurve(x - 1.8, t * 0.85) - 0.65 + hoverBoost * 0.6, z - 0.35);
+      const z = Math.sin(frac * Math.PI * 2.5) * 2.4;
+      const mid = priceCurve(x, t);
+      gP.setXYZ(i, x, mid + 0.3, z + 0.3);
+      cP.setXYZ(i, x, priceCurve(x - 2.2, t * 0.85) - 0.55, z - 0.3);
+      hiP.setXYZ(i, x, mid + 2.35, z);
+      loP.setXYZ(i, x, mid - 2.35, z);
     }
     gP.needsUpdate = true;
     cP.needsUpdate = true;
-
-    const sp = sparkGeo.attributes.position;
-    for (let i = 0; i < sparkCount; i++) {
-      const bx = sparkBase[i * 3];
-      const by = sparkBase[i * 3 + 1];
-      const bz = sparkBase[i * 3 + 2];
-      const seed = sparkSeed[i];
-      const dx = smoothPX - bx;
-      const dy = smoothPY - by;
-      const pull = Math.exp(-(dx * dx + dy * dy) / 28.0) * 0.38;
-      sp.setXYZ(
-        i,
-        bx + dx * pull + Math.cos(t * 0.38 + seed) * 0.18,
-        by + dy * pull + Math.sin(t * 0.48 + seed) * 0.22,
-        bz,
-      );
-    }
-    sp.needsUpdate = true;
+    hiP.needsUpdate = true;
+    loP.needsUpdate = true;
   }
 
   let rafId = 0;
   const clock = new THREE.Clock();
-  let lastT = 0;
 
   function renderFrame() {
     const elapsed = clock.getElapsedTime();
-    const dt = Math.min(0.05, Math.max(0.001, elapsed - lastT));
-    lastT = elapsed;
-    updateGeometry(elapsed, dt);
-    camera.position.x += (targetCamX - camera.position.x) * 0.055;
-    camera.position.y += (targetCamY - camera.position.y) * 0.055;
-    camera.lookAt(smoothPX * 0.06, -0.3 + smoothPY * 0.04, 0);
+    updateGeometry(elapsed);
+    camera.position.x += (targetCamX - camera.position.x) * 0.04;
+    camera.position.y += (targetCamY - camera.position.y) * 0.04;
+    camera.lookAt(smoothPX * 0.04, -0.4, 0);
     renderer.render(scene, camera);
   }
 
@@ -260,7 +279,7 @@ export function initBg3D(canvasId = "dx-bg3d") {
     rafId = requestAnimationFrame(loop);
   }
 
-  updateGeometry(0, 0.016);
+  updateGeometry(0);
   renderer.render(scene, camera);
   if (!prefersReducedMotion) {
     rafId = requestAnimationFrame(loop);
@@ -270,22 +289,22 @@ export function initBg3D(canvasId = "dx-bg3d") {
     cancelAnimationFrame(rafId);
     themeObserver.disconnect();
     window.removeEventListener("pointermove", onPointerMove);
-    window.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("resize", onResize);
     boxGeo.dispose();
-    edgeGeo.dispose();
+    volGeo.dispose();
     wickGeo.dispose();
     maGeoGold.dispose();
     maGeoCyan.dispose();
-    sparkGeo.dispose();
+    bandHiGeo.dispose();
+    bandLoGeo.dispose();
     bullMat.dispose();
     bearMat.dispose();
-    bullEdgeMat.dispose();
-    bearEdgeMat.dispose();
+    volBullMat.dispose();
+    volBearMat.dispose();
     wickMat.dispose();
     maMatGold.dispose();
     maMatCyan.dispose();
-    sparkMat.dispose();
+    bandMat.dispose();
     renderer.dispose();
   };
 }
