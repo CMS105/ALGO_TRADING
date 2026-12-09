@@ -124,16 +124,36 @@ export function initBg3D(canvasId = "dx-bg3d") {
   const themeObserver = new MutationObserver(applyThemeColors);
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
-  // Gentle pointer parallax
+  // Interactive pointer parallax, cursor wave attractor, and click shockwave
   let targetCamX = 0;
   let targetCamY = 6.2;
+  let pointerX = 0;
+  let pointerZ = 0;
+  let smoothPX = 0;
+  let smoothPZ = 0;
+  let pulseX = 0;
+  let pulseZ = 0;
+  let pulseAge = 99;
+  let orbBoost = 0;
+
   const onPointerMove = (e) => {
     const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
     const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
-    targetCamX = nx * 1.1;
-    targetCamY = 6.2 - ny * 0.55;
+    targetCamX = nx * 2.4;
+    targetCamY = 6.2 - ny * 1.1;
+    pointerX = nx * 16.0;
+    pointerZ = ny * 9.5;
+  };
+  const onPointerDown = (e) => {
+    const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
+    const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
+    pulseX = nx * 16.0;
+    pulseZ = ny * 9.5;
+    pulseAge = 0;
+    orbBoost = 1.0;
   };
   window.addEventListener("pointermove", onPointerMove, { passive: true });
+  window.addEventListener("pointerdown", onPointerDown, { passive: true });
 
   const onResize = () => {
     camera.aspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -143,14 +163,32 @@ export function initBg3D(canvasId = "dx-bg3d") {
   };
   window.addEventListener("resize", onResize);
 
-  function updateGeometry(t) {
+  function updateGeometry(t, dt) {
+    smoothPX += (pointerX - smoothPX) * 0.08;
+    smoothPZ += (pointerZ - smoothPZ) * 0.08;
+    pulseAge += dt;
+    orbBoost *= 0.96;
+    const pulseR = pulseAge * 14.0;
+    const pulseAmp = pulseAge < 2.2 ? Math.exp(-pulseAge * 1.4) * 1.65 : 0;
+
     for (let i = 0; i < posAttr.count; i++) {
       const x = baseX[i];
       const z = baseZ[i];
+      const dx = x - smoothPX;
+      const dz = z - smoothPZ;
+      const cursorLift = Math.exp(-(dx * dx + dz * dz) / 22.0) * 1.45;
+      let shock = 0;
+      if (pulseAmp > 0.01) {
+        const pd = Math.hypot(x - pulseX, z - pulseZ);
+        const ring = Math.exp(-Math.pow(pd - pulseR, 2) / 4.5);
+        shock = ring * pulseAmp;
+      }
       const y =
         Math.sin(x * 0.24 + t * 0.45) * 0.65 +
         Math.cos(z * 0.32 - t * 0.35) * 0.55 +
-        Math.sin((x + z) * 0.16 + t * 0.25) * 0.35;
+        Math.sin((x + z) * 0.16 + t * 0.25) * 0.35 +
+        cursorLift +
+        shock;
       posAttr.setY(i, y);
     }
     posAttr.needsUpdate = true;
@@ -158,26 +196,34 @@ export function initBg3D(canvasId = "dx-bg3d") {
     const np = nodeGeo.attributes.position;
     for (let i = 0; i < nodeCount; i++) {
       const seed = nodeSeed[i];
-      np.setY(i, np.getY(i) + Math.sin(t * 0.6 + seed) * 0.0025);
+      const nx = np.getX(i);
+      const nz = np.getZ(i);
+      const dSq = (nx - smoothPX) ** 2 + (nz - smoothPZ) ** 2;
+      const boost = Math.exp(-dSq / 26.0) * 0.025;
+      np.setY(i, np.getY(i) + Math.sin(t * 0.7 + seed) * 0.003 + boost * Math.sin(t * 3.0 + seed));
     }
     np.needsUpdate = true;
 
     orbs.forEach((orb, idx) => {
-      orb.rotation.y = t * (0.12 + idx * 0.04);
-      orb.rotation.x = t * 0.06;
-      orb.position.y = orb.userData.baseY + Math.sin(t * 0.5 + idx * 1.4) * 0.35;
+      const spin = 0.14 + idx * 0.05 + orbBoost * 0.45;
+      orb.rotation.y = t * spin + smoothPX * 0.04;
+      orb.rotation.x = t * 0.07 + smoothPZ * 0.03;
+      orb.position.y = orb.userData.baseY + Math.sin(t * 0.55 + idx * 1.4) * 0.42 + orbBoost * 0.35;
     });
   }
 
   let rafId = 0;
   const clock = new THREE.Clock();
+  let lastT = 0;
 
   function renderFrame() {
     const elapsed = clock.getElapsedTime();
-    updateGeometry(elapsed);
-    camera.position.x += (targetCamX - camera.position.x) * 0.04;
-    camera.position.y += (targetCamY - camera.position.y) * 0.04;
-    camera.lookAt(0, -1.2, 0);
+    const dt = Math.min(0.05, Math.max(0.001, elapsed - lastT));
+    lastT = elapsed;
+    updateGeometry(elapsed, dt);
+    camera.position.x += (targetCamX - camera.position.x) * 0.055;
+    camera.position.y += (targetCamY - camera.position.y) * 0.055;
+    camera.lookAt(smoothPX * 0.08, -1.2, smoothPZ * 0.05);
     renderer.render(scene, camera);
   }
 
@@ -189,7 +235,7 @@ export function initBg3D(canvasId = "dx-bg3d") {
   }
 
   // Render initial frame immediately (even under reduced-motion)
-  updateGeometry(0);
+  updateGeometry(0, 0.016);
   renderer.render(scene, camera);
   if (!prefersReducedMotion) {
     rafId = requestAnimationFrame(loop);
@@ -199,6 +245,7 @@ export function initBg3D(canvasId = "dx-bg3d") {
     cancelAnimationFrame(rafId);
     themeObserver.disconnect();
     window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("resize", onResize);
     planeGeo.dispose();
     wireMat.dispose();
