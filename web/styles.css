@@ -828,15 +828,41 @@ html[data-mode="pro"] .dx-info-btn { display: none; }
 }
 
 html[data-theme="light"] body {
-  background: radial-gradient(1200px 700px at 18% 12%, #e6edf8 0%, #eef2f7 48%, #dde6f2 100%) !important;
+  background: linear-gradient(180deg, #8aa9cc 0%, #c9d7e6 55%, #b5c3d4 100%) !important;
 }
 html[data-theme="light"] .dx-card,
 html[data-theme="light"] .dx-kpi,
 html[data-theme="light"] .dx-stat-card,
 html[data-theme="light"] .dx-table-wrap,
 html[data-theme="light"] .dx-panel {
-  background: rgba(255, 255, 255, 0.62) !important;
-  border-color: rgba(148, 163, 184, 0.35) !important;
+  background: rgba(255, 255, 255, 0.46) !important;
+  -webkit-backdrop-filter: saturate(195%) blur(24px) !important;
+  backdrop-filter: saturate(195%) blur(24px) !important;
+  border-color: rgba(255, 255, 255, 0.65) !important;
+}
+html[data-theme="light"] .dx-sc-nums,
+html[data-theme="light"] .dx-stat,
+html[data-theme="light"] .dx-pulse-tile,
+html[data-theme="light"] .dx-news-preview li,
+html[data-theme="light"] .dx-why-box {
+  background: rgba(255, 255, 255, 0.38) !important;
+  border-color: rgba(15, 23, 42, 0.08) !important;
+}
+html[data-theme="dark"] .dx-card,
+html[data-theme="dark"] .dx-kpi,
+html[data-theme="dark"] .dx-stat-card,
+html[data-theme="dark"] .dx-table-wrap,
+html[data-theme="dark"] .dx-panel {
+  background: rgba(13, 16, 26, 0.50) !important;
+  -webkit-backdrop-filter: saturate(195%) blur(24px) !important;
+  backdrop-filter: saturate(195%) blur(24px) !important;
+}
+html[data-theme="dark"] .dx-sc-nums,
+html[data-theme="dark"] .dx-stat,
+html[data-theme="dark"] .dx-pulse-tile,
+html[data-theme="dark"] .dx-news-preview li,
+html[data-theme="dark"] .dx-why-box {
+  background: rgba(255, 255, 255, 0.05) !important;
 }
 
 /* Glassy Apple Liquid Glass Bento Cards, KPIs, Tables & Specular Pills across all tabs */
