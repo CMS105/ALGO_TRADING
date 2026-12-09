@@ -496,6 +496,23 @@ class AssistantStorage:
                     created_ist TEXT NOT NULL,
                     created_epoch REAL NOT NULL DEFAULT 0.0
                 );
+
+                CREATE TABLE IF NOT EXISTS auth_users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    email TEXT UNIQUE NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    pin_hash TEXT NOT NULL,
+                    created_ist TEXT NOT NULL,
+                    last_login_ist TEXT DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS auth_sessions (
+                    token TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    email TEXT NOT NULL,
+                    created_ist TEXT NOT NULL,
+                    expires_epoch REAL NOT NULL DEFAULT 0.0
+                );
                 """
             )
             cols_stats = self.conn.table_columns("strategy_stats")
@@ -2897,3 +2914,139 @@ class AssistantStorage:
             self.conn.commit()
             updated = self.conn.execute("SELECT * FROM user_positions WHERE id = ?", (int(pos_id),)).fetchone()
         return dict(updated) if updated else None
+
+    @staticmethod
+    def _hash_secret(secret: str) -> str:
+        import hashlib
+        import secrets
+        salt = secrets.token_hex(16)
+        dk = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt.encode("utf-8"), 120000).hex()
+        return f"pbkdf2_sha256${salt}${dk}"
+
+    @staticmethod
+    def _verify_secret(secret: str, stored_hash: str) -> bool:
+        import hashlib
+        import hmac
+        try:
+            algo, salt, expected = str(stored_hash or "").split("$", 2)
+            if algo != "pbkdf2_sha256":
+                return False
+            dk = hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt.encode("utf-8"), 120000).hex()
+            return hmac.compare_digest(dk, expected)
+        except Exception:
+            return False
+
+    def has_registered_user(self) -> bool:
+        with self.lock:
+            row = self.conn.execute("SELECT id FROM auth_users LIMIT 1").fetchone()
+        return bool(row)
+
+    def get_primary_auth_user(self) -> Optional[Dict[str, Any]]:
+        with self.lock:
+            row = self.conn.execute("SELECT id, email, created_ist, last_login_ist FROM auth_users ORDER BY id ASC LIMIT 1").fetchone()
+        return dict(row) if row else None
+
+    def create_auth_user(self, email: str, password: str, pin: str) -> Dict[str, Any]:
+        import re as _re
+        clean_email = str(email or "").strip().lower()
+        if not _re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", clean_email):
+            raise ValueError("Please enter a valid email address.")
+        if len(str(password or "")) < 6:
+            raise ValueError("Password must be at least 6 characters.")
+        clean_pin = str(pin or "").strip()
+        if not _re.match(r"^\d{4}$", clean_pin):
+            raise ValueError("PIN must be exactly 4 digits.")
+        now_s = now_ist_str()
+        pw_hash = self._hash_secret(password)
+        pin_hash = self._hash_secret(clean_pin)
+        with self.lock:
+            existing = self.conn.execute("SELECT id FROM auth_users LIMIT 1").fetchone()
+            if existing:
+                raise ValueError("Account already registered. Please log in with your 4-digit PIN.")
+            self.conn.execute(
+                """
+                INSERT INTO auth_users (email, password_hash, pin_hash, created_ist, last_login_ist)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (clean_email, pw_hash, pin_hash, now_s, now_s),
+            )
+            self.conn.commit()
+            row = self.conn.execute(
+                "SELECT id, email, created_ist, last_login_ist FROM auth_users WHERE email = ?",
+                (clean_email,),
+            ).fetchone()
+        return dict(row)
+
+    def verify_user_password(self, email: str, password: str) -> Optional[Dict[str, Any]]:
+        clean_email = str(email or "").strip().lower()
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM auth_users WHERE email = ?", (clean_email,)).fetchone()
+            if not row:
+                return None
+            user = dict(row)
+            if not self._verify_secret(str(password or ""), user.get("password_hash", "")):
+                return None
+            now_s = now_ist_str()
+            self.conn.execute("UPDATE auth_users SET last_login_ist = ? WHERE id = ?", (now_s, int(user["id"])))
+            self.conn.commit()
+        return {"id": user["id"], "email": user["email"], "created_ist": user["created_ist"], "last_login_ist": now_s}
+
+    def verify_user_pin(self, pin: str, email: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        import re as _re
+        clean_pin = str(pin or "").strip()
+        if not _re.match(r"^\d{4}$", clean_pin):
+            return None
+        with self.lock:
+            if email:
+                row = self.conn.execute("SELECT * FROM auth_users WHERE email = ?", (str(email).strip().lower(),)).fetchone()
+            else:
+                row = self.conn.execute("SELECT * FROM auth_users ORDER BY id ASC LIMIT 1").fetchone()
+            if not row:
+                return None
+            user = dict(row)
+            if not self._verify_secret(clean_pin, user.get("pin_hash", "")):
+                return None
+            now_s = now_ist_str()
+            self.conn.execute("UPDATE auth_users SET last_login_ist = ? WHERE id = ?", (now_s, int(user["id"])))
+            self.conn.commit()
+        return {"id": user["id"], "email": user["email"], "created_ist": user["created_ist"], "last_login_ist": now_s}
+
+    def create_auth_session(self, user_id: int, email: str, ttl_seconds: int = 7 * 86400) -> str:
+        import secrets
+        token = secrets.token_urlsafe(32)
+        now_s = now_ist_str()
+        exp = time.time() + max(300, int(ttl_seconds))
+        with self.lock:
+            self.conn.execute("DELETE FROM auth_sessions WHERE expires_epoch < ?", (time.time(),))
+            self.conn.execute(
+                """
+                INSERT INTO auth_sessions (token, user_id, email, created_ist, expires_epoch)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (token, int(user_id), str(email), now_s, exp),
+            )
+            self.conn.commit()
+        return token
+
+    def get_auth_session(self, token: str) -> Optional[Dict[str, Any]]:
+        tok = str(token or "").strip()
+        if not tok:
+            return None
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM auth_sessions WHERE token = ?", (tok,)).fetchone()
+            if not row:
+                return None
+            sess = dict(row)
+            if float(sess.get("expires_epoch") or 0.0) < time.time():
+                self.conn.execute("DELETE FROM auth_sessions WHERE token = ?", (tok,))
+                self.conn.commit()
+                return None
+        return sess
+
+    def delete_auth_session(self, token: str) -> None:
+        tok = str(token or "").strip()
+        if not tok:
+            return
+        with self.lock:
+            self.conn.execute("DELETE FROM auth_sessions WHERE token = ?", (tok,))
+            self.conn.commit()
