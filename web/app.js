@@ -195,14 +195,6 @@ function updateChromeFromStore() {
             <span><strong>${esc(nseBadge.label)}</strong> (${esc(bseBadge.label)}) — ${esc(errMsg)}. Latest data: <strong>${esc(fresh.dataTs)}</strong> (not live).</span>
             <button type="button" class="dx-btn-ghost dx-btn-xs" id="bn-refresh">Refresh</button>
           </div>`);
-      } else if (!nseBadge.isOpen) {
-        const tone = nseBadge.status === "HOLIDAY" || nseBadge.status === "PRE_OPEN" ? "tone-gold" : "tone-neutral";
-        const detail = ms.holiday_name || ms.special_session_name || ms.session?.name || ms.day || "";
-        parts.push(`
-          <div class="dx-banner ${tone}">
-            <span><strong>${esc(nseBadge.label)}</strong> · ${esc(bseBadge.label)} (${esc(ms.day || "")}, ${esc(ms.date || "")} IST${detail ? ` · ${esc(detail)}` : ""}). Last data as of <strong>${esc(fresh.dataTs)}</strong> (not live)${nextLbl}</span>
-            <button type="button" class="dx-btn-ghost dx-btn-xs" id="bn-refresh">Refresh</button>
-          </div>`);
       } else if (store.fromCacheOnly) {
         parts.push(`
           <div class="dx-banner tone-neutral">
