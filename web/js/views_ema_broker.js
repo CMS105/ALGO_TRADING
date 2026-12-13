@@ -141,17 +141,90 @@ export function mountEmaCrossovers(mountEl, store, router) {
 export function mountBrokerIntegration(mountEl, store) {
   let state = null;
   let busy = false;
+  let authChecked = false;
+  let needsPin = true;
+  let pinUnlocked = false;
+  let brokerPinToken = "";
+  let pinError = "";
+
+  const pinHeaders = (extra = {}) => (
+    brokerPinToken ? { ...extra, "X-Broker-Pin-Token": brokerPinToken } : { ...extra }
+  );
 
   const loadStatus = async () => {
     try {
-      state = await store._apiJson("/api/broker/groww/status");
+      state = await store._apiJson("/api/broker/groww/status", { headers: pinHeaders() });
     } catch (err) {
-      showToast(`Groww status error: ${err.message}`, "neg");
+      if (String(err?.message || "").toLowerCase().includes("pin")) {
+        pinUnlocked = false;
+        brokerPinToken = "";
+        pinError = err.message;
+      } else {
+        showToast(`Groww status error: ${err.message}`, "neg");
+      }
     }
     render();
   };
 
   const render = () => safeRenderWidget(mountEl, () => {
+    if (!authChecked) {
+      mountEl.innerHTML = `<section class="dx-card"><p class="dx-muted-sm">Checking Groww Broker security gate...</p></section>`;
+      return;
+    }
+
+    if (needsPin && !pinUnlocked) {
+      mountEl.innerHTML = `
+        <div class="dx-page-head">
+          <div>
+            <h1 class="dx-h1">Broker Integration — Groww</h1>
+            <p class="dx-sub">Enter your 4-digit DHANVIX PIN each time you open Groww Broker Integration.</p>
+          </div>
+          <span class="dx-badge gold">PIN PROTECTED</span>
+        </div>
+        <section class="dx-card" style="max-width:440px;">
+          <div class="dx-card-head"><h2>Unlock Groww Broker Tab</h2></div>
+          <p class="dx-muted-sm" style="margin-bottom:12px;">Your Groww API connection, holdings, positions, and funds are locked behind your 4-digit PIN.</p>
+          <form id="groww-pin-form" class="dx-col-gap">
+            <div class="dx-field">
+              <label for="grw-pin-input">4-Digit PIN</label>
+              <input id="grw-pin-input" class="dx-input" type="password" inputmode="numeric" pattern="\\d{4}" maxlength="4" required autofocus autocomplete="off" placeholder="••••" />
+            </div>
+            ${pinError ? `<div class="dx-why-box" style="border-left-color:var(--neg);color:var(--neg);">${esc(pinError)}</div>` : ""}
+            <button type="submit" class="dx-btn-gold dx-btn-sm" ${busy ? "disabled" : ""}>Unlock Broker Integration</button>
+          </form>
+        </section>`;
+
+      mountEl.querySelector("#groww-pin-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const pin = mountEl.querySelector("#grw-pin-input")?.value?.trim() || "";
+        if (!/^\d{4}$/.test(pin)) {
+          pinError = "Enter your 4-digit PIN.";
+          render();
+          return;
+        }
+        busy = true; pinError = ""; render();
+        try {
+          const res = await fetch("/api/broker/groww/unlock-pin", {
+            method: "POST",
+            headers: store._authHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ pin }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.detail || "Invalid 4-digit PIN.");
+          brokerPinToken = String(data.broker_pin_token || "");
+          pinUnlocked = true;
+          pinError = "";
+          await loadStatus();
+        } catch (err) {
+          pinError = err.message || "Invalid 4-digit PIN.";
+        } finally {
+          busy = false;
+          render();
+        }
+      });
+      return;
+    }
+
     const conn = state?.connection || {};
     const status = String(conn.status || "DISCONNECTED").toUpperCase();
     const isConn = status === "CONNECTED";
@@ -171,6 +244,7 @@ export function mountBrokerIntegration(mountEl, store) {
         <div class="dx-row-gap">
           <span class="dx-badge gold">READ-ONLY</span>
           <span class="dx-badge ${badgeCls}">${esc(status)}</span>
+          ${needsPin ? `<button type="button" class="dx-btn-ghost dx-btn-xs" id="grw-lock-tab">Lock Tab</button>` : ""}
         </div>
       </div>
 
@@ -294,7 +368,7 @@ export function mountBrokerIntegration(mountEl, store) {
       try {
         await store._apiJson("/api/broker/groww/connect", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: pinHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({ api_key, api_secret }),
         });
         showToast("Groww connected & synced (read-only)", "pos");
@@ -304,10 +378,18 @@ export function mountBrokerIntegration(mountEl, store) {
       } finally { busy = false; render(); }
     });
 
+    mountEl.querySelector("#grw-lock-tab")?.addEventListener("click", () => {
+      pinUnlocked = false;
+      brokerPinToken = "";
+      state = null;
+      pinError = "";
+      render();
+    });
+
     mountEl.querySelector("#grw-test")?.addEventListener("click", async () => {
       busy = true; render();
       try {
-        await store._apiJson("/api/broker/groww/test", { method: "POST" });
+        await store._apiJson("/api/broker/groww/test", { method: "POST", headers: pinHeaders() });
         showToast("Groww connection test OK", "pos");
         await loadStatus();
       } catch (err) {
@@ -318,7 +400,7 @@ export function mountBrokerIntegration(mountEl, store) {
     mountEl.querySelector("#grw-sync")?.addEventListener("click", async () => {
       busy = true; render();
       try {
-        await store._apiJson("/api/broker/groww/sync", { method: "POST" });
+        await store._apiJson("/api/broker/groww/sync", { method: "POST", headers: pinHeaders() });
         showToast("Groww account synced", "pos");
         await loadStatus();
       } catch (err) {
@@ -329,7 +411,7 @@ export function mountBrokerIntegration(mountEl, store) {
     mountEl.querySelector("#grw-disc")?.addEventListener("click", async () => {
       busy = true; render();
       try {
-        await store._apiJson("/api/broker/groww/disconnect", { method: "POST" });
+        await store._apiJson("/api/broker/groww/disconnect", { method: "POST", headers: pinHeaders() });
         showToast("Groww disconnected", "gold");
         await loadStatus();
       } catch (err) {
@@ -338,8 +420,29 @@ export function mountBrokerIntegration(mountEl, store) {
     });
   });
 
-  loadStatus();
-  return () => {};
+  render();
+  fetch("/api/auth/status", { cache: "no-store" })
+    .then((r) => r.json())
+    .then((st) => {
+      authChecked = true;
+      needsPin = Boolean(st?.registered);
+      if (!needsPin) {
+        pinUnlocked = true;
+        loadStatus();
+      } else {
+        render();
+      }
+    })
+    .catch(() => {
+      authChecked = true;
+      needsPin = true;
+      render();
+    });
+  return () => {
+    pinUnlocked = false;
+    brokerPinToken = "";
+    state = null;
+  };
 }
 
 
