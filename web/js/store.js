@@ -353,9 +353,13 @@ class DhanvixStore {
   }
 
   async _apiJson(url, opts = {}) {
+    const baseHeaders = { ...(opts.headers || {}) };
+    if (typeof opts.body === "string" && !baseHeaders["Content-Type"] && !baseHeaders["content-type"]) {
+      baseHeaders["Content-Type"] = "application/json";
+    }
     const res = await fetch(url, {
       ...opts,
-      headers: this._authHeaders(opts.headers || {}),
+      headers: this._authHeaders(baseHeaders),
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -366,7 +370,15 @@ class DhanvixStore {
           return this._apiJson(url, opts);
         }
       }
-      throw new Error(json.detail || `HTTP ${res.status}`);
+      let msg = `HTTP ${res.status}`;
+      if (Array.isArray(json.detail)) {
+        msg = json.detail.map((d) => (typeof d === "string" ? d : (d?.msg || JSON.stringify(d)))).join("; ");
+      } else if (json.detail && typeof json.detail === "object") {
+        msg = json.detail.message || json.detail.error || JSON.stringify(json.detail);
+      } else if (json.detail) {
+        msg = String(json.detail);
+      }
+      throw new Error(msg);
     }
     return json;
   }
