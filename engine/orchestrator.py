@@ -1954,7 +1954,11 @@ class MultiAgentOrchestrator:
             return {"ok": False, "error": "Could not identify the stock symbol. Example: 'I bought TATASTEEL' or 'I bought RELIANCE at 1345'."}
 
         low = txt.lower()
-        side = "SELL" if any(w in low for w in ("shorted", "i shorted", "sold fresh")) else "BUY"
+        is_short_phrase = bool(
+            re.search(r"\b(?:shorted|i\s+shorted|sold\s+fresh|entered\s+(?:a\s+)?short|sold\s+\S+\s+short|short\s+trade|bearish\s+position|/short)\b", low)
+        )
+        side = "SELL" if is_short_phrase else "BUY"
+        direction = "SHORT" if side == "SELL" else "LONG"
 
         m_px = re.search(r"(?:@|at|price|px|for)\s*(?:₹|rs\.?)?\s*(\d+(?:\.\d+)?)", low)
         m_qty = re.search(r"(\d{1,5})\s*(?:sh|shares|qty|lots?)\b", low)
@@ -2001,6 +2005,8 @@ class MultiAgentOrchestrator:
             target_1=t1,
             target_2=t2,
         )
+        if isinstance(pos, dict):
+            pos["direction"] = direction
         today_str = datetime.datetime.now(IST).strftime("%Y-%m-%d")
         self.storage.upsert_monitored_picks(today_str, [{
             "symbol": sym,
@@ -2235,24 +2241,37 @@ class MultiAgentOrchestrator:
                 detailed=False,
             )
 
-        # Short-entry intent (must be checked before Exit/Sold so "sold fresh <SYM>" opens a SHORT)
+        # Short-entry intent (must be checked before Exit/Sold so "sold <SYM> short" / "sold fresh <SYM>" opens a SHORT)
         is_short_entry = bool(
-            re.search(r"\b(?:i(?:'?ve|\s+have)?\s+shorted|shorted|sold\s+fresh|/short)\b", low)
+            re.search(
+                r"\b(?:i(?:'?ve|\s+have)?\s+shorted|shorted|sold\s+fresh|entered\s+(?:a\s+)?short|sold\s+\S+\s+short|short\s+trade|bearish\s+position|/short)\b",
+                low,
+            )
         ) and not re.search(r"\b(?:should|can|could|shall|which|what|if|when|good\s+to)\b", low)
 
-        # Exit / Sold / Covered Intent
-        is_sold = (not is_short_entry) and bool(
-            re.search(r"\b(?:i(?:'?ve|\s+have)?\s+(?:sold|covered)|sold|covered|bought\s+back|exited|closed|squared\s+off|/sold|/cover|/exit)\b", low)
+        # Explicit exit vs bare "sold <SYM>" ambiguity handling
+        is_explicit_exit = (not is_short_entry) and bool(
+            re.search(r"\b(?:i(?:'?ve|\s+have)?\s+covered|covered|bought\s+back|exited|closed|squared\s+off|/cover|/exit)\b", low)
         )
-        if is_sold and not re.search(r"\b(?:should|can|if|when|why)\b", low):
+        is_bare_sold = (not is_short_entry) and (not is_explicit_exit) and bool(
+            re.search(r"\b(?:i(?:'?ve|\s+have)?\s+sold|sold|/sold)\b", low)
+        )
+        if (is_explicit_exit or is_bare_sold) and not re.search(r"\b(?:should|can|if|when|why)\b", low):
             if "all" in re.findall(r"[a-z]+", low):
                 closed = self.storage.close_user_position(None)
                 return f"Monitoring stopped for: {', '.join(closed)}." if closed else "No active monitored holdings right now."
             sym = self._extract_symbol_from_text(raw)
-            if not sym:
-                active = self.storage.get_active_user_positions()
-                if len(active) == 1:
-                    sym = active[0]["symbol"]
+            active = self.storage.get_active_user_positions()
+            active_syms = {str(p.get("symbol") or "").upper() for p in active}
+            if not sym and len(active) == 1:
+                sym = active[0]["symbol"]
+            if sym and is_bare_sold and sym.upper() not in active_syms:
+                return (
+                    f"Clarification needed for {sym}:\n"
+                    f"• {sym} is not in your active monitored holdings.\n"
+                    f"• Reply 'I shorted {sym}' to monitor a new SHORT position.\n"
+                    f"• Reply 'Exited {sym}' if you closed an external holding."
+                )
             if sym:
                 closed = self.storage.close_user_position(sym)
                 if closed:
@@ -2263,7 +2282,10 @@ class MultiAgentOrchestrator:
         # Bought / Shorted / Holding Intent (never hijack "should i buy / which stock to buy")
         is_bought = is_short_entry or (
             bool(
-                re.search(r"\b(?:i(?:'?ve|\s+have)?\s+bought|bought|buyed|purchased|entered|holding|took\s+(?:a\s+)?(?:trade|buy|short|position)|/bought)\b", low)
+                re.search(
+                    r"\b(?:i(?:'?ve|\s+have)?\s+bought|bought|buyed|purchased|entered\s+(?:a\s+)?(?:long|trade|position)|holding(?:\s+a)?\s+(?:long|bullish|bearish)?|took\s+(?:a\s+)?(?:trade|buy|long|short|position)|/bought)\b",
+                    low,
+                )
             )
             and not re.search(r"\b(?:should|can|could|shall|which|what|if|when|good\s+to)\b", low)
         )
@@ -2272,13 +2294,19 @@ class MultiAgentOrchestrator:
             if not reg.get("ok"):
                 return reg.get("error", "Could not start position tracking.")
             p = reg["position"]
-            exit_action = "COVER / EXIT SHORT ASAP" if p["side"] == "SELL" else "SELL ASAP"
-            close_hint = f"Reply 'Covered {p['symbol']}' when you exit." if p["side"] == "SELL" else f"Reply 'Sold {p['symbol']}' when you exit."
+            dir_lbl = p.get("direction") or ("SHORT" if p["side"] == "SELL" else "LONG")
+            exit_action = "COVER / EXIT SHORT ASAP" if dir_lbl == "SHORT" else "SELL ASAP"
+            close_hint = f"Reply 'Covered {p['symbol']}' when you exit." if dir_lbl == "SHORT" else f"Reply 'Sold {p['symbol']}' when you exit."
             lines = [
-                f"LIVE MONITORING ACTIVE: {p['side']} {p['symbol']} @ ₹{p['buy_price']:.2f}",
-                f"Target: ₹{p['target_1']:.2f} (T2 ₹{p['target_2']:.2f}) | SL: ₹{p['stop_loss']:.2f} | Exit: 15:10 IST",
-                f"All agents active (Technical 5m/15m, MA 20/200, SMC, Pattern, AI/ML, News, Risk). I will alert {exit_action} immediately if anything turns wrong.",
-                close_hint,
+                f"📡 DHANVIX — LIVE MONITORING ACTIVE",
+                f"• Stock: {p['symbol']}",
+                f"• Direction: {dir_lbl}",
+                f"• Entry Price: ₹{p['buy_price']:.2f}",
+                f"• Target 1: ₹{p['target_1']:.2f}",
+                f"• Target 2: ₹{p['target_2']:.2f}",
+                f"• Stop Loss: ₹{p['stop_loss']:.2f}",
+                f"• Exit Rule: {exit_action} alert if structure breaks (or 15:10 IST)",
+                f"• {close_hint}",
             ]
             if reg.get("immediate_warnings"):
                 lines.append("")
@@ -2305,6 +2333,46 @@ class MultiAgentOrchestrator:
 
         res = self.answer_assistant_query(txt)
         return res.get("answer", "Unable to analyze right now.")
+
+    def scan_ema_20_200_crossovers(
+        self,
+        symbols: Optional[List[str]] = None,
+        timeframes: tuple = ("15m", "1h", "1d"),
+        notify_telegram: bool = True,
+    ) -> Dict[str, Any]:
+        """Scan eligible stocks for confirmed EMA 20/200 crossovers and alert Telegram once per event."""
+        from agents.ma_phase_agent import detect_ema_20_200_crossover, format_ema_crossover_telegram
+
+        pool = list(symbols or [])
+        if not pool:
+            with self.lock:
+                pool = [str(s.get("symbol")) for s in self.scanner_stocks[:20] if s.get("symbol")]
+            if not pool:
+                pool = [self.active_symbol or "RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK", "SBIN"]
+
+        new_events: List[Dict[str, Any]] = []
+        for sym in pool[:20]:
+            for tf in timeframes:
+                period = "1y" if tf == "1d" else ("60d" if tf == "1h" else "30d")
+                try:
+                    res = self.market_adapter.get_historical_data_with_meta(sym, interval=tf, period=period, exchange="NSE")
+                    df = res.get("df")
+                    freshness = str((res.get("quality") or {}).get("freshness") or "CONFIRMED")
+                    ev = detect_ema_20_200_crossover(sym, df, timeframe=tf, freshness=freshness)
+                    if ev and self.storage.record_ema_crossover_event(ev):
+                        new_events.append(ev)
+                        if notify_telegram:
+                            self.alerts.broadcast(
+                                format_ema_crossover_telegram(ev),
+                                symbol=ev["symbol"],
+                                channels=["TELEGRAM"],
+                                title=f"EMA 20/200 {ev['event_type']} {ev['symbol']}",
+                                category="EMA_CROSSOVER",
+                                dedup_key=ev["event_id"],
+                            )
+                except Exception:
+                    continue
+        return {"ok": True, "scanned": len(pool[:20]), "new_events": new_events}
 
     def get_dashboard_state(self) -> Dict[str, Any]:
         with self.lock:

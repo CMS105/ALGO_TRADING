@@ -61,11 +61,19 @@ def format_finalized_trade_alert(signal: Dict[str, Any]) -> str:
     summary = str(signal.get("explanation") or signal.get("decision_explanation") or "Aligned setup passed risk gates.")[:140]
 
     return "\n".join([
-        f"DHANVIX SIGNAL [{direction}] {ex}:{sym}",
-        f"Strategy: {strat} | Regime: {regime} | Conf: {conf_str}",
-        f"Entry: ₹{entry:.2f} | SL: ₹{sl:.2f} | T1: ₹{t1:.2f} | T2: ₹{t2:.2f} (R:R 1:{rr})",
-        f"Summary: {summary} | RL: {rl_act} [SIMULATED PAPER]",
-        f"Reply: BOUGHT {sym} {entry:.2f}",
+        f"📡 DHANVIX — SIGNAL [{direction}] {ex}:{sym}",
+        f"• Direction: {direction}",
+        f"• Strategy: {strat}",
+        f"• Regime: {regime}",
+        f"• Conviction: {conf_str}",
+        f"• Entry: ₹{entry:.2f}",
+        f"• Stop Loss: ₹{sl:.2f}",
+        f"• Target 1: ₹{t1:.2f}",
+        f"• Target 2: ₹{t2:.2f}",
+        f"• Risk/Reward: 1:{rr}",
+        f"• Summary: {summary}",
+        f"• Mode: RL {rl_act} [SIMULATED PAPER]",
+        f"• Reply: '{'I shorted' if direction == 'SHORT' else 'I bought'} {sym} {entry:.2f}'",
     ])
 
 

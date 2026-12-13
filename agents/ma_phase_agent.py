@@ -384,3 +384,115 @@ def evaluate_stock_ma_phase_signal(
         "ma20_200": ma,
         "market_phase": phase,
     }
+
+
+def detect_ema_20_200_crossover(
+    symbol: str,
+    df: pd.DataFrame,
+    timeframe: str = "15m",
+    stock_name: Optional[str] = None,
+    market_trend: str = "NEUTRAL",
+    use_completed_bar: bool = True,
+    freshness: str = "CONFIRMED",
+) -> Optional[Dict[str, Any]]:
+    """
+    Detect confirmed EMA 20 / EMA 200 crossover on completed candles.
+    Bullish: prev_ema20 <= prev_ema200 and curr_ema20 > curr_ema200.
+    Bearish: prev_ema20 >= prev_ema200 and curr_ema20 < curr_ema200.
+    """
+    if df is None or df.empty or len(df) < 203:
+        return None
+    work = df.iloc[:-1] if (use_completed_bar and len(df) > 203) else df
+    if len(work) < 202:
+        return None
+
+    close = work["Close"].astype(float)
+    vol = work["Volume"].astype(float) if "Volume" in work.columns else pd.Series(np.zeros(len(work)), index=work.index)
+    ema20 = close.ewm(span=20, adjust=False).mean()
+    ema200 = close.ewm(span=200, adjust=False).mean()
+
+    prev20, curr20 = float(ema20.iloc[-2]), float(ema20.iloc[-1])
+    prev200, curr200 = float(ema200.iloc[-2]), float(ema200.iloc[-1])
+
+    event_type = None
+    trend = None
+    if prev20 <= prev200 and curr20 > curr200:
+        event_type = "BULLISH_CROSSOVER"
+        trend = "UPTREND"
+    elif prev20 >= prev200 and curr20 < curr200:
+        event_type = "BEARISH_CROSSOVER"
+        trend = "DOWNTREND"
+    if not event_type:
+        return None
+
+    ltp = round(float(close.iloc[-1]), 2)
+    avg_vol = float(vol.tail(20).mean() or 0.0)
+    curr_vol = float(vol.iloc[-1] or 0.0)
+    vol_confirmed = bool(avg_vol > 0 and curr_vol >= 1.2 * avg_vol)
+
+    # RSI 14
+    delta = close.diff()
+    gain = delta.clip(lower=0.0).rolling(14).mean()
+    loss = (-delta.clip(upper=0.0)).rolling(14).mean()
+    rs = float(gain.iloc[-1] or 0.0) / max(1e-6, float(loss.iloc[-1] or 0.0))
+    rsi_14 = round(100.0 - (100.0 / (1.0 + rs)), 1)
+
+    # Session VWAP approximation over trailing 30 bars
+    tp = (work["High"].astype(float) + work["Low"].astype(float) + close) / 3.0
+    v_tail = vol.tail(30)
+    vwap_val = float((tp.tail(30) * v_tail).sum() / max(1e-6, float(v_tail.sum()))) if float(v_tail.sum()) > 0 else ltp
+    vwap_pos = "ABOVE" if ltp >= vwap_val else "BELOW"
+
+    sep_pct = abs(curr20 - curr200) / max(1e-6, curr200) * 100.0
+    if vol_confirmed and sep_pct >= 0.05:
+        strength = "STRONG"
+    elif vol_confirmed or sep_pct >= 0.03:
+        strength = "MODERATE"
+    else:
+        strength = "WEAK"
+
+    idx_last = work.index[-1]
+    candle_ts = idx_last.isoformat() if hasattr(idx_last, "isoformat") else str(idx_last)
+    sym_u = str(symbol or "").upper()
+    tf_l = str(timeframe or "15m").lower()
+    return {
+        "event_id": f"{sym_u}_{tf_l}_{event_type}_{candle_ts}",
+        "symbol": sym_u,
+        "stock_name": stock_name or sym_u,
+        "timeframe": tf_l,
+        "event_type": event_type,
+        "trend": trend,
+        "price": ltp,
+        "ema_20": round(curr20, 2),
+        "ema_200": round(curr200, 2),
+        "volume_confirmed": vol_confirmed,
+        "rsi_14": rsi_14,
+        "vwap_position": vwap_pos,
+        "market_trend": str(market_trend or "NEUTRAL").upper(),
+        "confirmation_strength": strength,
+        "freshness": freshness,
+        "candle_ts": candle_ts,
+        "detected_ist": datetime.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"),
+    }
+
+
+def format_ema_crossover_telegram(ev: Dict[str, Any]) -> str:
+    """Format an EMA 20/200 crossover alert in clean Telegram bullet-point format."""
+    sig = "BULLISH CROSSOVER" if ev.get("event_type") == "BULLISH_CROSSOVER" else "BEARISH CROSSOVER"
+    icon = "📈" if sig == "BULLISH CROSSOVER" else "📉"
+    return "\n".join([
+        f"{icon} DHANVIX — EMA CROSSOVER",
+        f"• Stock: {ev.get('symbol')} ({ev.get('stock_name') or ev.get('symbol')})",
+        f"• Signal: {sig}",
+        f"• Trend: {ev.get('trend')}",
+        f"• Timeframe: {str(ev.get('timeframe') or '').upper()}",
+        f"• Current Price: ₹{float(ev.get('price') or 0.0):.2f}",
+        f"• EMA 20: ₹{float(ev.get('ema_20') or 0.0):.2f}",
+        f"• EMA 200: ₹{float(ev.get('ema_200') or 0.0):.2f}",
+        f"• Volume: {'CONFIRMED' if ev.get('volume_confirmed') else 'NOT CONFIRMED'}",
+        f"• RSI: {ev.get('rsi_14', 50.0)}",
+        f"• VWAP: {ev.get('vwap_position', 'NEUTRAL')}",
+        f"• Market Trend: {ev.get('market_trend', 'NEUTRAL')}",
+        f"• Strength: {ev.get('confirmation_strength', 'MODERATE')} ({ev.get('freshness', 'CONFIRMED')})",
+        f"• Detected At: {ev.get('detected_ist', '')}",
+    ])

@@ -491,6 +491,10 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
     if jtype == JobType.MARKET_SCAN:
         stocks = orchestrator.refresh_cash_scanner(force=True)
         orchestrator.refresh_trending_picks(max_picks=6, deep_analyze_count=3)
+        try:
+            orchestrator.scan_ema_20_200_crossovers(timeframes=("15m",), notify_telegram=True)
+        except Exception:
+            pass
         return f"Scanned {len(stocks)} cash equities"
 
     if jtype == JobType.SYMBOL_ANALYSIS:
