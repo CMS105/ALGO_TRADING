@@ -729,8 +729,8 @@ def scan_ema_crossovers_endpoint():
 
 
 class GrowwConnectRequest(BaseModel):
-    api_key: str = Field(..., min_length=4, max_length=512)
-    api_secret: str = Field(..., min_length=4, max_length=512)
+    api_key: str = Field(..., min_length=4, max_length=4096)
+    api_secret: str = Field(..., min_length=4, max_length=4096)
 
 
 @app.get("/api/broker/groww/status")
