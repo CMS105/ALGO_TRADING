@@ -294,6 +294,7 @@ export function mountBrokerIntegration(mountEl, store) {
       try {
         await store._apiJson("/api/broker/groww/connect", {
           method: "POST",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ api_key, api_secret }),
         });
         showToast("Groww connected & synced (read-only)", "pos");
