@@ -113,8 +113,107 @@ function renderNavMenus(router) {
   }
 }
 
+function updateHeaderTickerTape(st) {
+  const tickerEl = document.getElementById("dx-hdr-ticker");
+  if (!tickerEl) return;
+
+  if (!tickerEl.dataset.bound) {
+    tickerEl.dataset.bound = "1";
+    tickerEl.addEventListener("click", async (e) => {
+      const btn = e.target.closest?.("[data-tk-sym]");
+      if (!btn) return;
+      const sym = btn.dataset.tkSym;
+      if (!sym) return;
+      if (btn.dataset.tkIndex === "1") {
+        window.location.hash = "#/scanner";
+        return;
+      }
+      showToast(`Loading ${sym}...`, "gold");
+      try {
+        await store.analyzeSymbol(sym);
+      } catch (err) {
+        showToast(`Could not load ${sym}: ${err.message}`, "neg");
+      }
+    });
+  }
+
+  const items = [];
+  const seen = new Set();
+
+  // 1. Real index cues if non-zero
+  const cues = st?.watchlist?.global_cues || {};
+  const cueMeta = [
+    ["NIFTY_50", "NIFTY 50"],
+    ["SENSEX", "SENSEX"],
+    ["BANKNIFTY", "BANKNIFTY"],
+    ["INDIA_VIX", "INDIA VIX"],
+  ];
+  for (const [k, label] of cueMeta) {
+    const q = cues[k];
+    const v = Number(q?.value ?? q?.ltp ?? 0);
+    const pct = Number(q?.pct ?? q?.pct_change ?? 0);
+    if (Number.isFinite(v) && v > 0) {
+      seen.add(label);
+      items.push({ sym: label, pxText: v.toLocaleString("en-IN", { maximumFractionDigits: 2 }), pct, isIndex: true, meta: label });
+    }
+  }
+
+  // 2. Real scanner stocks (fallback to trending picks or watchlist items)
+  const sources = []
+    .concat(Array.isArray(st?.scanner?.stocks) ? st.scanner.stocks : [])
+    .concat(Array.isArray(st?.trending_picks) ? st.trending_picks : [])
+    .concat(Array.isArray(st?.watchlist?.items) ? st.watchlist.items : []);
+
+  for (const s of sources) {
+    const sym = String(s?.symbol || "").trim().toUpperCase();
+    const ltp = Number(s?.ltp ?? s?.entry ?? s?.entry_zone_high ?? 0);
+    if (!sym || seen.has(sym) || !Number.isFinite(ltp) || ltp <= 0) continue;
+    seen.add(sym);
+    const pct = Number(s?.pct_change ?? 0);
+    const fresh = s?.freshness || st?.market_status?.status || "DELAYED";
+    items.push({
+      sym,
+      pxText: `₹${ltp.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      pct: Number.isFinite(pct) ? pct : 0,
+      isIndex: false,
+      meta: `${sym} · ${fresh} (click to analyze)`,
+    });
+    if (items.length >= 20) break;
+  }
+
+  if (!items.length) {
+    if (tickerEl.dataset.sig !== "__empty__") {
+      tickerEl.dataset.sig = "__empty__";
+      tickerEl.innerHTML = `<span class="dx-ticker-empty">NSE / BSE · Syncing market quotes…</span>`;
+    }
+    return;
+  }
+
+  const sig = items.map((it) => `${it.sym}:${it.pxText}:${it.pct.toFixed(2)}`).join("|");
+  if (tickerEl.dataset.sig === sig) return;
+  tickerEl.dataset.sig = sig;
+
+  const renderGroup = (ariaHidden) => `
+    <div class="dx-ticker-group"${ariaHidden ? ' aria-hidden="true"' : ""}>
+      ${items.map((it) => {
+        const up = it.pct >= 0;
+        const pctStr = `${up ? "▲" : "▼"} ${up ? "+" : ""}${it.pct.toFixed(2)}%`;
+        return `<button type="button" class="dx-ticker-item" data-tk-sym="${esc(it.sym)}" data-tk-index="${it.isIndex ? "1" : "0"}" title="${esc(it.meta)}"${ariaHidden ? ' tabindex="-1"' : ""}>
+          <span class="dx-ticker-sym">${esc(it.sym)}</span>
+          <span class="dx-ticker-px">${esc(it.pxText)}</span>
+          <span class="dx-ticker-chg ${up ? "up" : "dn"}">${esc(pctStr)}</span>
+        </button>`;
+      }).join("")}
+    </div>`;
+
+  const dur = Math.max(24, Math.round(items.length * 2.8));
+  tickerEl.style.setProperty("--dx-ticker-dur", `${dur}s`);
+  tickerEl.innerHTML = `<div class="dx-ticker-track">${renderGroup(false)}${renderGroup(true)}</div>`;
+}
+
 function updateChromeFromStore() {
   const st = store.state;
+  updateHeaderTickerTape(st);
   const isPro = store.prefs.mode === "pro";
 
   const modeChip = document.getElementById("hdr-mode-chip");
