@@ -117,6 +117,8 @@ _PROTECTED_POST_PREFIXES = (
     "/api/validation/",
     "/api/rl/",
     "/api/broker/",
+    "/api/daily-reports/",
+    "/api/ai-learnings",
     "/api/assistant/push-daily",
 )
 
@@ -862,6 +864,63 @@ def broker_groww_disconnect():
     ORCH.storage.disconnect_broker("GROWW")
     ORCH.storage.record_broker_audit("GROWW", "DISCONNECT", "OK", "Disconnected and purged encrypted credentials")
     return {"ok": True, "status": "DISCONNECTED"}
+
+
+@app.get("/api/daily-reports")
+def list_daily_reports(
+    date: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    limit: int = Query(60, ge=1, le=365),
+):
+    reports = ORCH.storage.list_daily_ai_reports(limit=limit, date_filter=date, search=q)
+    return {
+        "ok": True,
+        "scheduled_time_ist": os.getenv("DAILY_REPORT_TIME_IST", "17:00"),
+        "latest": reports[0] if reports else None,
+        "reports": reports,
+    }
+
+
+@app.post("/api/daily-reports/generate")
+def generate_daily_report_endpoint(report_date: Optional[str] = Query(None), force: bool = Query(True)):
+    from core.daily_report import generate_and_store_daily_report
+    rep = generate_and_store_daily_report(
+        ORCH.storage,
+        orchestrator=ORCH,
+        report_date=report_date,
+        trigger_mode="MANUAL",
+        force=force,
+    )
+    return {"ok": True, "report": rep}
+
+
+@app.get("/api/daily-reports/{report_date}/pdf")
+def download_daily_report_pdf(report_date: str, download: bool = Query(True)):
+    from pathlib import Path
+    from fastapi.responses import Response
+
+    rep = ORCH.storage.get_daily_ai_report(report_date, include_pdf=True)
+    if not rep:
+        raise HTTPException(status_code=404, detail=f"No report found for {report_date}")
+    pdf_bytes = rep.get("pdf_bytes")
+    if not pdf_bytes and rep.get("pdf_path"):
+        p = Path(str(rep["pdf_path"]))
+        if p.exists():
+            pdf_bytes = p.read_bytes()
+    if not pdf_bytes:
+        raise HTTPException(status_code=404, detail="PDF file not available for this report")
+    disp = "attachment" if download else "inline"
+    fname = f"DHANVIX_Daily_AI_Report_{report_date}.pdf"
+    return Response(
+        content=bytes(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'{disp}; filename="{fname}"'},
+    )
+
+
+@app.get("/api/ai-learnings")
+def get_ai_learnings(status: Optional[str] = Query(None), limit: int = Query(100, ge=1, le=500)):
+    return {"ok": True, "learnings": ORCH.storage.list_ai_learnings(status=status, limit=limit)}
 
 
 @app.get("/api/validation/state")

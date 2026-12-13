@@ -340,3 +340,130 @@ export function mountBrokerIntegration(mountEl, store) {
   loadStatus();
   return () => {};
 }
+
+
+export function mountDailyReports(mountEl, store) {
+  let reports = [];
+  let latest = null;
+  let scheduledTime = "17:00";
+  let busy = false;
+  let filterDate = "";
+  let searchQ = "";
+
+  const loadReports = async () => {
+    try {
+      const qs = new URLSearchParams();
+      if (filterDate) qs.set("date", filterDate);
+      if (searchQ) qs.set("q", searchQ);
+      const res = await store._apiJson(`/api/daily-reports?${qs.toString()}`);
+      reports = res?.reports || [];
+      latest = res?.latest || reports[0] || null;
+      scheduledTime = res?.scheduled_time_ist || "17:00";
+    } catch (err) {
+      showToast(`Daily reports load error: ${err.message}`, "neg");
+    }
+    render();
+  };
+
+  const render = () => safeRenderWidget(mountEl, () => {
+    const l = latest || {};
+    const pnl = Number(l.paper_net_pnl_inr || 0);
+    mountEl.innerHTML = `
+      <div class="dx-page-head">
+        <div>
+          <h1 class="dx-h1">AI Daily Reports</h1>
+          <p class="dx-sub">Automated daily Paper Trading, RL Training, Pattern Discovery &amp; Model Improvement PDF reports (auto-scheduled at ${esc(scheduledTime)} IST).</p>
+        </div>
+        <div class="dx-row-gap">
+          <span class="dx-badge gold">AUTO ${esc(scheduledTime)} IST</span>
+          <button type="button" class="dx-btn-gold dx-btn-sm" id="rep-gen-btn" ${busy ? "disabled" : ""}>${busy ? "Generating PDF..." : "GENERATE TODAY'S REPORT"}</button>
+        </div>
+      </div>
+
+      <div class="dx-kpi-grid" style="margin-bottom:16px;">
+        <div class="dx-kpi"><span>Latest Report Date</span><strong>${esc(l.report_date || "None yet")}</strong></div>
+        <div class="dx-kpi"><span>Paper Trading Daily P&amp;L</span><strong class="${pnl >= 0 ? "pos" : "neg"}">${fmtINR(pnl)}</strong></div>
+        <div class="dx-kpi"><span>RL Training Status</span><strong>${esc(l.rl_training_status || "NO_TRAINING")}</strong></div>
+        <div class="dx-kpi"><span>Training Steps / Exp</span><strong>${Number(l.rl_training_steps || 0)} steps / ${Number(l.rl_experiences_used || 0)} exp</strong></div>
+        <div class="dx-kpi"><span>Model Version</span><strong>${esc(l.model_version || "NONE")}</strong></div>
+        <div class="dx-kpi"><span>Model Improvement</span><strong>${esc(l.model_improvement_status || "INSUFFICIENT_EVIDENCE")}</strong></div>
+      </div>
+
+      <section class="dx-card">
+        <div class="dx-card-head">
+          <h2>Report History (${reports.length})</h2>
+          <div class="dx-row-gap" style="flex-wrap:wrap;">
+            <input id="rep-f-date" type="date" class="dx-input" style="max-width:165px;" value="${esc(filterDate)}" />
+            <input id="rep-f-q" type="text" class="dx-input" style="max-width:185px;" placeholder="Search model/status..." value="${esc(searchQ)}" />
+            <button type="button" class="dx-btn-outline dx-btn-sm" id="rep-filter-btn">Filter</button>
+          </div>
+        </div>
+        <div class="dx-table-wrap">
+          <table class="dx-table">
+            <thead>
+              <tr>
+                <th>Date</th><th>Paper P&amp;L</th><th>RL Training</th><th>Steps</th><th>Exp Used</th><th>Model Version</th><th>Improvement</th><th>Status</th><th>PDF Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${reports.length ? reports.map((r) => {
+                const rp = Number(r.paper_net_pnl_inr || 0);
+                return `
+                  <tr>
+                    <td><strong>${esc(r.report_date)}</strong><div class="dx-muted-sm">${esc(r.generated_ist || "")}</div></td>
+                    <td class="${rp >= 0 ? "pos" : "neg"}">${fmtINR(rp)}</td>
+                    <td>${esc(r.rl_training_status)}</td>
+                    <td>${Number(r.rl_training_steps || 0)}</td>
+                    <td>${Number(r.rl_experiences_used || 0)}</td>
+                    <td>${esc(r.model_version || "-")}</td>
+                    <td>${esc(r.model_improvement_status)}</td>
+                    <td><span class="dx-badge ${r.status === "COMPLETED" ? "pos" : "gold"}">${esc(r.status)}</span></td>
+                    <td>
+                      <div class="dx-row-gap">
+                        <a class="dx-btn-outline dx-btn-xs" href="/api/daily-reports/${encodeURIComponent(r.report_date)}/pdf?download=false" target="_blank" rel="noopener">Preview</a>
+                        <a class="dx-btn-gold dx-btn-xs" href="/api/daily-reports/${encodeURIComponent(r.report_date)}/pdf?download=true">Download PDF</a>
+                        <button type="button" class="dx-btn-ghost dx-btn-xs rep-regen" data-date="${esc(r.report_date)}" ${busy ? "disabled" : ""}>Regenerate</button>
+                      </div>
+                    </td>
+                  </tr>`;
+              }).join("") : `<tr><td colspan="9" class="dx-muted-sm">No daily reports generated yet. Click "GENERATE TODAY'S REPORT" above.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </section>`;
+
+    mountEl.querySelector("#rep-gen-btn")?.addEventListener("click", async () => {
+      busy = true; render();
+      try {
+        await store._apiJson("/api/daily-reports/generate?force=true", { method: "POST" });
+        showToast("Today's AI & RL Intelligence PDF generated", "pos");
+        await loadReports();
+      } catch (err) {
+        showToast(`Generate failed: ${err.message}`, "neg");
+      } finally { busy = false; render(); }
+    });
+
+    mountEl.querySelector("#rep-filter-btn")?.addEventListener("click", () => {
+      filterDate = mountEl.querySelector("#rep-f-date")?.value || "";
+      searchQ = (mountEl.querySelector("#rep-f-q")?.value || "").trim();
+      loadReports();
+    });
+
+    mountEl.querySelectorAll(".rep-regen").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const dt = btn.dataset.date;
+        busy = true; render();
+        try {
+          await store._apiJson(`/api/daily-reports/generate?report_date=${encodeURIComponent(dt)}&force=true`, { method: "POST" });
+          showToast(`Regenerated report for ${dt}`, "pos");
+          await loadReports();
+        } catch (err) {
+          showToast(`Regenerate failed: ${err.message}`, "neg");
+        } finally { busy = false; render(); }
+      });
+    });
+  });
+
+  loadReports();
+  return () => {};
+}

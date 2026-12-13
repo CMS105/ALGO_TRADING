@@ -30,3 +30,4 @@ loguru>=0.7.0
 pytest>=8.0.0
 cryptography>=42.0.0
 growwapi>=0.0.8
+fpdf2>=2.8.0
