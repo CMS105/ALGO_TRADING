@@ -29,6 +29,7 @@ class JobType:
     RL_RESEARCH_MAINTENANCE = "RL_RESEARCH_MAINTENANCE"
     RL_INFERENCE = "RL_INFERENCE"
     RL_TRAINING = "RL_TRAINING"
+    DAILY_AI_REPORT = "DAILY_AI_REPORT"
 
 
 def _ist_now(now_dt: Optional[datetime.datetime] = None) -> datetime.datetime:
@@ -432,6 +433,13 @@ class MarketSchedulePlanner:
                     "idempotency_key": f"rl_train_{date_str}",
                     "payload": {"trigger_mode": "SCHEDULED", "date": date_str},
                 })
+            report_hhmm = os.getenv("DAILY_REPORT_TIME_IST", "17:00").strip() or "17:00"
+            if hhmm >= report_hhmm:
+                due.append({
+                    "job_type": JobType.DAILY_AI_REPORT,
+                    "idempotency_key": f"daily_report_{date_str}",
+                    "payload": {"trigger_mode": "SCHEDULED", "date": date_str},
+                })
 
         # Overnight (both pre-dawn <08:30 & post-close >16:30): news refresh + daily research maintenance
         due.append({
@@ -590,6 +598,18 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
             symbol=str(payload.get("symbol") or "RELIANCE"),
         )
         return json.dumps(res, default=str, separators=(",", ":"))
+
+    if jtype == JobType.DAILY_AI_REPORT:
+        from core.daily_report import generate_and_store_daily_report
+        payload = json.loads(job.get("payload_json") or "{}")
+        rep = generate_and_store_daily_report(
+            orchestrator.storage,
+            orchestrator=orchestrator,
+            report_date=payload.get("date"),
+            trigger_mode=str(payload.get("trigger_mode") or "SCHEDULED"),
+            force=bool(payload.get("force", False)),
+        )
+        return f"Daily AI Report {rep.get('report_date')} ({rep.get('status')})"
 
     raise ValueError(f"Unsupported background job_type '{jtype}'")
 

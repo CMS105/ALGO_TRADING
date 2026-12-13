@@ -256,9 +256,11 @@ async function loadRouteView(routeId, mountEl, storeRef, routerRef) {
       return mod.mountRiskDesk(mountEl, storeRef);
     }
     case "ema-crossovers":
+    case "ai-daily-reports":
     case "broker-integration": {
       const mod = await import("/js/views_ema_broker.js");
       if (routeId === "ema-crossovers") return mod.mountEmaCrossovers(mountEl, storeRef, routerRef);
+      if (routeId === "ai-daily-reports") return mod.mountDailyReports(mountEl, storeRef, routerRef);
       return mod.mountBrokerIntegration(mountEl, storeRef, routerRef);
     }
     default: {
