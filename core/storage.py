@@ -4735,6 +4735,67 @@ class AssistantStorage:
             self.conn.execute("DELETE FROM auth_sessions WHERE token = ?", (tok,))
             self.conn.commit()
 
+    def _trusted_device_hmac_key(self, password_hash: str) -> bytes:
+        import hashlib
+        base = (
+            os.getenv("DHANVIX_CREDENTIAL_KEY")
+            or os.getenv("DHANVIX_API_TOKEN")
+            or "dhanvix-trusted-device-salt-v1"
+        )
+        return hashlib.sha256(f"{base}:{password_hash}".encode("utf-8")).digest()
+
+    def issue_trusted_device_token(self, user_id: int, ttl_seconds: int = 90 * 86400) -> str:
+        import hmac
+        import hashlib
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT id, email, password_hash FROM auth_users WHERE id = ?",
+                (int(user_id),),
+            ).fetchone()
+        if not row:
+            return ""
+        user = dict(row)
+        exp = int(time.time()) + max(3600, int(ttl_seconds))
+        payload = f"{int(user['id'])}.{exp}"
+        sig = hmac.new(
+            self._trusted_device_hmac_key(str(user.get("password_hash") or "")),
+            payload.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        return f"{payload}.{sig}"
+
+    def verify_trusted_device_token(self, token: str) -> Optional[Dict[str, Any]]:
+        import hmac
+        import hashlib
+        raw = str(token or "").strip()
+        parts = raw.split(".")
+        if len(parts) != 3:
+            return None
+        try:
+            uid = int(parts[0])
+            exp = int(parts[1])
+            sig = parts[2]
+        except Exception:
+            return None
+        if exp < int(time.time()):
+            return None
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT id, email, password_hash FROM auth_users WHERE id = ?",
+                (uid,),
+            ).fetchone()
+        if not row:
+            return None
+        user = dict(row)
+        expected = hmac.new(
+            self._trusted_device_hmac_key(str(user.get("password_hash") or "")),
+            f"{uid}.{exp}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        return {"id": int(user["id"]), "email": str(user["email"])}
+
     def record_ema_crossover_event(self, ev: Dict[str, Any]) -> bool:
         """Persist confirmed EMA 20/200 crossover event. Returns True if newly inserted, False if duplicate."""
         eid = str(ev.get("event_id") or "").strip()

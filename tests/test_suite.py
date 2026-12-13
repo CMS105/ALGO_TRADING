@@ -485,7 +485,7 @@ def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):
     assert all(p["rr"] >= 2.0 and p["qty"] * p["entry"] <= 10_000.0 for p in picks)
 
     simple_msg = adv.format_daily_0910_alert(picks, capital_inr=2_000.0, max_price=500.0, leverage_x=5.0)
-    assert "BUY " in simple_msg and "Target:" in simple_msg and "SL:" in simple_msg and "Exit:" in simple_msg
+    assert "• Direction: LONG" in simple_msg and "• Target 1:" in simple_msg and "• Stop Loss:" in simple_msg and "• Entry:" in simple_msg
 
     min_ans = adv.answer_query("9:24 am 10k capital buy?", {"scanner": {"stocks": sample_stocks}, "daily_risk": {}, "news": []}, detailed_override=False)
     det_ans = adv.answer_query("more info", {"scanner": {"stocks": sample_stocks}, "daily_risk": {}, "news": []}, detailed_override=True)
@@ -840,7 +840,7 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
     monkeypatch.setattr(orch.alerts, "broadcast", lambda msg, symbol="", channels=None, title="", priority="default": (urgent_calls.append((symbol, priority, channels, msg)) or [{"ok": True}]))
     orch.latest_quotes["TATASTEEL"] = {"ltp": 162.0}
     reply_bought = orch._handle_telegram_query("I have bought TATASTEEL at 162 sl 159")
-    assert "LIVE MONITORING ACTIVE: BUY TATASTEEL" in reply_bought
+    assert "LIVE MONITORING ACTIVE" in reply_bought and "• Stock: TATASTEEL" in reply_bought and "• Direction: LONG" in reply_bought
     assert len(tmp_storage.get_active_user_positions()) == 1
 
     # Question 'should i buy TATASTEEL' should NOT trigger position registration
