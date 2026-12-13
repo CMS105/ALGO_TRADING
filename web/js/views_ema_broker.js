@@ -450,6 +450,7 @@ export function mountDailyReports(mountEl, store) {
   let reports = [];
   let latest = null;
   let scheduledTime = "17:00";
+  let predSummary = null;
   let busy = false;
   let filterDate = "";
   let searchQ = "";
@@ -459,10 +460,14 @@ export function mountDailyReports(mountEl, store) {
       const qs = new URLSearchParams();
       if (filterDate) qs.set("date", filterDate);
       if (searchQ) qs.set("q", searchQ);
-      const res = await store._apiJson(`/api/daily-reports?${qs.toString()}`);
+      const [res, predRes] = await Promise.all([
+        store._apiJson(`/api/daily-reports?${qs.toString()}`),
+        store._apiJson("/api/predictions/performance/summary").catch(() => null),
+      ]);
       reports = res?.reports || [];
       latest = res?.latest || reports[0] || null;
       scheduledTime = res?.scheduled_time_ist || "17:00";
+      predSummary = predRes?.summary || null;
     } catch (err) {
       showToast(`Daily reports load error: ${err.message}`, "neg");
     }
@@ -472,6 +477,12 @@ export function mountDailyReports(mountEl, store) {
   const render = () => safeRenderWidget(mountEl, () => {
     const l = latest || {};
     const pnl = Number(l.paper_net_pnl_inr || 0);
+    const pa = predSummary || {};
+    const paCounts = pa.counts || {};
+    const paMet = pa.metrics || {};
+    const paEval = Number(paCounts.evaluated || 0);
+    const paAcc = paMet.directional_accuracy_pct != null ? `${Number(paMet.directional_accuracy_pct).toFixed(1)}% (n=${paMet.sample_size || paEval})` : `Insufficient (n=${paEval})`;
+    const paDrift = Number(paCounts.drift_review_models || 0);
     mountEl.innerHTML = `
       <div class="dx-page-head">
         <div>
@@ -492,6 +503,20 @@ export function mountDailyReports(mountEl, store) {
         <div class="dx-kpi"><span>Model Version</span><strong>${esc(l.model_version || "NONE")}</strong></div>
         <div class="dx-kpi"><span>Model Improvement</span><strong>${esc(l.model_improvement_status || "INSUFFICIENT_EVIDENCE")}</strong></div>
       </div>
+
+      <section class="dx-card" style="margin-bottom:16px;">
+        <div class="dx-card-head">
+          <h2>Predictive Chart Engine Accuracy (Separate from Paper P&amp;L &amp; RL)</h2>
+          <a href="#/prediction-performance" class="dx-btn-outline dx-btn-xs">Open Prediction Performance</a>
+        </div>
+        <div class="dx-kv-strip">
+          <span>Forecasts Generated: <strong>${Number(paCounts.generated || 0)}</strong></span>
+          <span>Evaluated / Pending: <strong>${paEval} / ${Number(paCounts.pending_evaluation || 0)}</strong></span>
+          <span>Directional Accuracy: <strong>${esc(paAcc)}</strong></span>
+          <span>Price MAE: <strong>${paMet.mae != null ? `₹${Number(paMet.mae).toFixed(2)}` : "—"}</strong></span>
+          <span>Drift Review Alerts: <strong class="${paDrift > 0 ? "neg" : "pos"}">${paDrift}</strong></span>
+        </div>
+      </section>
 
       <section class="dx-card">
         <div class="dx-card-head">

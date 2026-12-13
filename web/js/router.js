@@ -25,6 +25,8 @@ export const ROUTE_ICONS = {
   backtest: svgIcon(`<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><polyline points="12 7 12 12 15 14"/>`),
   "paper-trading": svgIcon(`<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 14l4-4 3 3 5-5"/><path d="M15 8h3v3"/>`),
   "ema-crossovers": svgIcon(`<path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/>`),
+  "predictive-analytics": svgIcon(`<path d="M3 18l5-5 4 3 5-7"/><path d="M17 9l4-3" stroke-dasharray="2 2"/><path d="M17 13l4 2" stroke-dasharray="2 2"/><circle cx="17" cy="9" r="1.5"/>`),
+  "prediction-performance": svgIcon(`<path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/>`),
   "ai-daily-reports": svgIcon(`<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>`),
   "broker-integration": svgIcon(`<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>`),
   journal: svgIcon(`<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="8" y1="11" x2="14" y2="11"/>`),
@@ -60,6 +62,7 @@ export const NAV_GROUPS = [
   {
     group: "Intelligence",
     items: [
+      { id: "predictive-analytics", path: "#/predictive-analytics", label: "Predictive Analytics", short: "Predict", icon: ROUTE_ICONS["predictive-analytics"] },
       { id: "news", path: "#/news", label: "News Agent", short: "News", icon: ROUTE_ICONS.news },
       { id: "assistant", path: "#/assistant", label: "AI Assistant", short: "AI", icon: ROUTE_ICONS.assistant },
       { id: "ema-crossovers", path: "#/ema-crossovers", label: "EMA 20/200 Crossovers", short: "EMA", icon: ROUTE_ICONS["ema-crossovers"] },
@@ -70,6 +73,7 @@ export const NAV_GROUPS = [
     group: "Performance",
     items: [
       { id: "paper-trading", path: "#/paper-trading", label: "Paper Trading", short: "Paper", icon: ROUTE_ICONS["paper-trading"] },
+      { id: "prediction-performance", path: "#/prediction-performance", label: "Prediction Accuracy", short: "Pred Acc", icon: ROUTE_ICONS["prediction-performance"] },
       { id: "backtest", path: "#/backtest", label: "Backtest / Scoreboard", short: "Backtest", icon: ROUTE_ICONS.backtest },
       { id: "journal", path: "#/journal", label: "Journal", short: "Journal", icon: ROUTE_ICONS.journal },
     ],

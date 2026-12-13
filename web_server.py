@@ -120,6 +120,7 @@ _PROTECTED_POST_PREFIXES = (
     "/api/daily-reports/",
     "/api/ai-learnings",
     "/api/assistant/push-daily",
+    "/api/predictions/",
 )
 
 
@@ -999,6 +1000,270 @@ def download_daily_report_pdf(report_date: str, download: bool = Query(True)):
 @app.get("/api/ai-learnings")
 def get_ai_learnings(status: Optional[str] = Query(None), limit: int = Query(100, ge=1, le=500)):
     return {"ok": True, "learnings": ORCH.storage.list_ai_learnings(status=status, limit=limit)}
+
+
+# ═══════════════ PREDICTIVE CHART ENGINE & EVIDENCE-FIRST RESEARCH API ═══════════════
+
+_PRED_RATE_BUCKETS: dict[str, list[float]] = {}
+
+
+def _check_prediction_rate_limit(request: Request, max_req: int = 30, window_sec: int = 60) -> None:
+    import time as _t
+    host = request.client.host if request.client else "local"
+    now = _t.time()
+    arr = [x for x in _PRED_RATE_BUCKETS.get(host, []) if (now - x) < window_sec]
+    if len(arr) >= max_req:
+        raise HTTPException(status_code=429, detail="Prediction API rate limit exceeded. Try again shortly.")
+    arr.append(now)
+    _PRED_RATE_BUCKETS[host] = arr
+
+
+class PredictionGenerateRequest(BaseModel):
+    symbol: str = Field(default="RELIANCE", min_length=1, max_length=24)
+    exchange: str = Field(default="NSE", min_length=3, max_length=6)
+    timeframe: str = Field(default="15m", min_length=1, max_length=12)
+    horizon: Optional[int] = Field(default=None, ge=1, le=24)
+    model_family: str = Field(default="ensemble_quantile", max_length=32)
+    research_mode: bool = True
+    notify_telegram: bool = False
+
+
+class PredictionPaperTradeRequest(BaseModel):
+    forecast_id: str = Field(..., min_length=4, max_length=80)
+    direction: str = Field(..., min_length=3, max_length=10)
+    entry_price: float = Field(..., gt=0)
+    stop_loss: float = Field(..., gt=0)
+    target_1: float = Field(..., gt=0)
+    target_2: Optional[float] = Field(default=None, gt=0)
+    user_confirmed: bool = False
+
+
+class PredictionModelActionRequest(BaseModel):
+    actor: str = Field(default="operator", min_length=1, max_length=64)
+    notes: str = Field(default="", max_length=500)
+    confirm: bool = False
+
+
+def _validate_tf_or_400(timeframe: str) -> str:
+    from core.predictions.features import normalize_timeframe
+    try:
+        return normalize_timeframe(timeframe)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/predictions/models")
+def get_prediction_models(timeframe: Optional[str] = Query(None), limit: int = Query(40, ge=1, le=200)):
+    tf = _validate_tf_or_400(timeframe) if timeframe else None
+    models = ORCH.prediction_service.repo.list_model_versions(timeframe=tf, limit=limit)
+    audit = ORCH.prediction_service.repo.get_audit_logs(limit=25)
+    return {"ok": True, "models": models, "audit_logs": audit}
+
+
+@app.get("/api/predictions/performance/summary")
+def get_prediction_performance_summary(symbol: Optional[str] = Query(None), timeframe: Optional[str] = Query(None)):
+    tf = _validate_tf_or_400(timeframe) if timeframe else None
+    summary = ORCH.prediction_service.repo.get_performance_summary(symbol=symbol, timeframe=tf)
+    return {"ok": True, "summary": summary}
+
+
+@app.get("/api/predictions/replay")
+def get_prediction_replay(
+    request: Request,
+    symbol: str = Query("RELIANCE", min_length=1, max_length=24),
+    replay_date: str = Query(..., min_length=4, max_length=32),
+    exchange: str = Query("NSE", min_length=3, max_length=6),
+    timeframe: str = Query("15m", min_length=1, max_length=12),
+    horizon: Optional[int] = Query(None, ge=1, le=24),
+):
+    _check_prediction_rate_limit(request)
+    tf = _validate_tf_or_400(timeframe)
+    res = ORCH.prediction_service.run_historical_replay(
+        symbol=symbol,
+        replay_date=replay_date,
+        exchange=exchange,
+        timeframe=tf,
+        horizon=horizon,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Historical replay unavailable.")
+    return res
+
+
+@app.get("/api/predictions/data-quality")
+def get_prediction_data_quality(
+    symbol: str = Query("RELIANCE", min_length=1, max_length=24),
+    exchange: str = Query("NSE", min_length=3, max_length=6),
+    timeframe: str = Query("15m", min_length=1, max_length=12),
+    research_mode: bool = Query(True),
+):
+    tf = _validate_tf_or_400(timeframe)
+    dq = ORCH.prediction_service.assess_prediction_data_quality(
+        symbol=symbol.upper(),
+        exchange=exchange.upper(),
+        timeframe=tf,
+        research_mode=research_mode,
+    )
+    return {"ok": bool(dq.get("ok")), **{k: v for k, v in dq.items() if k != "df"}}
+
+
+@app.post("/api/predictions/generate")
+def generate_prediction_endpoint(req: PredictionGenerateRequest, request: Request):
+    _check_prediction_rate_limit(request)
+    tf = _validate_tf_or_400(req.timeframe)
+    res = ORCH.prediction_service.generate_forecast(
+        symbol=req.symbol,
+        exchange=req.exchange,
+        timeframe=tf,
+        horizon=req.horizon,
+        model_family=req.model_family,
+        research_mode=req.research_mode,
+        notify_telegram=req.notify_telegram,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=422, detail=res.get("error") or "Forecast generation blocked by data validation.")
+    return res
+
+
+@app.post("/api/predictions/evaluate")
+def evaluate_predictions_endpoint(limit: int = Query(25, ge=1, le=100)):
+    return ORCH.prediction_service.evaluate_pending_forecasts(limit=limit)
+
+
+@app.post("/api/predictions/create-paper-trade")
+def create_paper_trade_from_forecast_endpoint(req: PredictionPaperTradeRequest):
+    try:
+        res = ORCH.prediction_service.create_paper_trade_from_forecast(
+            forecast_id=req.forecast_id,
+            direction=req.direction,
+            entry_price=req.entry_price,
+            stop_loss=req.stop_loss,
+            target_1=req.target_1,
+            target_2=req.target_2,
+            user_confirmed=req.user_confirmed,
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/predictions/models/{version}/request-approval")
+def request_prediction_model_approval(version: str, req: PredictionModelActionRequest):
+    try:
+        updated = ORCH.prediction_service.repo.set_model_approval(version, "PENDING_APPROVAL", actor=req.actor)
+        return {"ok": True, "model": updated}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/predictions/models/{version}/approve")
+def approve_prediction_model(version: str, req: PredictionModelActionRequest):
+    if not req.confirm:
+        raise HTTPException(status_code=400, detail="Explicit confirm=true is required to approve a forecast model.")
+    try:
+        updated = ORCH.prediction_service.repo.set_model_approval(version, "APPROVED", actor=req.actor, drift_status="OK")
+        return {"ok": True, "model": updated}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/predictions/models/{version}/rollback")
+def rollback_prediction_model(version: str, req: PredictionModelActionRequest):
+    if not req.confirm:
+        raise HTTPException(status_code=400, detail="Explicit confirm=true is required to roll back a forecast model.")
+    try:
+        updated = ORCH.prediction_service.repo.set_model_approval(version, "ROLLED_BACK", actor=req.actor, drift_status="NEEDS_REVIEW")
+        return {"ok": True, "model": updated}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/predictions/{symbol}")
+def get_latest_prediction_for_symbol(
+    symbol: str,
+    exchange: str = Query("NSE", min_length=3, max_length=6),
+    timeframe: str = Query("15m", min_length=1, max_length=12),
+    auto_generate: bool = Query(False),
+):
+    tf = _validate_tf_or_400(timeframe)
+    sym = symbol.upper()
+    ex = exchange.upper()
+    fc = ORCH.prediction_service.repo.get_latest_forecast_run(sym, timeframe=tf, exchange=ex)
+    if not fc and auto_generate:
+        gen = ORCH.prediction_service.generate_forecast(sym, exchange=ex, timeframe=tf, research_mode=True)
+        if not gen.get("ok"):
+            return {"ok": False, "available": False, "detail": gen.get("error") or f"Forecasting model unavailable or not yet validated for {sym} ({tf})."}
+        fc = gen.get("forecast")
+    if not fc:
+        return {"ok": True, "available": False, "forecast": None, "message": f"Forecasting model unavailable or not yet generated for {sym} ({tf})."}
+    return {"ok": True, "available": True, "forecast": fc}
+
+
+@app.get("/api/predictions/{symbol}/history")
+def get_prediction_history_for_symbol(
+    symbol: str,
+    exchange: Optional[str] = Query(None),
+    timeframe: Optional[str] = Query(None),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    tf = _validate_tf_or_400(timeframe) if timeframe else None
+    hist = ORCH.prediction_service.repo.list_forecast_history(
+        symbol=symbol.upper(),
+        timeframe=tf,
+        exchange=exchange.upper() if exchange else None,
+        limit=limit,
+        offset=offset,
+    )
+    return {"ok": True, **hist}
+
+
+@app.get("/api/predictions/{symbol}/performance")
+def get_prediction_performance_for_symbol(symbol: str, timeframe: Optional[str] = Query(None)):
+    tf = _validate_tf_or_400(timeframe) if timeframe else None
+    summary = ORCH.prediction_service.repo.get_performance_summary(symbol=symbol.upper(), timeframe=tf)
+    return {"ok": True, "symbol": symbol.upper(), "summary": summary}
+
+
+@app.get("/api/predictions/{symbol}/scenarios")
+def get_prediction_scenarios_for_symbol(
+    symbol: str,
+    exchange: str = Query("NSE", min_length=3, max_length=6),
+    timeframe: str = Query("15m", min_length=1, max_length=12),
+):
+    tf = _validate_tf_or_400(timeframe)
+    fc = ORCH.prediction_service.repo.get_latest_forecast_run(symbol.upper(), timeframe=tf, exchange=exchange.upper())
+    if not fc:
+        return {"ok": True, "available": False, "scenarios": [], "smc_predictions": [], "pattern_predictions": []}
+    return {
+        "ok": True,
+        "available": True,
+        "forecast_id": fc["forecast_id"],
+        "model_version": fc["model_version"],
+        "scenarios": fc.get("scenarios") or [],
+        "smc_predictions": fc.get("smc_predictions") or [],
+        "pattern_predictions": fc.get("pattern_predictions") or [],
+    }
+
+
+@app.get("/api/predictions/{symbol}/explanation")
+def get_prediction_explanation(
+    symbol: str,
+    timeframe: str = Query("15m", min_length=1, max_length=12),
+    element_type: str = Query("candle"),
+    step_index: Optional[int] = Query(None, ge=0, le=24),
+    scenario_type: Optional[str] = Query(None),
+    forecast_id: Optional[str] = Query(None),
+):
+    tf = _validate_tf_or_400(timeframe)
+    return ORCH.prediction_service.explain_element(
+        symbol=symbol.upper(),
+        timeframe=tf,
+        element_type=element_type,
+        step_index=step_index,
+        scenario_type=scenario_type,
+        forecast_id=forecast_id,
+    )
 
 
 @app.get("/api/validation/state")

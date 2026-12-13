@@ -522,12 +522,66 @@ export function mountProChart(mountEl, store) {
     { key: "vp", label: "Volume Profile", color: "#E38B18", on: true },
   ];
 
+  let predChartsMod = null;
+  const fcState = {
+    on: false,
+    horizon: 8,
+    intervals: true,
+    scenarios: true,
+    smc: true,
+    activeScenario: "ALL",
+    selectedKey: null,
+    hoverKey: null,
+    data: null,
+    loading: false,
+    explain: "",
+  };
+
+  const ensureForecast = async (forceGen = false) => {
+    const a = store.state?.analysis;
+    const sym = a?.symbol || store.state?.active_symbol || "RELIANCE";
+    const tf = a?.timeframe || "15m";
+    if (fcState.loading) return;
+    fcState.loading = true;
+    try {
+      if (!predChartsMod) predChartsMod = await import("/js/charts_predictive.js");
+      const res = forceGen
+        ? await store.generatePrediction({ symbol: sym, exchange: a?.exchange || "NSE", timeframe: tf, horizon: fcState.horizon })
+        : await store.getPrediction(sym, tf, true, a?.exchange || "NSE");
+      fcState.data = res?.forecast || null;
+      if (!fcState.data && res?.error) showToast(res.error, "neg");
+    } catch (err) {
+      showToast(`Forecast overlay error: ${err.message}`, "neg");
+    } finally {
+      fcState.loading = false;
+      drawCanvas();
+    }
+  };
+
   const drawCanvas = () => {
     if (!chartsMod || !store.state?.analysis) return;
     const enabled = {};
     indicators.forEach((it) => { enabled[it.key] = it.on; });
+    const canvas = mountEl.querySelector("#dx-pro-canvas");
+    if (fcState.on && predChartsMod && fcState.data?.candles?.length && fcState.data?.symbol === store.state.analysis.symbol) {
+      layout = predChartsMod.drawProForecastOverlayCanvas(
+        canvas,
+        store.state.analysis,
+        fcState.data,
+        {
+          intervals: fcState.intervals,
+          scenarios: fcState.scenarios,
+          smc: fcState.smc,
+          activeScenario: fcState.activeScenario,
+          selectedKey: fcState.selectedKey,
+        },
+        viewport,
+        fcState.hoverKey
+      );
+      return;
+    }
     layout = chartsMod.drawProInteractiveChart(
-      mountEl.querySelector("#dx-pro-canvas"),
+      canvas,
       store.state.analysis,
       enabled,
       viewport,
@@ -619,9 +673,27 @@ export function mountProChart(mountEl, store) {
             <button type="button" class="dx-btn-outline dx-btn-sm" id="pro-fit">Fit</button>
           </div>
           <div class="dx-seg-pills">
+            <button type="button" class="dx-btn-outline dx-btn-sm ${fcState.on ? "active" : ""}" id="pro-fc-btn">${fcState.on ? "Hide Forecast" : "Show Forecast"}</button>
             <button type="button" class="dx-btn-outline dx-btn-sm" id="pro-dock-btn">Indicators ${infoTip("Fib 0.618")}</button>
             <button type="button" class="dx-btn-gold dx-btn-sm" id="pro-exp-btn">${expanded ? "✕ Exit Full" : "⊡ Expand"}</button>
           </div>
+        </div>
+
+        <div class="dx-kv-strip ${fcState.on ? "" : "hidden"}" id="pro-fc-bar" style="margin-bottom:8px;flex-wrap:wrap;gap:8px;align-items:center;">
+          <label class="dx-muted-sm">Horizon:
+            <select id="pro-fc-hor" class="dx-input" style="width:82px;display:inline-block;">
+              ${[4, 8, 12].map((h) => `<option value="${h}" ${fcState.horizon === h ? "selected" : ""}>${h} bars</option>`).join("")}
+            </select>
+          </label>
+          <label class="dx-muted-sm">Scenario:
+            <select id="pro-fc-sc" class="dx-input" style="width:102px;display:inline-block;">
+              ${["ALL", "BULLISH", "BASE", "BEARISH"].map((s) => `<option value="${s}" ${fcState.activeScenario === s ? "selected" : ""}>${s}</option>`).join("")}
+            </select>
+          </label>
+          <label class="dx-check-row"><input type="checkbox" id="pro-fc-int" ${fcState.intervals ? "checked" : ""}/><span>Intervals</span></label>
+          <label class="dx-check-row"><input type="checkbox" id="pro-fc-smc" ${fcState.smc ? "checked" : ""}/><span>Predicted SMC</span></label>
+          <button type="button" class="dx-btn-outline dx-btn-xs" id="pro-fc-gen">${fcState.loading ? "..." : "Refresh Forecast"}</button>
+          <a href="#/predictive-analytics" class="dx-btn-outline dx-btn-xs">Evidence &amp; Replay</a>
         </div>
 
         <div class="dx-pro-stage" id="dx-pro-stage">
@@ -642,6 +714,9 @@ export function mountProChart(mountEl, store) {
           <span>MA 20/200 ${infoTip("MA 20/200")}: <strong>${esc(a.ma20_200?.available ? `${a.ma20_200.ma20}/${a.ma20_200.ma200} (${humanizeTag(a.ma20_200.cross_status)})` : "Needs >=200 bars (try 1D)")}</strong></span>
           <span>Fibonacci: <strong>${esc(a.fibonacci?.levels ? `${a.fibonacci.nearest_level} ${fmtINR(a.fibonacci.nearest_price)}` : "—")}</strong></span>
           <span>Phase Shift: <strong>${esc(a.market_phase?.expected_change ? `${a.market_phase.expected_change} · ${a.market_phase.expected_time_ist}` : "—")}</strong></span>
+        </div>
+        <div id="pro-fc-explain" class="dx-why-box ${fcState.on ? "" : "hidden"}" style="margin-top:8px;">
+          ${fcState.explain ? esc(fcState.explain) : "Forecast overlay active: translucent candles show projected steps; click any projected candle, scenario label, or [HYP] SMC zone on the chart to inspect supporting evidence."}
         </div>
       </section>
     `;
@@ -671,6 +746,19 @@ export function mountProChart(mountEl, store) {
     mountEl.querySelector("#pro-pan-r").onclick = () => pan(-12);
     mountEl.querySelector("#pro-fit").onclick = () => { viewport = { count: 72, offsetRight: 0 }; drawCanvas(); };
     mountEl.querySelector("#pro-exp-btn").onclick = () => { expanded = !expanded; renderShell(); };
+    mountEl.querySelector("#pro-fc-btn").onclick = async () => {
+      fcState.on = !fcState.on;
+      renderShell();
+      if (fcState.on) await ensureForecast(false);
+    };
+    mountEl.querySelector("#pro-fc-hor")?.addEventListener("change", async (e) => {
+      fcState.horizon = Number(e.target.value);
+      if (fcState.on) await ensureForecast(true);
+    });
+    mountEl.querySelector("#pro-fc-sc")?.addEventListener("change", (e) => { fcState.activeScenario = e.target.value; drawCanvas(); });
+    mountEl.querySelector("#pro-fc-int")?.addEventListener("change", (e) => { fcState.intervals = e.target.checked; drawCanvas(); });
+    mountEl.querySelector("#pro-fc-smc")?.addEventListener("change", (e) => { fcState.smc = e.target.checked; drawCanvas(); });
+    mountEl.querySelector("#pro-fc-gen")?.addEventListener("click", () => ensureForecast(true));
     mountEl.querySelector("#pro-dock-btn").onclick = () => {
       dockOpen = !dockOpen;
       mountEl.querySelector("#dx-ind-dock")?.classList.toggle("hidden", !dockOpen);
@@ -706,6 +794,30 @@ export function mountProChart(mountEl, store) {
     const endDrag = () => { panDrag = false; };
     canvas.addEventListener("pointerup", endDrag);
     canvas.addEventListener("pointercancel", endDrag);
+    canvas.addEventListener("click", async (e) => {
+      if (!fcState.on || !layout?.hitItems?.length || !fcState.data) return;
+      const r = canvas.getBoundingClientRect();
+      const px = e.clientX - r.left;
+      const py = e.clientY - r.top;
+      const hit = layout.hitItems.find((it) => px >= it.x && px <= it.x + it.w && py >= it.y && py <= it.y + it.h);
+      if (!hit) return;
+      fcState.selectedKey = hit.key;
+      drawCanvas();
+      try {
+        const res = await store.getPredictionExplanation(fcState.data.symbol, {
+          timeframe: fcState.data.timeframe,
+          forecast_id: fcState.data.forecast_id,
+          element_type: hit.type,
+          step_index: hit.stepIndex,
+          scenario_type: hit.scenarioType,
+        });
+        if (res?.ok) {
+          fcState.explain = `${res.title} · ${res.why_estimated} | Regime: ${res.market_regime} | Invalidation: ${(res.invalidation_conditions || [])[0] || "ATR bound"}`;
+          const exBox = mountEl.querySelector("#pro-fc-explain");
+          if (exBox) exBox.textContent = fcState.explain;
+        }
+      } catch (_) {}
+    });
 
     canvas.addEventListener("touchstart", (e) => {
       if (e.touches.length === 2) {

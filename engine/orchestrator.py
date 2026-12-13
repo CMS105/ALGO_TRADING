@@ -43,6 +43,9 @@ from core.jobs import build_system_health
 from core.market_calendar import MarketCalendarService, default_market_calendar
 from core.market_data import FreshnessStatus, assess_dataframe_quality
 from core.multi_agent import build_multi_agent_consensus
+from core.paper_trading import PaperTradingEngine
+from core.predictions.service import PredictionService
+from core.rl.shadow import RLShadowEngine
 from core.nse_universe import get_nse_universe
 from core.paper_trading import PaperTradingEngine
 from core.rl.artifacts import RLArtifactStore
@@ -99,6 +102,7 @@ class MultiAgentOrchestrator:
         self.rl_shadow = RLShadowEngine(self.storage)
         self.shadow_validator = ShadowValidationEngine(self.storage, rl_shadow=self.rl_shadow)
         self.paper_engine = PaperTradingEngine(self.storage)
+        self.prediction_service = PredictionService(self.storage, orchestrator=self)
 
         self.lock = threading.Lock()
         self.running = False
@@ -2203,6 +2207,23 @@ class MultiAgentOrchestrator:
             self.refresh_news_tracked()
 
         st = self.get_dashboard_state()
+        try:
+            fc_latest = self.prediction_service.repo.get_latest_forecast_run(self.active_symbol)
+            if fc_latest:
+                st["latest_forecast"] = {
+                    "forecast_id": fc_latest.get("forecast_id"),
+                    "symbol": fc_latest.get("symbol"),
+                    "timeframe": fc_latest.get("timeframe"),
+                    "model_version": fc_latest.get("model_version"),
+                    "status": fc_latest.get("forecast_status"),
+                    "regime": fc_latest.get("regime"),
+                    "prob_bullish": fc_latest.get("prob_bullish"),
+                    "prob_bearish": fc_latest.get("prob_bearish"),
+                    "prob_sideways": fc_latest.get("prob_sideways"),
+                    "evidence": (fc_latest.get("evidence") or {}).get("ai_generated_interpretation"),
+                }
+        except Exception:
+            pass
         return self.assistant.answer_query(
             question,
             state=st,

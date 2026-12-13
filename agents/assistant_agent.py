@@ -849,3 +849,36 @@ class AssistantAdvisorAgent(BaseAgent):
             "picks": picks,
             "more_info": more_info,
         }
+
+    def explain_grounded_forecast(
+        self,
+        symbol: str,
+        timeframe: str,
+        model_version: str,
+        factual_summary: str,
+        supporting: List[str],
+        conflicting: List[str],
+        invalidation: List[str],
+        missing: List[str],
+    ) -> str:
+        """
+        Optionally enrich stored numerical forecast evidence using the configured LLM.
+        Never invent numbers, prices, indicators, or claims absent from input facts.
+        """
+        ctx = {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "model_version": model_version,
+            "factual_summary": factual_summary,
+            "supporting_evidence": supporting[:5],
+            "conflicting_evidence": conflicting[:5],
+            "invalidation_conditions": invalidation[:4],
+            "missing_or_unavailable": missing[:6],
+            "rule": "STRICTLY summarize ONLY the supplied numbers & facts. Do NOT invent prices or trade calls.",
+        }
+        prompt = (
+            "Write a concise 3-4 sentence evidence-first research note referencing model_version, "
+            "supporting evidence, conflicting evidence, and invalidation conditions using ONLY the JSON values provided."
+        )
+        llm_txt = self._call_gemini(json.dumps(ctx, default=str), prompt, more_info=True)
+        return llm_txt or factual_summary

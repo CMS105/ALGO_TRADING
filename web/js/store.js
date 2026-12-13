@@ -439,6 +439,75 @@ class DhanvixStore {
       clearTimeout(timer);
     }
   }
+
+  async getPrediction(symbol, timeframe = "15m", autoGenerate = false, exchange = "NSE") {
+    const qs = new URLSearchParams({
+      timeframe,
+      exchange,
+      auto_generate: String(Boolean(autoGenerate)),
+    });
+    return this._apiJson(`/api/predictions/${encodeURIComponent(symbol)}?${qs.toString()}`);
+  }
+
+  async generatePrediction(payload) {
+    return this._apiJson("/api/predictions/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getPredictionModels(timeframe = "") {
+    const qs = timeframe ? `?timeframe=${encodeURIComponent(timeframe)}` : "";
+    return this._apiJson(`/api/predictions/models${qs}`);
+  }
+
+  async getPredictionPerformance(symbol = "", timeframe = "") {
+    const qs = new URLSearchParams();
+    if (symbol) qs.set("symbol", symbol);
+    if (timeframe) qs.set("timeframe", timeframe);
+    const tail = qs.toString() ? `?${qs.toString()}` : "";
+    return this._apiJson(`/api/predictions/performance/summary${tail}`);
+  }
+
+  async evaluatePredictions(limit = 25) {
+    return this._apiJson(`/api/predictions/evaluate?limit=${Number(limit || 25)}`, { method: "POST" });
+  }
+
+  async getPredictionReplay({ symbol, replay_date, exchange = "NSE", timeframe = "1d", horizon = 5 }) {
+    const qs = new URLSearchParams({
+      symbol,
+      replay_date,
+      exchange,
+      timeframe,
+      horizon: String(Number(horizon || 5)),
+    });
+    return this._apiJson(`/api/predictions/replay?${qs.toString()}`);
+  }
+
+  async getPredictionExplanation(symbol, { timeframe = "15m", element_type = "candle", step_index = null, scenario_type = null, forecast_id = null } = {}) {
+    const qs = new URLSearchParams({ timeframe, element_type });
+    if (step_index != null) qs.set("step_index", String(step_index));
+    if (scenario_type) qs.set("scenario_type", String(scenario_type));
+    if (forecast_id) qs.set("forecast_id", String(forecast_id));
+    return this._apiJson(`/api/predictions/${encodeURIComponent(symbol)}/explanation?${qs.toString()}`);
+  }
+
+  async createPaperTradeFromForecast(payload) {
+    return this._apiJson("/api/predictions/create-paper-trade", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async governPredictionModel(version, action, payload = {}) {
+    return this._apiJson(`/api/predictions/models/${encodeURIComponent(version)}/${encodeURIComponent(action)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
 }
 
 export const store = new DhanvixStore();

@@ -219,3 +219,42 @@ def validate_experience_record(row: Dict[str, Any]) -> Tuple[str, str]:
     if net_pnl != 0.0 and r_mult == 0.0:
         return "INVALID", "ZERO_R_MULTIPLE_WITH_NONZERO_PNL"
     return "TRAINABLE", ""
+
+
+FORECAST_FEATURE_SCHEMA_VERSION = "forecast-ctx-1.0.0"
+
+
+def attach_validated_forecast_context(
+    obs: Optional[Dict[str, Any]],
+    prediction_service: Any,
+    symbol: str,
+    timeframe: str = "15m",
+    decision_ts: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Optionally attach APPROVED, strictly causal forecast metadata to an RL observation
+    dictionary without mutating the canonical 26-D observation vector.
+
+    Never promotes forecasting models, never sends incomplete/unapproved forecasts to RL,
+    and enforces zero look-ahead when decision_ts is supplied.
+    """
+    out = dict(obs or {})
+    if prediction_service is None or not symbol:
+        return out
+    try:
+        ctx = prediction_service.get_validated_forecast_features(
+            symbol=symbol,
+            timeframe=timeframe,
+            decision_ts=decision_ts,
+        )
+        if ctx and ctx.get("available"):
+            out["forecast_context"] = {
+                **ctx,
+                "forecast_feature_schema_version": FORECAST_FEATURE_SCHEMA_VERSION,
+                "leakage_checked": True,
+                "rl_policy_separated": True,
+            }
+    except Exception:
+        pass
+    return out
+
