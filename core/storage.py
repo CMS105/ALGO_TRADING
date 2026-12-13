@@ -4796,6 +4796,67 @@ class AssistantStorage:
             return None
         return {"id": int(user["id"]), "email": str(user["email"])}
 
+    def _broker_pin_hmac_key(self, pin_hash: str) -> bytes:
+        import hashlib
+        base = (
+            os.getenv("DHANVIX_CREDENTIAL_KEY")
+            or os.getenv("DHANVIX_API_TOKEN")
+            or "dhanvix-broker-pin-salt-v1"
+        )
+        return hashlib.sha256(f"broker-pin:{base}:{pin_hash}".encode("utf-8")).digest()
+
+    def issue_broker_pin_token(self, user_id: int, ttl_seconds: int = 900) -> str:
+        import hmac
+        import hashlib
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT id, email, pin_hash FROM auth_users WHERE id = ?",
+                (int(user_id),),
+            ).fetchone()
+        if not row:
+            return ""
+        user = dict(row)
+        exp = int(time.time()) + max(60, int(ttl_seconds))
+        payload = f"brk.{int(user['id'])}.{exp}"
+        sig = hmac.new(
+            self._broker_pin_hmac_key(str(user.get("pin_hash") or "")),
+            payload.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        return f"{payload}.{sig}"
+
+    def verify_broker_pin_token(self, token: str) -> Optional[Dict[str, Any]]:
+        import hmac
+        import hashlib
+        raw = str(token or "").strip()
+        parts = raw.split(".")
+        if len(parts) != 4 or parts[0] != "brk":
+            return None
+        try:
+            uid = int(parts[1])
+            exp = int(parts[2])
+            sig = parts[3]
+        except Exception:
+            return None
+        if exp < int(time.time()):
+            return None
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT id, email, pin_hash FROM auth_users WHERE id = ?",
+                (uid,),
+            ).fetchone()
+        if not row:
+            return None
+        user = dict(row)
+        expected = hmac.new(
+            self._broker_pin_hmac_key(str(user.get("pin_hash") or "")),
+            f"brk.{uid}.{exp}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        return {"id": int(user["id"]), "email": str(user["email"])}
+
     def record_ema_crossover_event(self, ev: Dict[str, Any]) -> bool:
         """Persist confirmed EMA 20/200 crossover event. Returns True if newly inserted, False if duplicate."""
         eid = str(ev.get("event_id") or "").strip()

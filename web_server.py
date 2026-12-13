@@ -103,7 +103,7 @@ app.add_middleware(
     allow_origins=_CORS_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Broker-Pin-Token"],
 )
 
 
@@ -784,8 +784,31 @@ class GrowwConnectRequest(BaseModel):
     api_secret: str = Field(..., min_length=4, max_length=4096)
 
 
+def _require_broker_pin(request: Request) -> None:
+    if not ORCH.storage.has_registered_user():
+        return
+    tok = (request.headers.get("X-Broker-Pin-Token") or "").strip()
+    if not tok or not ORCH.storage.verify_broker_pin_token(tok):
+        raise HTTPException(
+            status_code=403,
+            detail="4-digit PIN verification required to access Groww Broker Integration.",
+        )
+
+
+@app.post("/api/broker/groww/unlock-pin")
+def broker_groww_unlock_pin(payload: PinLoginRequest):
+    if not ORCH.storage.has_registered_user():
+        return {"ok": True, "pin_required": False, "broker_pin_token": ""}
+    user = ORCH.storage.verify_user_pin(payload.pin)
+    if not user:
+        raise HTTPException(status_code=403, detail="Invalid 4-digit PIN.")
+    tok = ORCH.storage.issue_broker_pin_token(int(user["id"]))
+    return {"ok": True, "pin_required": True, "broker_pin_token": tok}
+
+
 @app.get("/api/broker/groww/status")
-def broker_groww_status():
+def broker_groww_status(request: Request):
+    _require_broker_pin(request)
     conn = ORCH.storage.get_broker_connection("GROWW", include_secrets=False)
     logs = ORCH.storage.get_broker_audit_logs("GROWW", limit=25)
     return {
@@ -809,7 +832,8 @@ def broker_groww_status():
 
 
 @app.post("/api/broker/groww/connect")
-def broker_groww_connect(payload: GrowwConnectRequest):
+def broker_groww_connect(payload: GrowwConnectRequest, request: Request):
+    _require_broker_pin(request)
     from adapters.groww_adapter import GrowwBrokerAdapter
     adapter = GrowwBrokerAdapter()
     try:
@@ -836,7 +860,8 @@ def broker_groww_connect(payload: GrowwConnectRequest):
 
 
 @app.post("/api/broker/groww/test")
-def broker_groww_test():
+def broker_groww_test(request: Request):
+    _require_broker_pin(request)
     from adapters.groww_adapter import GrowwBrokerAdapter
     conn = ORCH.storage.get_broker_connection("GROWW", include_secrets=True)
     if not conn or not conn.get("api_key"):
@@ -875,7 +900,8 @@ def broker_groww_test():
 
 
 @app.post("/api/broker/groww/sync")
-def broker_groww_sync():
+def broker_groww_sync(request: Request):
+    _require_broker_pin(request)
     from adapters.groww_adapter import GrowwBrokerAdapter
     conn = ORCH.storage.get_broker_connection("GROWW", include_secrets=True)
     if not conn or not conn.get("api_key"):
@@ -911,7 +937,8 @@ def broker_groww_sync():
 
 
 @app.post("/api/broker/groww/disconnect")
-def broker_groww_disconnect():
+def broker_groww_disconnect(request: Request):
+    _require_broker_pin(request)
     ORCH.storage.disconnect_broker("GROWW")
     ORCH.storage.record_broker_audit("GROWW", "DISCONNECT", "OK", "Disconnected and purged encrypted credentials")
     return {"ok": True, "status": "DISCONNECTED"}

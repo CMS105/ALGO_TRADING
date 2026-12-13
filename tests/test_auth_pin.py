@@ -81,3 +81,13 @@ def test_register_once_and_pin_login_flow(tmp_path, monkeypatch):
     new_device.post("/api/auth/logout")
     assert new_device.get("/api/auth/status").json()["device_trusted"] is True
     assert new_device.post("/api/auth/login-pin", json={"pin": "4829"}).status_code == 200
+
+    # Groww Broker Integration tab always requires 4-digit PIN verification even when session is logged in
+    assert new_device.get("/api/broker/groww/status").status_code == 403
+    assert new_device.post("/api/broker/groww/connect", json={"api_key": "k_1234", "api_secret": "s_1234"}).status_code == 403
+    assert new_device.post("/api/broker/groww/unlock-pin", json={"pin": "0000"}).status_code == 403
+    unlock = new_device.post("/api/broker/groww/unlock-pin", json={"pin": "4829"})
+    assert unlock.status_code == 200
+    brk_tok = unlock.json()["broker_pin_token"]
+    assert brk_tok
+    assert new_device.get("/api/broker/groww/status", headers={"X-Broker-Pin-Token": brk_tok}).status_code == 200
