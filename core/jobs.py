@@ -30,6 +30,10 @@ class JobType:
     RL_INFERENCE = "RL_INFERENCE"
     RL_TRAINING = "RL_TRAINING"
     DAILY_AI_REPORT = "DAILY_AI_REPORT"
+    FORECAST_GENERATION = "FORECAST_GENERATION"
+    FORECAST_OUTCOME_EVALUATION = "FORECAST_OUTCOME_EVALUATION"
+    FORECAST_MODEL_MONITORING = "FORECAST_MODEL_MONITORING"
+    FORECAST_DATA_VALIDATION = "FORECAST_DATA_VALIDATION"
 
 
 def _ist_now(now_dt: Optional[datetime.datetime] = None) -> datetime.datetime:
@@ -363,6 +367,11 @@ class MarketSchedulePlanner:
                 "idempotency_key": f"rl_train_{date_str}",
                 "payload": {"trigger_mode": "SCHEDULED", "date": date_str},
             })
+            due.append({
+                "job_type": JobType.FORECAST_OUTCOME_EVALUATION,
+                "idempotency_key": f"fc_eval_off_{date_str}_{bucket_15m}",
+                "payload": {"date": date_str},
+            })
             return due
 
         # Pre-Market window (08:30 - 09:14 IST on verified trading day)
@@ -418,6 +427,21 @@ class MarketSchedulePlanner:
                 "idempotency_key": f"news_live_{date_str}_{bucket_5m}",
                 "payload": {"phase": "LIVE"},
             })
+            due.append({
+                "job_type": JobType.FORECAST_DATA_VALIDATION,
+                "idempotency_key": f"fc_dq_{date_str}_{bucket_15m}",
+                "payload": {"date": date_str, "bucket": bucket_15m},
+            })
+            due.append({
+                "job_type": JobType.FORECAST_GENERATION,
+                "idempotency_key": f"fc_gen_{date_str}_{bucket_15m}",
+                "payload": {"date": date_str, "timeframe": "15m", "bucket": bucket_15m},
+            })
+            due.append({
+                "job_type": JobType.FORECAST_OUTCOME_EVALUATION,
+                "idempotency_key": f"fc_eval_{date_str}_{bucket_15m}",
+                "payload": {"date": date_str, "bucket": bucket_15m},
+            })
             return due
 
         # Post-Market Window (15:35 - 16:30 IST; recovers missed post-market until 23:59)
@@ -432,6 +456,16 @@ class MarketSchedulePlanner:
                     "job_type": JobType.RL_TRAINING,
                     "idempotency_key": f"rl_train_{date_str}",
                     "payload": {"trigger_mode": "SCHEDULED", "date": date_str},
+                })
+                due.append({
+                    "job_type": JobType.FORECAST_OUTCOME_EVALUATION,
+                    "idempotency_key": f"fc_eval_post_{date_str}",
+                    "payload": {"date": date_str},
+                })
+                due.append({
+                    "job_type": JobType.FORECAST_MODEL_MONITORING,
+                    "idempotency_key": f"fc_mon_post_{date_str}",
+                    "payload": {"date": date_str},
                 })
             report_hhmm = os.getenv("DAILY_REPORT_TIME_IST", "17:00").strip() or "17:00"
             if hhmm >= report_hhmm:
@@ -610,6 +644,34 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
             force=bool(payload.get("force", False)),
         )
         return f"Daily AI Report {rep.get('report_date')} ({rep.get('status')})"
+
+    if jtype == JobType.FORECAST_DATA_VALIDATION:
+        sym = str(payload.get("symbol") or orchestrator.active_symbol or "RELIANCE").upper()
+        tf = str(payload.get("timeframe") or "15m").lower()
+        dq = orchestrator.prediction_service.assess_prediction_data_quality(sym, timeframe=tf, research_mode=False)
+        return f"Forecast DQ {sym} ({tf}): {dq.get('data_state')} / {dq.get('validation_status')}"
+
+    if jtype == JobType.FORECAST_GENERATION:
+        tf = str(payload.get("timeframe") or "15m").lower()
+        syms = [str(payload.get("symbol") or orchestrator.active_symbol or "RELIANCE").upper()]
+        for p in (orchestrator.trending_picks or [])[:2]:
+            ps = str(p.get("symbol") or "").upper()
+            if ps and ps not in syms:
+                syms.append(ps)
+        done = 0
+        for s in syms:
+            res = orchestrator.prediction_service.generate_forecast(s, timeframe=tf, research_mode=False, notify_telegram=False)
+            if res.get("ok"):
+                done += 1
+        return f"Forecast generation completed ({done}/{len(syms)} symbols on {tf})"
+
+    if jtype == JobType.FORECAST_OUTCOME_EVALUATION:
+        ev = orchestrator.prediction_service.evaluate_pending_forecasts(limit=25)
+        return f"Forecast outcomes evaluated={ev.get('evaluated')}, expired={ev.get('expired')}, invalid={ev.get('invalid')}"
+
+    if jtype == JobType.FORECAST_MODEL_MONITORING:
+        dr = orchestrator.prediction_service.check_model_drift()
+        return f"Forecast drift monitor checked (warnings={len(dr)})"
 
     raise ValueError(f"Unsupported background job_type '{jtype}'")
 

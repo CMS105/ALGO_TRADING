@@ -414,9 +414,30 @@ export function mountRiskDesk(mountEl, store) {
             <button type="submit" class="dx-btn-gold dx-col-span">Validate Setup With Risk Agent</button>
           </form>
           <div id="rd-val-out" class="dx-why-box" style="margin-top:12px;">Enter prices above and click Validate to compute brokerage, STT, and 1% veto checks.</div>
+          <div id="rd-forecast-risk" class="dx-muted-sm" style="margin-top:8px;">Loading validated forecast context for ${esc(sym)}...</div>
         </section>
       </div>
     `;
+
+    store.getPrediction(sym, a.timeframe || "15m", false).then((pRes) => {
+      const box = mountEl.querySelector("#rd-forecast-risk");
+      if (!box) return;
+      const fc = pRes?.forecast;
+      if (!fc) {
+        box.textContent = `No saved quantitative forecast for ${sym} yet (generate in Predictive Analytics).`;
+        return;
+      }
+      const pBull = Number(fc.prob_bullish || 0) * 100;
+      const pBear = Number(fc.prob_bearish || 0) * 100;
+      const pSide = Number(fc.prob_sideways || 0) * 100;
+      const expVol = Number(fc.expected_volatility || 0) * 100;
+      const invArr = fc.invalidation_conditions || (fc.scenarios || []).find((s) => s.scenario_type === "BULLISH")?.invalidation_conditions || [];
+      const inv = Array.isArray(invArr) ? (invArr[0] || "Monitor support breach") : String(invArr || "Monitor support breach");
+      box.innerHTML = `<strong>Forecast Risk Context (${esc(fc.timeframe)} · ${esc(fc.model_version)}):</strong> Bull ${pBull.toFixed(0)}% / Bear ${pBear.toFixed(0)}% / Side ${pSide.toFixed(0)}% · Expected Vol ${expVol.toFixed(2)}% · Freshness: <strong>${esc(fc.data_freshness_label || fc.data_quality_status || "DELAYED")}</strong> · Invalidation: ${esc(inv)}`;
+    }).catch(() => {
+      const box = mountEl.querySelector("#rd-forecast-risk");
+      if (box) box.textContent = "Forecast risk telemetry unavailable.";
+    });
 
     mountEl.querySelector("#rd-lev-optin")?.addEventListener("change", async (e) => {
       const optIn = e.target.checked;

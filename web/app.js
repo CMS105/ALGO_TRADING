@@ -263,6 +263,12 @@ async function loadRouteView(routeId, mountEl, storeRef, routerRef) {
       if (routeId === "ai-daily-reports") return mod.mountDailyReports(mountEl, storeRef, routerRef);
       return mod.mountBrokerIntegration(mountEl, storeRef, routerRef);
     }
+    case "predictive-analytics":
+    case "prediction-performance": {
+      const mod = await import("/js/views_predictive.js");
+      if (routeId === "predictive-analytics") return mod.mountPredictiveAnalytics(mountEl, storeRef, routerRef);
+      return mod.mountPredictionPerformance(mountEl, storeRef, routerRef);
+    }
     default: {
       const mod = await import("/js/views_system.js");
       if (routeId === "news") return mod.mountNews(mountEl, storeRef, routerRef);

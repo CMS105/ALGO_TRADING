@@ -29,6 +29,12 @@ _SERIAL_ID_TABLES = frozenset({
     "rl_training_jobs",
     "rl_model_artifacts",
     "telegram_messages",
+    "ema_crossover_events",
+    "broker_audit_logs",
+    "forecast_candles",
+    "forecast_scenarios",
+    "forecast_outcomes",
+    "forecast_audit_logs",
 })
 _INSERT_TABLE_RE = re.compile(r"^\s*INSERT\s+INTO\s+\"?([a-zA-Z_][a-zA-Z0-9_]*)\"?", re.IGNORECASE)
 

@@ -209,6 +209,21 @@ def collect_daily_report_snapshot(
     picks_rows = _query_all(storage, "SELECT * FROM monitored_picks WHERE trade_date = ? ORDER BY rank ASC LIMIT 3", (rdate,))
     failed_jobs = _query_all(storage, "SELECT job_type, status, error_text, updated_ist FROM background_jobs WHERE status IN ('FAILED', 'DEAD_LETTER') ORDER BY id DESC LIMIT 10")
 
+    # 7. Predictive Chart Engine Metrics (strictly separated from Paper P&L and RL rewards)
+    from core.predictions.repository import PredictionRepository
+    pred_repo = PredictionRepository(storage)
+    pred_summary = pred_repo.get_performance_summary()
+    pred_models = pred_repo.list_model_versions(limit=30)
+    pred_hist = pred_repo.list_forecast_history(limit=50).get("items") or []
+    day_forecasts = [f for f in pred_hist if str(f.get("created_at") or "").startswith(rdate)]
+    models_needing_review = [m for m in pred_models if str(m.get("drift_status") or "").upper() == "NEEDS_REVIEW" or str(m.get("approval_status") or "").upper() == "NEEDS_REVIEW"]
+    dq_warnings = [f"{f['symbol']} ({f['timeframe']}): {f.get('data_freshness_label')}/{f.get('data_quality_status')}" for f in day_forecasts if f.get("data_freshness_label") in ("STALE", "UNAVAILABLE") or f.get("data_quality_status") != "OK"]
+    eval_outcomes_day = _query_all(
+        storage,
+        "SELECT o.*, r.symbol, r.timeframe FROM forecast_outcomes o JOIN forecast_runs r ON r.forecast_id = o.forecast_id WHERE o.evaluation_status = 'EVALUATED' AND o.outcome_timestamp LIKE ? ORDER BY o.mae_error DESC LIMIT 8",
+        (f"{rdate}%",),
+    )
+
     return {
         "report_id": f"rep_{rdate}",
         "report_date": rdate,
@@ -232,6 +247,33 @@ def collect_daily_report_snapshot(
             "status": imp_status,
             "statement": comp_msg,
             "oos_evaluations": rl_oos[:4],
+        },
+        "predictive_analytics": {
+            "forecasts_generated_today": len(day_forecasts),
+            "forecasts_evaluated_today": len({o["forecast_id"] for o in eval_outcomes_day}),
+            "accuracy_by_timeframe": pred_summary.get("by_timeframe") or {},
+            "overall_metrics": pred_summary.get("metrics") or {},
+            "drift_warnings": [m.get("version") for m in models_needing_review],
+            "data_quality_warnings": dq_warnings[:8],
+            "top_scenarios": [
+                {
+                    "symbol": f["symbol"],
+                    "timeframe": f["timeframe"],
+                    "prob_bull": f.get("prob_bullish"),
+                    "prob_bear": f.get("prob_bearish"),
+                    "expected_return": f.get("expected_return"),
+                }
+                for f in day_forecasts[:5]
+            ],
+            "largest_errors": [
+                {
+                    "symbol": o.get("symbol"),
+                    "timeframe": o.get("timeframe"),
+                    "mae_error": o.get("mae_error"),
+                    "realized_return": o.get("realized_return"),
+                }
+                for o in eval_outcomes_day[:5]
+            ],
         },
         "top_3_picks": picks_rows,
         "daily_issues": failed_jobs,
@@ -364,6 +406,19 @@ def render_daily_report_pdf(snapshot: Dict[str, Any], out_path: Path) -> bytes:
         kv("Top 3 Picks", "No monitored picks recorded for this date.")
     for idx, step in enumerate(snapshot["tomorrows_plan"], 1):
         kv(f"Next Plan #{idx}", step)
+
+    pa = snapshot.get("predictive_analytics") or {}
+    section("7. PREDICTIVE CHART ENGINE ACCURACY & DRIFT (SEPARATE FROM P&L)")
+    om = pa.get("overall_metrics") or {}
+    kv("Forecasts Today (Gen / Eval)", f"{pa.get('forecasts_generated_today', 0)} generated / {pa.get('forecasts_evaluated_today', 0)} evaluated")
+    kv("Directional Acc / MAE / RMSE", f"{om.get('directional_accuracy_pct', 'N/A')}% | MAE={om.get('mae', 'N/A')} | RMSE={om.get('rmse', 'N/A')} (n={om.get('sample_size', 0)})")
+    kv("80% Interval Coverage / Brier", f"{om.get('coverage_80_pct', 'N/A')}% | Brier={om.get('brier_score', 'N/A')}")
+    kv("Model Drift Warnings", ", ".join(pa.get("drift_warnings") or []) or "None")
+    kv("Forecast DQ Warnings", "; ".join(pa.get("data_quality_warnings") or []) or "None")
+    for sc in (pa.get("top_scenarios") or [])[:3]:
+        kv(f"Scenario {sc.get('symbol')} ({sc.get('timeframe')})", f"E[ret]={float(sc.get('expected_return') or 0)*100:+.2f}% | P(Bull)={float(sc.get('prob_bull') or 0):.0%} P(Bear)={float(sc.get('prob_bear') or 0):.0%}")
+    for er in (pa.get("largest_errors") or [])[:3]:
+        kv(f"Error {er.get('symbol')} ({er.get('timeframe')})", f"MAE={er.get('mae_error')} | Realized={er.get('realized_return')}")
 
     pdf.output(str(out_path))
     return out_path.read_bytes()

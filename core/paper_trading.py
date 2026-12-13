@@ -439,7 +439,7 @@ class PaperTradingEngine:
         strat_id = str(setup.get("strategy_id") or setup.get("strategy_name") or setup.get("strategy") or "UNKNOWN")
 
         # Normalize & guarantee canonical 26-D schema_version="2.0.0" observation for every simulated entry
-        from core.rl.experience_adapter import normalize_observation_payload
+        from core.rl.experience_adapter import attach_validated_forecast_context, normalize_observation_payload
 
         raw_obs_in = observation_dict if observation_dict is not None else setup.get("rl_observation")
         canonical_obs = normalize_observation_payload(
@@ -451,6 +451,17 @@ class PaperTradingEngine:
             atr=eff_atr,
             entry_price=trigger,
         )
+        try:
+            from core.predictions import PredictionService
+            canonical_obs = attach_validated_forecast_context(
+                canonical_obs,
+                PredictionService(self.storage),
+                symbol=sym,
+                timeframe=tf,
+                decision_ts=ref_dt.isoformat(timespec="seconds"),
+            )
+        except Exception:
+            pass
 
         # Reserve cash collateral & create PENDING (or immediate_fill simulated OPEN) position
         notional = round(qty * trigger, 2)

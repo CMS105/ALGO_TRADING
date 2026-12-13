@@ -633,6 +633,11 @@ input, select {
 .dx-ob-list { padding-left: 18px; color: var(--text-secondary); font-size: var(--fs-sm); display: flex; flex-direction: column; gap: 6px; }
 .dx-ob-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-4); }
 
+.dx-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--sp-3); }
+.dx-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--sp-3); }
+.dx-list { margin: 6px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-xs); }
+
+
 .dx-info-btn {
   display: inline-flex; align-items: center; justify-content: center;
   width: 18px; height: 18px; border-radius: var(--r-pill);

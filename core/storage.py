@@ -35,6 +35,24 @@ class AssistantStorage:
     def _init_tables(self):
         with self.lock:
             cur = self.conn.cursor()
+            if self.is_postgres:
+                try:
+                    cur.execute("SELECT pg_advisory_lock(876543)")
+                except Exception:
+                    pass
+            try:
+                self._exec_schema_ddl(cur)
+            finally:
+                if self.is_postgres:
+                    try:
+                        cur.execute("SELECT pg_advisory_unlock(876543)")
+                        self.conn.commit()
+                    except Exception:
+                        pass
+        self.migrate_recalculate_r_multiple()
+
+    def _exec_schema_ddl(self, cur):
+        if True:
             cur.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS news_items (
@@ -597,6 +615,128 @@ class AssistantStorage:
                     performance_after TEXT DEFAULT '',
                     updated_ist TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS forecast_model_versions (
+                    version TEXT PRIMARY KEY,
+                    model_name TEXT NOT NULL,
+                    timeframe TEXT NOT NULL,
+                    horizon INTEGER NOT NULL DEFAULT 8,
+                    feature_schema_version TEXT NOT NULL DEFAULT '1.0.0',
+                    target_definition_json TEXT DEFAULT '{}',
+                    training_data_range TEXT DEFAULT '',
+                    dataset_hash TEXT DEFAULT '',
+                    params_json TEXT DEFAULT '{}',
+                    train_metrics_json TEXT DEFAULT '{}',
+                    validation_metrics_json TEXT DEFAULT '{}',
+                    out_of_sample_metrics_json TEXT DEFAULT '{}',
+                    benchmark_comparison_json TEXT DEFAULT '{}',
+                    calibration_metrics_json TEXT DEFAULT '{}',
+                    model_artifact_location TEXT DEFAULT '',
+                    artifact_sha256 TEXT DEFAULT '',
+                    approval_status TEXT NOT NULL DEFAULT 'EXPERIMENTAL',
+                    approved_by TEXT DEFAULT '',
+                    drift_status TEXT NOT NULL DEFAULT 'OK',
+                    creation_timestamp TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS forecast_runs (
+                    forecast_id TEXT PRIMARY KEY,
+                    idempotency_key TEXT UNIQUE,
+                    symbol TEXT NOT NULL,
+                    exchange TEXT NOT NULL DEFAULT 'NSE',
+                    sector TEXT DEFAULT 'UNKNOWN',
+                    timeframe TEXT NOT NULL,
+                    horizon INTEGER NOT NULL DEFAULT 8,
+                    forecast_timestamp TEXT NOT NULL,
+                    starting_price REAL NOT NULL DEFAULT 0.0,
+                    data_provider TEXT NOT NULL DEFAULT 'yfinance',
+                    data_timestamp TEXT DEFAULT '',
+                    data_quality_status TEXT NOT NULL DEFAULT 'HISTORICAL',
+                    data_freshness_label TEXT NOT NULL DEFAULT 'DELAYED',
+                    model_name TEXT NOT NULL,
+                    model_version TEXT NOT NULL,
+                    dataset_version TEXT DEFAULT '',
+                    feature_version TEXT NOT NULL DEFAULT '1.0.0',
+                    regime TEXT NOT NULL DEFAULT 'SIDEWAYS',
+                    expected_return REAL NOT NULL DEFAULT 0.0,
+                    expected_volatility REAL NOT NULL DEFAULT 0.0,
+                    prob_bullish REAL NOT NULL DEFAULT 0.33,
+                    prob_bearish REAL NOT NULL DEFAULT 0.33,
+                    prob_sideways REAL NOT NULL DEFAULT 0.34,
+                    forecast_status TEXT NOT NULL DEFAULT 'EXPERIMENTAL',
+                    invalidation_json TEXT DEFAULT '[]',
+                    features_snapshot_json TEXT DEFAULT '{}',
+                    smc_predictions_json TEXT DEFAULT '[]',
+                    pattern_predictions_json TEXT DEFAULT '[]',
+                    evidence_json TEXT DEFAULT '{}',
+                    model_comparison_json TEXT DEFAULT '{}',
+                    expires_at_ist TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    created_epoch REAL NOT NULL DEFAULT 0.0
+                );
+
+                CREATE TABLE IF NOT EXISTS forecast_candles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    forecast_id TEXT NOT NULL,
+                    step_index INTEGER NOT NULL,
+                    predicted_timestamp TEXT NOT NULL,
+                    predicted_open REAL NOT NULL,
+                    predicted_high REAL NOT NULL,
+                    predicted_low REAL NOT NULL,
+                    predicted_close REAL NOT NULL,
+                    forecasted_volatility REAL NOT NULL DEFAULT 0.0,
+                    quantile_50_lower REAL NOT NULL,
+                    quantile_50_upper REAL NOT NULL,
+                    quantile_80_lower REAL NOT NULL,
+                    quantile_80_upper REAL NOT NULL,
+                    quantile_90_lower REAL NOT NULL,
+                    quantile_90_upper REAL NOT NULL,
+                    interval_calibrated INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS forecast_scenarios (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    forecast_id TEXT NOT NULL,
+                    scenario_type TEXT NOT NULL,
+                    expected_return REAL NOT NULL DEFAULT 0.0,
+                    expected_price_range TEXT DEFAULT '',
+                    calibrated_probability REAL NOT NULL DEFAULT 0.33,
+                    path_json TEXT DEFAULT '[]',
+                    supporting_conditions_json TEXT DEFAULT '[]',
+                    invalidation_conditions_json TEXT DEFAULT '[]'
+                );
+
+                CREATE TABLE IF NOT EXISTS forecast_outcomes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    forecast_id TEXT NOT NULL,
+                    step_index INTEGER NOT NULL DEFAULT 1,
+                    actual_open REAL,
+                    actual_high REAL,
+                    actual_low REAL,
+                    actual_close REAL,
+                    realized_return REAL,
+                    prediction_error REAL,
+                    mae_error REAL,
+                    rmse_sq_error REAL,
+                    direction_hit INTEGER,
+                    covered_50 INTEGER,
+                    covered_80 INTEGER,
+                    covered_90 INTEGER,
+                    interval_width_80 REAL,
+                    brier_score REAL,
+                    outcome_timestamp TEXT DEFAULT '',
+                    evaluation_status TEXT NOT NULL DEFAULT 'PENDING'
+                );
+
+                CREATE TABLE IF NOT EXISTS forecast_audit_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_type TEXT NOT NULL,
+                    model_version TEXT DEFAULT '',
+                    actor TEXT DEFAULT 'system',
+                    detail TEXT DEFAULT '',
+                    created_ist TEXT NOT NULL,
+                    created_epoch REAL NOT NULL DEFAULT 0.0
+                );
                 """
             )
             cols_stats = self.conn.table_columns("strategy_stats")
@@ -689,6 +829,7 @@ class AssistantStorage:
                 "2026_12_p3_db_indexes_pg_compat",
                 "2026_12_p4_cloud_paper_rl_telegram",
                 "2026_12_p5_r_multiple_and_validity",
+                "2026_12_p6_predictive_chart_and_evidence",
             ):
                 self.conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations (version, applied_ist) VALUES (?, ?)",
@@ -711,12 +852,17 @@ class AssistantStorage:
                 "CREATE INDEX IF NOT EXISTS idx_paper_equity_acct ON paper_equity_curve(account_id, timestamp_ist)",
                 "CREATE INDEX IF NOT EXISTS idx_rl_train_jobs_status ON rl_training_jobs(status, started_epoch DESC)",
                 "CREATE INDEX IF NOT EXISTS idx_tg_msg_chat_ts ON telegram_messages(chat_id, created_epoch DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_forecast_runs_sym_tf_ts ON forecast_runs(symbol, timeframe, created_epoch DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_forecast_runs_status ON forecast_runs(forecast_status, created_epoch DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_forecast_candles_fid ON forecast_candles(forecast_id, step_index)",
+                "CREATE INDEX IF NOT EXISTS idx_forecast_scenarios_fid ON forecast_scenarios(forecast_id, scenario_type)",
+                "CREATE INDEX IF NOT EXISTS idx_forecast_outcomes_fid ON forecast_outcomes(forecast_id, step_index, evaluation_status)",
+                "CREATE INDEX IF NOT EXISTS idx_forecast_models_ver ON forecast_model_versions(timeframe, approval_status, creation_timestamp DESC)",
             ):
                 self.conn.execute(idx_sql)
             # Clean pre-Work-02 mixed-timeframe backtest rows that poison live scoreboards
             self.conn.execute("DELETE FROM strategy_stats WHERE timeframe_desc LIKE ?", ("%Hybrid 1h+5m%",))
             self.conn.commit()
-        self.migrate_recalculate_r_multiple()
 
     def upsert_news(self, items: List[Dict[str, Any]]) -> int:
         inserted = 0

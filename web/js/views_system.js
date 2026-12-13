@@ -136,6 +136,7 @@ export function mountAssistantTab(mountEl, store) {
     <section class="dx-card">
       <div class="dx-chip-row" aria-label="Quick prompts">
         <button type="button" class="dx-pill" data-chip="Top picks for ₹10k">Top picks for ₹10k</button>
+        <button type="button" class="dx-pill" data-chip="Explain forecast and evidence for ${esc(sym)}">Forecast &amp; Evidence (${esc(sym)})</button>
         <button type="button" class="dx-pill" data-chip="Explain this setup">Explain this setup</button>
         <button type="button" class="dx-pill" data-chip="Why was ${esc(sym)} rejected by the Risk agent?">Why was ${esc(sym)} rejected by the Risk agent?</button>
         <button type="button" class="dx-pill" data-chip="more info">More info</button>
