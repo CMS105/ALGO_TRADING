@@ -3,6 +3,8 @@ __pycache__/
 logs/
 *.log
 *.db
+*.db-shm
+*.db-wal
 *.sqlite3
 data_store/
 .pytest_cache/
@@ -11,3 +13,9 @@ data_store/
 .venv/
 venv/
 .stitch/
+.stitch.json
+.cursor/
+AGENTS.md
+CLAUDE.md
+reports/
+DHANVIX_*.pdf

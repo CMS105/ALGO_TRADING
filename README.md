@@ -18,7 +18,19 @@
 
 - **Primary AWS EC2 Stack:** `http://32.237.91.56/` (5-container Docker Compose deployment: `postgres`, `api`, `worker`, `scheduler`, `rl-worker`)
 - **Render Blueprint:** [`render.yaml`](./render.yaml)
-- **Additional Docs:** [`DEPLOYMENT_AWS.md`](./DEPLOYMENT_AWS.md) · [`DESIGN.md`](./DESIGN.md) · [`CHANGELOG.md`](./CHANGELOG.md) · [`AUDIT.md`](./AUDIT.md)
+- **Additional Docs:** [`DEPLOYMENT_AWS.md`](./DEPLOYMENT_AWS.md) · [`CHANGELOG.md`](./CHANGELOG.md)
+
+---
+
+## Interface Preview
+
+| Technical & SMC Pro Chart | Paper Trading Analytics |
+|---|---|
+| ![Technical and SMC Pro Chart](./docs/screenshots/pro-chart.png) | ![Paper Trading Command Center](./docs/screenshots/paper-trading.png) |
+
+| RL Runtime & Training Governance |
+|---|
+| ![RL Runtime and Training Governance](./docs/screenshots/rl-governance.png) |
 
 ---
 

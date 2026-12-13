@@ -441,7 +441,8 @@ function boot() {
     document.getElementById("hdr-lock-btn")?.classList.add("hidden");
     gate.classList.remove("hidden");
     const registered = Boolean(st?.registered);
-    let usePasswordFallback = false;
+    const deviceTrusted = Boolean(st?.device_trusted);
+    let usePasswordFallback = !deviceTrusted;
 
     const authBullHeader = `
       <div class="dx-auth-bull-wrap" aria-hidden="true">
@@ -455,7 +456,7 @@ function boot() {
           <form class="dx-auth-card" id="dx-reg-form">
             ${authBullHeader}
             <h2 class="dx-auth-title">Create DHANVIX Account</h2>
-            <p class="dx-auth-sub">Register once with email, password &amp; a 4-digit PIN. Next time you only need your 4-digit PIN.</p>
+            <p class="dx-auth-sub">Register once with email, password &amp; a 4-digit PIN. Next time on this device you only need your 4-digit PIN.</p>
             <div class="dx-auth-field"><label for="auth-email">Email</label><input id="auth-email" type="email" required autocomplete="email" placeholder="you@example.com" /></div>
             <div class="dx-auth-field"><label for="auth-pw">Password (min 6 chars)</label><input id="auth-pw" type="password" required minlength="6" autocomplete="new-password" /></div>
             <div class="dx-auth-field"><label for="auth-pin">4-Digit PIN</label><input id="auth-pin" class="dx-auth-pin" type="password" inputmode="numeric" pattern="\\d{4}" maxlength="4" required placeholder="••••" /></div>
@@ -489,7 +490,7 @@ function boot() {
             errEl.textContent = err.message;
           } finally { btn.disabled = false; }
         });
-      } else if (!usePasswordFallback) {
+      } else if (!usePasswordFallback && deviceTrusted) {
         gate.innerHTML = `
           <form class="dx-auth-card" id="dx-pin-form">
             ${authBullHeader}
@@ -515,7 +516,13 @@ function boot() {
               body: JSON.stringify({ pin }),
             });
             const data = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+            if (!r.ok) {
+              if (r.status === 401 && String(data.detail || "").toLowerCase().includes("new device")) {
+                usePasswordFallback = true;
+                draw();
+              }
+              throw new Error(data.detail || `HTTP ${r.status}`);
+            }
             startDashboard();
           } catch (err) {
             errEl.textContent = err.message;
@@ -525,13 +532,13 @@ function boot() {
         gate.innerHTML = `
           <form class="dx-auth-card" id="dx-pw-form">
             ${authBullHeader}
-            <h2 class="dx-auth-title">Sign In with Password</h2>
-            <p class="dx-auth-sub">Enter your registered email and password.</p>
-            <div class="dx-auth-field"><label for="auth-login-email">Email</label><input id="auth-login-email" type="email" required value="${esc(st?.email || "")}" /></div>
-            <div class="dx-auth-field"><label for="auth-login-pw">Password</label><input id="auth-login-pw" type="password" required /></div>
+            <h2 class="dx-auth-title">Sign In to DHANVIX</h2>
+            <p class="dx-auth-sub">${deviceTrusted ? "Enter your registered email and password." : "New device detected. Verify with your registered email and password first; future logins on this device will use your 4-digit PIN."}</p>
+            <div class="dx-auth-field"><label for="auth-login-email">Email</label><input id="auth-login-email" type="email" required autocomplete="email" placeholder="you@example.com" value="" /></div>
+            <div class="dx-auth-field"><label for="auth-login-pw">Password</label><input id="auth-login-pw" type="password" required autocomplete="current-password" /></div>
             <div class="dx-auth-err" id="dx-auth-err"></div>
             <button type="submit" class="dx-auth-btn" id="dx-auth-submit">Sign In</button>
-            <button type="button" class="dx-auth-link" id="dx-use-pin-btn">Back to 4-Digit PIN</button>
+            ${deviceTrusted ? `<button type="button" class="dx-auth-link" id="dx-use-pin-btn">Back to 4-Digit PIN</button>` : ""}
           </form>`;
         document.getElementById("dx-use-pin-btn")?.addEventListener("click", () => { usePasswordFallback = false; draw(); });
         document.getElementById("dx-pw-form")?.addEventListener("submit", async (e) => {
@@ -550,6 +557,7 @@ function boot() {
             const data = await r.json().catch(() => ({}));
             if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
             startDashboard();
+            showToast("Device verified — future unlocks use 4-digit PIN", "pos");
           } catch (err) {
             errEl.textContent = err.message;
           } finally { btn.disabled = false; }

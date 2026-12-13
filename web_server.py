@@ -265,15 +265,57 @@ def _set_auth_cookie(response: JSONResponse, token: str) -> JSONResponse:
     return response
 
 
+def _set_trusted_device_cookie(response: JSONResponse, device_token: str) -> JSONResponse:
+    if device_token:
+        response.set_cookie(
+            key="dhanvix_device",
+            value=device_token,
+            max_age=90 * 86400,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+    return response
+
+
+def _get_trusted_device_from_request(request: Request) -> Optional[dict]:
+    tok = (request.cookies.get("dhanvix_device") or "").strip()
+    if not tok:
+        return None
+    try:
+        return ORCH.storage.verify_trusted_device_token(tok)
+    except Exception:
+        return None
+
+
+def _mask_email(email: Optional[str]) -> Optional[str]:
+    raw = str(email or "").strip()
+    if "@" not in raw:
+        return None
+    local, domain = raw.split("@", 1)
+    prefix = local[:2] if len(local) >= 2 else local[:1]
+    return f"{prefix}***@{domain}"
+
+
 @app.get("/api/auth/status")
 def auth_status(request: Request):
     user = ORCH.storage.get_primary_auth_user()
     sess = _get_session_from_request(request)
+    dev = _get_trusted_device_from_request(request)
+    # Never leak registered email to unauthenticated/untrusted devices;
+    # trusted-but-locked devices receive a masked hint only.
+    if sess:
+        visible_email = sess.get("email")
+    elif dev:
+        visible_email = _mask_email(dev.get("email"))
+    else:
+        visible_email = None
     return {
         "ok": True,
         "registered": bool(user),
         "authenticated": bool(sess),
-        "email": (sess or {}).get("email") or ((user or {}).get("email") if user else None),
+        "device_trusted": bool(dev),
+        "email": visible_email,
     }
 
 
@@ -285,19 +327,24 @@ def auth_register(payload: RegisterRequest):
         status = 409 if "already registered" in str(exc).lower() else 400
         raise HTTPException(status_code=status, detail=str(exc))
     tok = ORCH.storage.create_auth_session(int(user["id"]), str(user["email"]))
-    resp = JSONResponse({"ok": True, "authenticated": True, "registered": True, "email": user["email"]})
-    return _set_auth_cookie(resp, tok)
+    dev_tok = ORCH.storage.issue_trusted_device_token(int(user["id"]))
+    resp = JSONResponse({"ok": True, "authenticated": True, "registered": True, "device_trusted": True, "email": user["email"]})
+    _set_auth_cookie(resp, tok)
+    return _set_trusted_device_cookie(resp, dev_tok)
 
 
 @app.post("/api/auth/login-pin")
-def auth_login_pin(payload: PinLoginRequest):
+def auth_login_pin(payload: PinLoginRequest, request: Request):
     if not ORCH.storage.has_registered_user():
         raise HTTPException(status_code=404, detail="No registered user yet. Please register first.")
-    user = ORCH.storage.verify_user_pin(payload.pin, email=payload.email)
+    dev = _get_trusted_device_from_request(request)
+    if not dev:
+        raise HTTPException(status_code=401, detail="New device detected. Sign in with your email and password first.")
+    user = ORCH.storage.verify_user_pin(payload.pin, email=str(dev.get("email") or payload.email or ""))
     if not user:
         raise HTTPException(status_code=401, detail="Invalid 4-digit PIN.")
     tok = ORCH.storage.create_auth_session(int(user["id"]), str(user["email"]))
-    resp = JSONResponse({"ok": True, "authenticated": True, "registered": True, "email": user["email"]})
+    resp = JSONResponse({"ok": True, "authenticated": True, "registered": True, "device_trusted": True, "email": user["email"]})
     return _set_auth_cookie(resp, tok)
 
 
@@ -307,17 +354,21 @@ def auth_login_password(payload: PasswordLoginRequest):
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password.")
     tok = ORCH.storage.create_auth_session(int(user["id"]), str(user["email"]))
-    resp = JSONResponse({"ok": True, "authenticated": True, "registered": True, "email": user["email"]})
-    return _set_auth_cookie(resp, tok)
+    dev_tok = ORCH.storage.issue_trusted_device_token(int(user["id"]))
+    resp = JSONResponse({"ok": True, "authenticated": True, "registered": True, "device_trusted": True, "email": user["email"]})
+    _set_auth_cookie(resp, tok)
+    return _set_trusted_device_cookie(resp, dev_tok)
 
 
 @app.post("/api/auth/logout")
-def auth_logout(request: Request):
+def auth_logout(request: Request, forget_device: bool = False):
     tok = (request.cookies.get("dhanvix_session") or "").strip()
     if tok:
         ORCH.storage.delete_auth_session(tok)
     resp = JSONResponse({"ok": True, "authenticated": False})
     resp.delete_cookie("dhanvix_session", path="/")
+    if forget_device:
+        resp.delete_cookie("dhanvix_device", path="/")
     return resp
 
 

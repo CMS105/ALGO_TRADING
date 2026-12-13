@@ -194,5 +194,5 @@ def test_user_position_monitoring_states_and_hysteresis(tmp_path, monkeypatch):
         "calibrated_probability": 68.0,
         "market_regime": "TREND_CONTINUATION",
     })
-    assert "NSE:RELIANCE" in sig_txt and "Reply: BOUGHT RELIANCE 1300.00" in sig_txt
+    assert "NSE:RELIANCE" in sig_txt and "• Direction: LONG" in sig_txt and "I bought RELIANCE 1300.00" in sig_txt
     st.conn.close()
