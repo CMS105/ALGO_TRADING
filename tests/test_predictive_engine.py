@@ -413,3 +413,7 @@ def test_scheduler_daily_report_api_security_and_frontend_assets(tmp_path, monke
     trade_txt = (Path(web_server.__file__).parent / "web" / "js" / "views_trade.js").read_text(encoding="utf-8")
     assert "pro-fc-btn" in trade_txt
     assert "drawProForecastOverlayCanvas" in trade_txt
+    assert client.get("/index.html").status_code == 200
+    assert "dx-hdr-ticker" in (Path(web_server.__file__).parent / "web" / "index.html").read_text(encoding="utf-8")
+    assert "dx-ticker-track" in (Path(web_server.__file__).parent / "web" / "styles.css").read_text(encoding="utf-8")
+    assert "updateHeaderTickerTape" in (Path(web_server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
