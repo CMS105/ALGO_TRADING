@@ -513,6 +513,54 @@ class AssistantStorage:
                     created_ist TEXT NOT NULL,
                     expires_epoch REAL NOT NULL DEFAULT 0.0
                 );
+
+                CREATE TABLE IF NOT EXISTS ema_crossover_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_id TEXT UNIQUE NOT NULL,
+                    symbol TEXT NOT NULL,
+                    stock_name TEXT DEFAULT '',
+                    timeframe TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    trend TEXT NOT NULL,
+                    price REAL NOT NULL DEFAULT 0.0,
+                    ema_20 REAL NOT NULL DEFAULT 0.0,
+                    ema_200 REAL NOT NULL DEFAULT 0.0,
+                    volume_confirmed INTEGER NOT NULL DEFAULT 0,
+                    rsi_14 REAL DEFAULT 50.0,
+                    vwap_position TEXT DEFAULT 'NEUTRAL',
+                    market_trend TEXT DEFAULT 'NEUTRAL',
+                    confirmation_strength TEXT DEFAULT 'MODERATE',
+                    freshness TEXT DEFAULT 'CONFIRMED',
+                    candle_ts TEXT NOT NULL,
+                    detected_ist TEXT NOT NULL,
+                    created_epoch REAL NOT NULL DEFAULT 0.0
+                );
+
+                CREATE TABLE IF NOT EXISTS broker_connections (
+                    broker_name TEXT PRIMARY KEY,
+                    api_key_enc TEXT DEFAULT '',
+                    api_secret_enc TEXT DEFAULT '',
+                    access_token_enc TEXT DEFAULT '',
+                    key_masked TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'DISCONNECTED',
+                    subscription_type TEXT DEFAULT 'READ_ONLY',
+                    permissions_json TEXT DEFAULT '[]',
+                    account_profile_json TEXT DEFAULT '{}',
+                    snapshot_json TEXT DEFAULT '{}',
+                    last_error TEXT DEFAULT '',
+                    last_sync_ist TEXT DEFAULT '',
+                    updated_ist TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS broker_audit_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    broker_name TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    detail TEXT DEFAULT '',
+                    created_ist TEXT NOT NULL,
+                    created_epoch REAL NOT NULL DEFAULT 0.0
+                );
                 """
             )
             cols_stats = self.conn.table_columns("strategy_stats")
@@ -1299,6 +1347,151 @@ class AssistantStorage:
                 rows = self.conn.execute("SELECT * FROM paper_trades ORDER BY id DESC LIMIT 60").fetchall()
         return [dict(r) for r in rows]
 
+    @staticmethod
+    def _broker_fernet():
+        import base64
+        import hashlib
+        from cryptography.fernet import Fernet
+        raw_key = (
+            os.getenv("DHANVIX_CREDENTIAL_KEY")
+            or os.getenv("DHANVIX_API_TOKEN")
+            or os.getenv("DATABASE_URL")
+            or "dhanvix-local-dev-key"
+        )
+        digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
+        return Fernet(base64.urlsafe_b64encode(digest))
+
+    @classmethod
+    def _encrypt_val(cls, plain: str) -> str:
+        txt = str(plain or "")
+        if not txt:
+            return ""
+        return cls._broker_fernet().encrypt(txt.encode("utf-8")).decode("utf-8")
+
+    @classmethod
+    def _decrypt_val(cls, token_str: str) -> str:
+        txt = str(token_str or "")
+        if not txt:
+            return ""
+        try:
+            return cls._broker_fernet().decrypt(txt.encode("utf-8")).decode("utf-8")
+        except Exception:
+            return ""
+
+    @staticmethod
+    def mask_api_key(api_key: str) -> str:
+        k = str(api_key or "").strip()
+        if len(k) <= 6:
+            return "****"
+        return f"{k[:4]}****{k[-4:]}"
+
+    def record_broker_audit(self, broker_name: str, event_type: str, status: str, detail: str = "") -> None:
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_audit_logs (broker_name, event_type, status, detail, created_ist, created_epoch)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (str(broker_name).upper(), str(event_type).upper(), str(status).upper(), str(detail)[:400], now_ist_str(), time.time()),
+            )
+            self.conn.commit()
+
+    def get_broker_audit_logs(self, broker_name: str = "GROWW", limit: int = 30) -> List[Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT id, broker_name, event_type, status, detail, created_ist FROM broker_audit_logs WHERE broker_name = ? ORDER BY id DESC LIMIT ?",
+                (str(broker_name).upper(), max(1, min(int(limit), 100))),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_broker_connection(
+        self,
+        broker_name: str,
+        api_key: str,
+        api_secret: str,
+        access_token: str,
+        status: str = "CONNECTED",
+        subscription_type: str = "READ_ONLY",
+        permissions: Optional[List[str]] = None,
+        account_profile: Optional[Dict[str, Any]] = None,
+        snapshot: Optional[Dict[str, Any]] = None,
+        last_error: str = "",
+    ) -> Dict[str, Any]:
+        bname = str(broker_name).upper()
+        now_s = now_ist_str()
+        masked = self.mask_api_key(api_key)
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_connections (
+                    broker_name, api_key_enc, api_secret_enc, access_token_enc, key_masked,
+                    status, subscription_type, permissions_json, account_profile_json,
+                    snapshot_json, last_error, last_sync_ist, updated_ist
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(broker_name) DO UPDATE SET
+                    api_key_enc = excluded.api_key_enc,
+                    api_secret_enc = excluded.api_secret_enc,
+                    access_token_enc = excluded.access_token_enc,
+                    key_masked = excluded.key_masked,
+                    status = excluded.status,
+                    subscription_type = excluded.subscription_type,
+                    permissions_json = excluded.permissions_json,
+                    account_profile_json = excluded.account_profile_json,
+                    snapshot_json = excluded.snapshot_json,
+                    last_error = excluded.last_error,
+                    last_sync_ist = excluded.last_sync_ist,
+                    updated_ist = excluded.updated_ist
+                """,
+                (
+                    bname,
+                    self._encrypt_val(api_key),
+                    self._encrypt_val(api_secret),
+                    self._encrypt_val(access_token),
+                    masked,
+                    status,
+                    subscription_type,
+                    json.dumps(permissions or ["READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS", "READ_ONLY_MARGIN"]),
+                    json.dumps(account_profile or {}),
+                    json.dumps(snapshot or {}),
+                    str(last_error or "")[:300],
+                    now_s if status == "CONNECTED" else "",
+                    now_s,
+                ),
+            )
+            self.conn.commit()
+        return self.get_broker_connection(bname, include_secrets=False) or {}
+
+    def get_broker_connection(self, broker_name: str = "GROWW", include_secrets: bool = False) -> Optional[Dict[str, Any]]:
+        bname = str(broker_name).upper()
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM broker_connections WHERE broker_name = ?", (bname,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        out: Dict[str, Any] = {
+            "broker_name": d.get("broker_name"),
+            "key_masked": d.get("key_masked") or "",
+            "status": d.get("status") or "DISCONNECTED",
+            "subscription_type": d.get("subscription_type") or "READ_ONLY",
+            "permissions": json.loads(d.get("permissions_json") or "[]"),
+            "account_profile": json.loads(d.get("account_profile_json") or "{}"),
+            "snapshot": json.loads(d.get("snapshot_json") or "{}"),
+            "last_error": d.get("last_error") or "",
+            "last_sync_ist": d.get("last_sync_ist") or "",
+            "updated_ist": d.get("updated_ist") or "",
+        }
+        if include_secrets:
+            out["api_key"] = self._decrypt_val(d.get("api_key_enc") or "")
+            out["api_secret"] = self._decrypt_val(d.get("api_secret_enc") or "")
+            out["access_token"] = self._decrypt_val(d.get("access_token_enc") or "")
+        return out
+
+    def disconnect_broker(self, broker_name: str = "GROWW") -> None:
+        bname = str(broker_name).upper()
+        with self.lock:
+            self.conn.execute("DELETE FROM broker_connections WHERE broker_name = ?", (bname,))
+            self.conn.commit()
+
     def update_paper_trade_sl(self, trade_id: int, new_sl: float, breakeven_moved: bool, trail_active: bool):
         with self.lock:
             self.conn.execute(
@@ -1852,6 +2045,151 @@ class AssistantStorage:
                 (int(limit),),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    @staticmethod
+    def _broker_fernet():
+        import base64
+        import hashlib
+        from cryptography.fernet import Fernet
+        raw_key = (
+            os.getenv("DHANVIX_CREDENTIAL_KEY")
+            or os.getenv("DHANVIX_API_TOKEN")
+            or os.getenv("DATABASE_URL")
+            or "dhanvix-local-dev-key"
+        )
+        digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
+        return Fernet(base64.urlsafe_b64encode(digest))
+
+    @classmethod
+    def _encrypt_val(cls, plain: str) -> str:
+        txt = str(plain or "")
+        if not txt:
+            return ""
+        return cls._broker_fernet().encrypt(txt.encode("utf-8")).decode("utf-8")
+
+    @classmethod
+    def _decrypt_val(cls, token_str: str) -> str:
+        txt = str(token_str or "")
+        if not txt:
+            return ""
+        try:
+            return cls._broker_fernet().decrypt(txt.encode("utf-8")).decode("utf-8")
+        except Exception:
+            return ""
+
+    @staticmethod
+    def mask_api_key(api_key: str) -> str:
+        k = str(api_key or "").strip()
+        if len(k) <= 6:
+            return "****"
+        return f"{k[:4]}****{k[-4:]}"
+
+    def record_broker_audit(self, broker_name: str, event_type: str, status: str, detail: str = "") -> None:
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_audit_logs (broker_name, event_type, status, detail, created_ist, created_epoch)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (str(broker_name).upper(), str(event_type).upper(), str(status).upper(), str(detail)[:400], now_ist_str(), time.time()),
+            )
+            self.conn.commit()
+
+    def get_broker_audit_logs(self, broker_name: str = "GROWW", limit: int = 30) -> List[Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT id, broker_name, event_type, status, detail, created_ist FROM broker_audit_logs WHERE broker_name = ? ORDER BY id DESC LIMIT ?",
+                (str(broker_name).upper(), max(1, min(int(limit), 100))),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_broker_connection(
+        self,
+        broker_name: str,
+        api_key: str,
+        api_secret: str,
+        access_token: str,
+        status: str = "CONNECTED",
+        subscription_type: str = "READ_ONLY",
+        permissions: Optional[List[str]] = None,
+        account_profile: Optional[Dict[str, Any]] = None,
+        snapshot: Optional[Dict[str, Any]] = None,
+        last_error: str = "",
+    ) -> Dict[str, Any]:
+        bname = str(broker_name).upper()
+        now_s = now_ist_str()
+        masked = self.mask_api_key(api_key)
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_connections (
+                    broker_name, api_key_enc, api_secret_enc, access_token_enc, key_masked,
+                    status, subscription_type, permissions_json, account_profile_json,
+                    snapshot_json, last_error, last_sync_ist, updated_ist
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(broker_name) DO UPDATE SET
+                    api_key_enc = excluded.api_key_enc,
+                    api_secret_enc = excluded.api_secret_enc,
+                    access_token_enc = excluded.access_token_enc,
+                    key_masked = excluded.key_masked,
+                    status = excluded.status,
+                    subscription_type = excluded.subscription_type,
+                    permissions_json = excluded.permissions_json,
+                    account_profile_json = excluded.account_profile_json,
+                    snapshot_json = excluded.snapshot_json,
+                    last_error = excluded.last_error,
+                    last_sync_ist = excluded.last_sync_ist,
+                    updated_ist = excluded.updated_ist
+                """,
+                (
+                    bname,
+                    self._encrypt_val(api_key),
+                    self._encrypt_val(api_secret),
+                    self._encrypt_val(access_token),
+                    masked,
+                    status,
+                    subscription_type,
+                    json.dumps(permissions or ["READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS", "READ_ONLY_MARGIN"]),
+                    json.dumps(account_profile or {}),
+                    json.dumps(snapshot or {}),
+                    str(last_error or "")[:300],
+                    now_s if status == "CONNECTED" else "",
+                    now_s,
+                ),
+            )
+            self.conn.commit()
+        return self.get_broker_connection(bname, include_secrets=False) or {}
+
+    def get_broker_connection(self, broker_name: str = "GROWW", include_secrets: bool = False) -> Optional[Dict[str, Any]]:
+        bname = str(broker_name).upper()
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM broker_connections WHERE broker_name = ?", (bname,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        out: Dict[str, Any] = {
+            "broker_name": d.get("broker_name"),
+            "key_masked": d.get("key_masked") or "",
+            "status": d.get("status") or "DISCONNECTED",
+            "subscription_type": d.get("subscription_type") or "READ_ONLY",
+            "permissions": json.loads(d.get("permissions_json") or "[]"),
+            "account_profile": json.loads(d.get("account_profile_json") or "{}"),
+            "snapshot": json.loads(d.get("snapshot_json") or "{}"),
+            "last_error": d.get("last_error") or "",
+            "last_sync_ist": d.get("last_sync_ist") or "",
+            "updated_ist": d.get("updated_ist") or "",
+        }
+        if include_secrets:
+            out["api_key"] = self._decrypt_val(d.get("api_key_enc") or "")
+            out["api_secret"] = self._decrypt_val(d.get("api_secret_enc") or "")
+            out["access_token"] = self._decrypt_val(d.get("access_token_enc") or "")
+        return out
+
+    def disconnect_broker(self, broker_name: str = "GROWW") -> None:
+        bname = str(broker_name).upper()
+        with self.lock:
+            self.conn.execute("DELETE FROM broker_connections WHERE broker_name = ?", (bname,))
+            self.conn.commit()
 
     def get_rl_data_quality_summary(self) -> Dict[str, Any]:
         with self.lock:
@@ -2522,6 +2860,151 @@ class AssistantStorage:
                 ).fetchall()
         return [dict(r) for r in rows]
 
+    @staticmethod
+    def _broker_fernet():
+        import base64
+        import hashlib
+        from cryptography.fernet import Fernet
+        raw_key = (
+            os.getenv("DHANVIX_CREDENTIAL_KEY")
+            or os.getenv("DHANVIX_API_TOKEN")
+            or os.getenv("DATABASE_URL")
+            or "dhanvix-local-dev-key"
+        )
+        digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
+        return Fernet(base64.urlsafe_b64encode(digest))
+
+    @classmethod
+    def _encrypt_val(cls, plain: str) -> str:
+        txt = str(plain or "")
+        if not txt:
+            return ""
+        return cls._broker_fernet().encrypt(txt.encode("utf-8")).decode("utf-8")
+
+    @classmethod
+    def _decrypt_val(cls, token_str: str) -> str:
+        txt = str(token_str or "")
+        if not txt:
+            return ""
+        try:
+            return cls._broker_fernet().decrypt(txt.encode("utf-8")).decode("utf-8")
+        except Exception:
+            return ""
+
+    @staticmethod
+    def mask_api_key(api_key: str) -> str:
+        k = str(api_key or "").strip()
+        if len(k) <= 6:
+            return "****"
+        return f"{k[:4]}****{k[-4:]}"
+
+    def record_broker_audit(self, broker_name: str, event_type: str, status: str, detail: str = "") -> None:
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_audit_logs (broker_name, event_type, status, detail, created_ist, created_epoch)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (str(broker_name).upper(), str(event_type).upper(), str(status).upper(), str(detail)[:400], now_ist_str(), time.time()),
+            )
+            self.conn.commit()
+
+    def get_broker_audit_logs(self, broker_name: str = "GROWW", limit: int = 30) -> List[Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT id, broker_name, event_type, status, detail, created_ist FROM broker_audit_logs WHERE broker_name = ? ORDER BY id DESC LIMIT ?",
+                (str(broker_name).upper(), max(1, min(int(limit), 100))),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_broker_connection(
+        self,
+        broker_name: str,
+        api_key: str,
+        api_secret: str,
+        access_token: str,
+        status: str = "CONNECTED",
+        subscription_type: str = "READ_ONLY",
+        permissions: Optional[List[str]] = None,
+        account_profile: Optional[Dict[str, Any]] = None,
+        snapshot: Optional[Dict[str, Any]] = None,
+        last_error: str = "",
+    ) -> Dict[str, Any]:
+        bname = str(broker_name).upper()
+        now_s = now_ist_str()
+        masked = self.mask_api_key(api_key)
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_connections (
+                    broker_name, api_key_enc, api_secret_enc, access_token_enc, key_masked,
+                    status, subscription_type, permissions_json, account_profile_json,
+                    snapshot_json, last_error, last_sync_ist, updated_ist
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(broker_name) DO UPDATE SET
+                    api_key_enc = excluded.api_key_enc,
+                    api_secret_enc = excluded.api_secret_enc,
+                    access_token_enc = excluded.access_token_enc,
+                    key_masked = excluded.key_masked,
+                    status = excluded.status,
+                    subscription_type = excluded.subscription_type,
+                    permissions_json = excluded.permissions_json,
+                    account_profile_json = excluded.account_profile_json,
+                    snapshot_json = excluded.snapshot_json,
+                    last_error = excluded.last_error,
+                    last_sync_ist = excluded.last_sync_ist,
+                    updated_ist = excluded.updated_ist
+                """,
+                (
+                    bname,
+                    self._encrypt_val(api_key),
+                    self._encrypt_val(api_secret),
+                    self._encrypt_val(access_token),
+                    masked,
+                    status,
+                    subscription_type,
+                    json.dumps(permissions or ["READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS", "READ_ONLY_MARGIN"]),
+                    json.dumps(account_profile or {}),
+                    json.dumps(snapshot or {}),
+                    str(last_error or "")[:300],
+                    now_s if status == "CONNECTED" else "",
+                    now_s,
+                ),
+            )
+            self.conn.commit()
+        return self.get_broker_connection(bname, include_secrets=False) or {}
+
+    def get_broker_connection(self, broker_name: str = "GROWW", include_secrets: bool = False) -> Optional[Dict[str, Any]]:
+        bname = str(broker_name).upper()
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM broker_connections WHERE broker_name = ?", (bname,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        out: Dict[str, Any] = {
+            "broker_name": d.get("broker_name"),
+            "key_masked": d.get("key_masked") or "",
+            "status": d.get("status") or "DISCONNECTED",
+            "subscription_type": d.get("subscription_type") or "READ_ONLY",
+            "permissions": json.loads(d.get("permissions_json") or "[]"),
+            "account_profile": json.loads(d.get("account_profile_json") or "{}"),
+            "snapshot": json.loads(d.get("snapshot_json") or "{}"),
+            "last_error": d.get("last_error") or "",
+            "last_sync_ist": d.get("last_sync_ist") or "",
+            "updated_ist": d.get("updated_ist") or "",
+        }
+        if include_secrets:
+            out["api_key"] = self._decrypt_val(d.get("api_key_enc") or "")
+            out["api_secret"] = self._decrypt_val(d.get("api_secret_enc") or "")
+            out["access_token"] = self._decrypt_val(d.get("access_token_enc") or "")
+        return out
+
+    def disconnect_broker(self, broker_name: str = "GROWW") -> None:
+        bname = str(broker_name).upper()
+        with self.lock:
+            self.conn.execute("DELETE FROM broker_connections WHERE broker_name = ?", (bname,))
+            self.conn.commit()
+
     def append_paper_equity_point(self, point: Dict[str, Any]) -> str:
         import uuid
 
@@ -2557,6 +3040,151 @@ class AssistantStorage:
                 (account_id, int(limit)),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    @staticmethod
+    def _broker_fernet():
+        import base64
+        import hashlib
+        from cryptography.fernet import Fernet
+        raw_key = (
+            os.getenv("DHANVIX_CREDENTIAL_KEY")
+            or os.getenv("DHANVIX_API_TOKEN")
+            or os.getenv("DATABASE_URL")
+            or "dhanvix-local-dev-key"
+        )
+        digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
+        return Fernet(base64.urlsafe_b64encode(digest))
+
+    @classmethod
+    def _encrypt_val(cls, plain: str) -> str:
+        txt = str(plain or "")
+        if not txt:
+            return ""
+        return cls._broker_fernet().encrypt(txt.encode("utf-8")).decode("utf-8")
+
+    @classmethod
+    def _decrypt_val(cls, token_str: str) -> str:
+        txt = str(token_str or "")
+        if not txt:
+            return ""
+        try:
+            return cls._broker_fernet().decrypt(txt.encode("utf-8")).decode("utf-8")
+        except Exception:
+            return ""
+
+    @staticmethod
+    def mask_api_key(api_key: str) -> str:
+        k = str(api_key or "").strip()
+        if len(k) <= 6:
+            return "****"
+        return f"{k[:4]}****{k[-4:]}"
+
+    def record_broker_audit(self, broker_name: str, event_type: str, status: str, detail: str = "") -> None:
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_audit_logs (broker_name, event_type, status, detail, created_ist, created_epoch)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (str(broker_name).upper(), str(event_type).upper(), str(status).upper(), str(detail)[:400], now_ist_str(), time.time()),
+            )
+            self.conn.commit()
+
+    def get_broker_audit_logs(self, broker_name: str = "GROWW", limit: int = 30) -> List[Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT id, broker_name, event_type, status, detail, created_ist FROM broker_audit_logs WHERE broker_name = ? ORDER BY id DESC LIMIT ?",
+                (str(broker_name).upper(), max(1, min(int(limit), 100))),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_broker_connection(
+        self,
+        broker_name: str,
+        api_key: str,
+        api_secret: str,
+        access_token: str,
+        status: str = "CONNECTED",
+        subscription_type: str = "READ_ONLY",
+        permissions: Optional[List[str]] = None,
+        account_profile: Optional[Dict[str, Any]] = None,
+        snapshot: Optional[Dict[str, Any]] = None,
+        last_error: str = "",
+    ) -> Dict[str, Any]:
+        bname = str(broker_name).upper()
+        now_s = now_ist_str()
+        masked = self.mask_api_key(api_key)
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_connections (
+                    broker_name, api_key_enc, api_secret_enc, access_token_enc, key_masked,
+                    status, subscription_type, permissions_json, account_profile_json,
+                    snapshot_json, last_error, last_sync_ist, updated_ist
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(broker_name) DO UPDATE SET
+                    api_key_enc = excluded.api_key_enc,
+                    api_secret_enc = excluded.api_secret_enc,
+                    access_token_enc = excluded.access_token_enc,
+                    key_masked = excluded.key_masked,
+                    status = excluded.status,
+                    subscription_type = excluded.subscription_type,
+                    permissions_json = excluded.permissions_json,
+                    account_profile_json = excluded.account_profile_json,
+                    snapshot_json = excluded.snapshot_json,
+                    last_error = excluded.last_error,
+                    last_sync_ist = excluded.last_sync_ist,
+                    updated_ist = excluded.updated_ist
+                """,
+                (
+                    bname,
+                    self._encrypt_val(api_key),
+                    self._encrypt_val(api_secret),
+                    self._encrypt_val(access_token),
+                    masked,
+                    status,
+                    subscription_type,
+                    json.dumps(permissions or ["READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS", "READ_ONLY_MARGIN"]),
+                    json.dumps(account_profile or {}),
+                    json.dumps(snapshot or {}),
+                    str(last_error or "")[:300],
+                    now_s if status == "CONNECTED" else "",
+                    now_s,
+                ),
+            )
+            self.conn.commit()
+        return self.get_broker_connection(bname, include_secrets=False) or {}
+
+    def get_broker_connection(self, broker_name: str = "GROWW", include_secrets: bool = False) -> Optional[Dict[str, Any]]:
+        bname = str(broker_name).upper()
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM broker_connections WHERE broker_name = ?", (bname,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        out: Dict[str, Any] = {
+            "broker_name": d.get("broker_name"),
+            "key_masked": d.get("key_masked") or "",
+            "status": d.get("status") or "DISCONNECTED",
+            "subscription_type": d.get("subscription_type") or "READ_ONLY",
+            "permissions": json.loads(d.get("permissions_json") or "[]"),
+            "account_profile": json.loads(d.get("account_profile_json") or "{}"),
+            "snapshot": json.loads(d.get("snapshot_json") or "{}"),
+            "last_error": d.get("last_error") or "",
+            "last_sync_ist": d.get("last_sync_ist") or "",
+            "updated_ist": d.get("updated_ist") or "",
+        }
+        if include_secrets:
+            out["api_key"] = self._decrypt_val(d.get("api_key_enc") or "")
+            out["api_secret"] = self._decrypt_val(d.get("api_secret_enc") or "")
+            out["access_token"] = self._decrypt_val(d.get("access_token_enc") or "")
+        return out
+
+    def disconnect_broker(self, broker_name: str = "GROWW") -> None:
+        bname = str(broker_name).upper()
+        with self.lock:
+            self.conn.execute("DELETE FROM broker_connections WHERE broker_name = ?", (bname,))
+            self.conn.commit()
 
     def purge_legacy_strategy_stats(self) -> int:
         """Remove pre-Work-02 mixed-timeframe ('Hybrid 1h+5m') rows from strategy_stats."""
@@ -2871,6 +3499,151 @@ class AssistantStorage:
                 ).fetchall()
         return [dict(r) for r in rows]
 
+    @staticmethod
+    def _broker_fernet():
+        import base64
+        import hashlib
+        from cryptography.fernet import Fernet
+        raw_key = (
+            os.getenv("DHANVIX_CREDENTIAL_KEY")
+            or os.getenv("DHANVIX_API_TOKEN")
+            or os.getenv("DATABASE_URL")
+            or "dhanvix-local-dev-key"
+        )
+        digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
+        return Fernet(base64.urlsafe_b64encode(digest))
+
+    @classmethod
+    def _encrypt_val(cls, plain: str) -> str:
+        txt = str(plain or "")
+        if not txt:
+            return ""
+        return cls._broker_fernet().encrypt(txt.encode("utf-8")).decode("utf-8")
+
+    @classmethod
+    def _decrypt_val(cls, token_str: str) -> str:
+        txt = str(token_str or "")
+        if not txt:
+            return ""
+        try:
+            return cls._broker_fernet().decrypt(txt.encode("utf-8")).decode("utf-8")
+        except Exception:
+            return ""
+
+    @staticmethod
+    def mask_api_key(api_key: str) -> str:
+        k = str(api_key or "").strip()
+        if len(k) <= 6:
+            return "****"
+        return f"{k[:4]}****{k[-4:]}"
+
+    def record_broker_audit(self, broker_name: str, event_type: str, status: str, detail: str = "") -> None:
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_audit_logs (broker_name, event_type, status, detail, created_ist, created_epoch)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (str(broker_name).upper(), str(event_type).upper(), str(status).upper(), str(detail)[:400], now_ist_str(), time.time()),
+            )
+            self.conn.commit()
+
+    def get_broker_audit_logs(self, broker_name: str = "GROWW", limit: int = 30) -> List[Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT id, broker_name, event_type, status, detail, created_ist FROM broker_audit_logs WHERE broker_name = ? ORDER BY id DESC LIMIT ?",
+                (str(broker_name).upper(), max(1, min(int(limit), 100))),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_broker_connection(
+        self,
+        broker_name: str,
+        api_key: str,
+        api_secret: str,
+        access_token: str,
+        status: str = "CONNECTED",
+        subscription_type: str = "READ_ONLY",
+        permissions: Optional[List[str]] = None,
+        account_profile: Optional[Dict[str, Any]] = None,
+        snapshot: Optional[Dict[str, Any]] = None,
+        last_error: str = "",
+    ) -> Dict[str, Any]:
+        bname = str(broker_name).upper()
+        now_s = now_ist_str()
+        masked = self.mask_api_key(api_key)
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_connections (
+                    broker_name, api_key_enc, api_secret_enc, access_token_enc, key_masked,
+                    status, subscription_type, permissions_json, account_profile_json,
+                    snapshot_json, last_error, last_sync_ist, updated_ist
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(broker_name) DO UPDATE SET
+                    api_key_enc = excluded.api_key_enc,
+                    api_secret_enc = excluded.api_secret_enc,
+                    access_token_enc = excluded.access_token_enc,
+                    key_masked = excluded.key_masked,
+                    status = excluded.status,
+                    subscription_type = excluded.subscription_type,
+                    permissions_json = excluded.permissions_json,
+                    account_profile_json = excluded.account_profile_json,
+                    snapshot_json = excluded.snapshot_json,
+                    last_error = excluded.last_error,
+                    last_sync_ist = excluded.last_sync_ist,
+                    updated_ist = excluded.updated_ist
+                """,
+                (
+                    bname,
+                    self._encrypt_val(api_key),
+                    self._encrypt_val(api_secret),
+                    self._encrypt_val(access_token),
+                    masked,
+                    status,
+                    subscription_type,
+                    json.dumps(permissions or ["READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS", "READ_ONLY_MARGIN"]),
+                    json.dumps(account_profile or {}),
+                    json.dumps(snapshot or {}),
+                    str(last_error or "")[:300],
+                    now_s if status == "CONNECTED" else "",
+                    now_s,
+                ),
+            )
+            self.conn.commit()
+        return self.get_broker_connection(bname, include_secrets=False) or {}
+
+    def get_broker_connection(self, broker_name: str = "GROWW", include_secrets: bool = False) -> Optional[Dict[str, Any]]:
+        bname = str(broker_name).upper()
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM broker_connections WHERE broker_name = ?", (bname,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        out: Dict[str, Any] = {
+            "broker_name": d.get("broker_name"),
+            "key_masked": d.get("key_masked") or "",
+            "status": d.get("status") or "DISCONNECTED",
+            "subscription_type": d.get("subscription_type") or "READ_ONLY",
+            "permissions": json.loads(d.get("permissions_json") or "[]"),
+            "account_profile": json.loads(d.get("account_profile_json") or "{}"),
+            "snapshot": json.loads(d.get("snapshot_json") or "{}"),
+            "last_error": d.get("last_error") or "",
+            "last_sync_ist": d.get("last_sync_ist") or "",
+            "updated_ist": d.get("updated_ist") or "",
+        }
+        if include_secrets:
+            out["api_key"] = self._decrypt_val(d.get("api_key_enc") or "")
+            out["api_secret"] = self._decrypt_val(d.get("api_secret_enc") or "")
+            out["access_token"] = self._decrypt_val(d.get("access_token_enc") or "")
+        return out
+
+    def disconnect_broker(self, broker_name: str = "GROWW") -> None:
+        bname = str(broker_name).upper()
+        with self.lock:
+            self.conn.execute("DELETE FROM broker_connections WHERE broker_name = ?", (bname,))
+            self.conn.commit()
+
     def update_user_position_fields(self, pos_id: int, updates: Dict[str, Any]) -> None:
         if not updates:
             return
@@ -3049,4 +3822,217 @@ class AssistantStorage:
             return
         with self.lock:
             self.conn.execute("DELETE FROM auth_sessions WHERE token = ?", (tok,))
+            self.conn.commit()
+
+    def record_ema_crossover_event(self, ev: Dict[str, Any]) -> bool:
+        """Persist confirmed EMA 20/200 crossover event. Returns True if newly inserted, False if duplicate."""
+        eid = str(ev.get("event_id") or "").strip()
+        if not eid:
+            return False
+        with self.lock:
+            exists = self.conn.execute("SELECT id FROM ema_crossover_events WHERE event_id = ?", (eid,)).fetchone()
+            if exists:
+                return False
+            self.conn.execute(
+                """
+                INSERT INTO ema_crossover_events (
+                    event_id, symbol, stock_name, timeframe, event_type, trend,
+                    price, ema_20, ema_200, volume_confirmed, rsi_14, vwap_position,
+                    market_trend, confirmation_strength, freshness, candle_ts, detected_ist, created_epoch
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    eid,
+                    str(ev.get("symbol") or "").upper(),
+                    str(ev.get("stock_name") or ev.get("symbol") or ""),
+                    str(ev.get("timeframe") or "15m"),
+                    str(ev.get("event_type") or ""),
+                    str(ev.get("trend") or ""),
+                    float(ev.get("price") or 0.0),
+                    float(ev.get("ema_20") or 0.0),
+                    float(ev.get("ema_200") or 0.0),
+                    1 if ev.get("volume_confirmed") else 0,
+                    float(ev.get("rsi_14") or 50.0),
+                    str(ev.get("vwap_position") or "NEUTRAL"),
+                    str(ev.get("market_trend") or "NEUTRAL"),
+                    str(ev.get("confirmation_strength") or "MODERATE"),
+                    str(ev.get("freshness") or "CONFIRMED"),
+                    str(ev.get("candle_ts") or ""),
+                    str(ev.get("detected_ist") or now_ist_str()),
+                    time.time(),
+                ),
+            )
+            self.conn.commit()
+        return True
+
+    def get_ema_crossover_events(
+        self,
+        limit: int = 100,
+        event_type: Optional[str] = None,
+        timeframe: Optional[str] = None,
+        symbol: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if event_type:
+            clauses.append("event_type = ?")
+            params.append(str(event_type).upper())
+        if timeframe:
+            clauses.append("timeframe = ?")
+            params.append(str(timeframe).lower())
+        if symbol:
+            clauses.append("symbol LIKE ?")
+            params.append(f"%{str(symbol).strip().upper()}%")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(int(limit), 500)))
+        with self.lock:
+            rows = self.conn.execute(
+                f"SELECT * FROM ema_crossover_events {where} ORDER BY created_epoch DESC, id DESC LIMIT ?",
+                tuple(params),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    @staticmethod
+    def _broker_fernet():
+        import base64
+        import hashlib
+        from cryptography.fernet import Fernet
+        raw_key = (
+            os.getenv("DHANVIX_CREDENTIAL_KEY")
+            or os.getenv("DHANVIX_API_TOKEN")
+            or os.getenv("DATABASE_URL")
+            or "dhanvix-local-dev-key"
+        )
+        digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
+        return Fernet(base64.urlsafe_b64encode(digest))
+
+    @classmethod
+    def _encrypt_val(cls, plain: str) -> str:
+        txt = str(plain or "")
+        if not txt:
+            return ""
+        return cls._broker_fernet().encrypt(txt.encode("utf-8")).decode("utf-8")
+
+    @classmethod
+    def _decrypt_val(cls, token_str: str) -> str:
+        txt = str(token_str or "")
+        if not txt:
+            return ""
+        try:
+            return cls._broker_fernet().decrypt(txt.encode("utf-8")).decode("utf-8")
+        except Exception:
+            return ""
+
+    @staticmethod
+    def mask_api_key(api_key: str) -> str:
+        k = str(api_key or "").strip()
+        if len(k) <= 6:
+            return "****"
+        return f"{k[:4]}****{k[-4:]}"
+
+    def record_broker_audit(self, broker_name: str, event_type: str, status: str, detail: str = "") -> None:
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_audit_logs (broker_name, event_type, status, detail, created_ist, created_epoch)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (str(broker_name).upper(), str(event_type).upper(), str(status).upper(), str(detail)[:400], now_ist_str(), time.time()),
+            )
+            self.conn.commit()
+
+    def get_broker_audit_logs(self, broker_name: str = "GROWW", limit: int = 30) -> List[Dict[str, Any]]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT id, broker_name, event_type, status, detail, created_ist FROM broker_audit_logs WHERE broker_name = ? ORDER BY id DESC LIMIT ?",
+                (str(broker_name).upper(), max(1, min(int(limit), 100))),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def save_broker_connection(
+        self,
+        broker_name: str,
+        api_key: str,
+        api_secret: str,
+        access_token: str,
+        status: str = "CONNECTED",
+        subscription_type: str = "READ_ONLY",
+        permissions: Optional[List[str]] = None,
+        account_profile: Optional[Dict[str, Any]] = None,
+        snapshot: Optional[Dict[str, Any]] = None,
+        last_error: str = "",
+    ) -> Dict[str, Any]:
+        bname = str(broker_name).upper()
+        now_s = now_ist_str()
+        masked = self.mask_api_key(api_key)
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO broker_connections (
+                    broker_name, api_key_enc, api_secret_enc, access_token_enc, key_masked,
+                    status, subscription_type, permissions_json, account_profile_json,
+                    snapshot_json, last_error, last_sync_ist, updated_ist
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(broker_name) DO UPDATE SET
+                    api_key_enc = excluded.api_key_enc,
+                    api_secret_enc = excluded.api_secret_enc,
+                    access_token_enc = excluded.access_token_enc,
+                    key_masked = excluded.key_masked,
+                    status = excluded.status,
+                    subscription_type = excluded.subscription_type,
+                    permissions_json = excluded.permissions_json,
+                    account_profile_json = excluded.account_profile_json,
+                    snapshot_json = excluded.snapshot_json,
+                    last_error = excluded.last_error,
+                    last_sync_ist = excluded.last_sync_ist,
+                    updated_ist = excluded.updated_ist
+                """,
+                (
+                    bname,
+                    self._encrypt_val(api_key),
+                    self._encrypt_val(api_secret),
+                    self._encrypt_val(access_token),
+                    masked,
+                    status,
+                    subscription_type,
+                    json.dumps(permissions or ["READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS", "READ_ONLY_MARGIN"]),
+                    json.dumps(account_profile or {}),
+                    json.dumps(snapshot or {}),
+                    str(last_error or "")[:300],
+                    now_s if status == "CONNECTED" else "",
+                    now_s,
+                ),
+            )
+            self.conn.commit()
+        return self.get_broker_connection(bname, include_secrets=False) or {}
+
+    def get_broker_connection(self, broker_name: str = "GROWW", include_secrets: bool = False) -> Optional[Dict[str, Any]]:
+        bname = str(broker_name).upper()
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM broker_connections WHERE broker_name = ?", (bname,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        out: Dict[str, Any] = {
+            "broker_name": d.get("broker_name"),
+            "key_masked": d.get("key_masked") or "",
+            "status": d.get("status") or "DISCONNECTED",
+            "subscription_type": d.get("subscription_type") or "READ_ONLY",
+            "permissions": json.loads(d.get("permissions_json") or "[]"),
+            "account_profile": json.loads(d.get("account_profile_json") or "{}"),
+            "snapshot": json.loads(d.get("snapshot_json") or "{}"),
+            "last_error": d.get("last_error") or "",
+            "last_sync_ist": d.get("last_sync_ist") or "",
+            "updated_ist": d.get("updated_ist") or "",
+        }
+        if include_secrets:
+            out["api_key"] = self._decrypt_val(d.get("api_key_enc") or "")
+            out["api_secret"] = self._decrypt_val(d.get("api_secret_enc") or "")
+            out["access_token"] = self._decrypt_val(d.get("access_token_enc") or "")
+        return out
+
+    def disconnect_broker(self, broker_name: str = "GROWW") -> None:
+        bname = str(broker_name).upper()
+        with self.lock:
+            self.conn.execute("DELETE FROM broker_connections WHERE broker_name = ?", (bname,))
             self.conn.commit()

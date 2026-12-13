@@ -116,6 +116,7 @@ _PROTECTED_POST_PREFIXES = (
     "/api/paper/",
     "/api/validation/",
     "/api/rl/",
+    "/api/broker/",
     "/api/assistant/push-daily",
 )
 
@@ -707,6 +708,160 @@ def assistant_chat(req: AssistantChatRequest):
         max_price=req.max_price,
         detailed=req.detailed,
     )
+
+
+@app.get("/api/ema-crossovers")
+def get_ema_crossovers(
+    event_type: Optional[str] = Query(None),
+    timeframe: Optional[str] = Query(None),
+    symbol: Optional[str] = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+):
+    events = ORCH.storage.get_ema_crossover_events(limit=limit, event_type=event_type, timeframe=timeframe, symbol=symbol)
+    return {"ok": True, "events": events}
+
+
+@app.post("/api/ema-crossovers/scan")
+def scan_ema_crossovers_endpoint():
+    return ORCH.scan_ema_20_200_crossovers()
+
+
+class GrowwConnectRequest(BaseModel):
+    api_key: str = Field(..., min_length=4, max_length=512)
+    api_secret: str = Field(..., min_length=4, max_length=512)
+
+
+@app.get("/api/broker/groww/status")
+def broker_groww_status():
+    conn = ORCH.storage.get_broker_connection("GROWW", include_secrets=False)
+    logs = ORCH.storage.get_broker_audit_logs("GROWW", limit=25)
+    return {
+        "ok": True,
+        "read_only": True,
+        "live_orders_enabled": False,
+        "connection": conn or {
+            "broker_name": "GROWW",
+            "key_masked": "",
+            "status": "DISCONNECTED",
+            "subscription_type": "READ_ONLY",
+            "permissions": [],
+            "account_profile": {},
+            "snapshot": {},
+            "last_error": "",
+            "last_sync_ist": "",
+            "updated_ist": "",
+        },
+        "audit_logs": logs,
+    }
+
+
+@app.post("/api/broker/groww/connect")
+def broker_groww_connect(payload: GrowwConnectRequest):
+    from adapters.groww_adapter import GrowwBrokerAdapter
+    adapter = GrowwBrokerAdapter()
+    try:
+        token = adapter.authenticate(payload.api_key, payload.api_secret)
+        snap = adapter.sync_account(token)
+        conn = ORCH.storage.save_broker_connection(
+            broker_name="GROWW",
+            api_key=payload.api_key,
+            api_secret=payload.api_secret,
+            access_token=token,
+            status="CONNECTED",
+            subscription_type="READ_ONLY",
+            permissions=["READ_ONLY_FUNDS", "READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS"],
+            account_profile={"provider": "Groww Official SDK", "mode": "READ_ONLY"},
+            snapshot=snap,
+            last_error="",
+        )
+        ORCH.storage.record_broker_audit("GROWW", "CONNECT", "OK", f"Connected {conn.get('key_masked')}")
+        return {"ok": True, "connection": conn, "audit_logs": ORCH.storage.get_broker_audit_logs("GROWW", limit=25)}
+    except Exception as exc:
+        err = str(exc)[:240]
+        ORCH.storage.record_broker_audit("GROWW", "CONNECT", "ERROR", err)
+        raise HTTPException(status_code=400, detail=f"Groww authentication failed: {err}")
+
+
+@app.post("/api/broker/groww/test")
+def broker_groww_test():
+    from adapters.groww_adapter import GrowwBrokerAdapter
+    conn = ORCH.storage.get_broker_connection("GROWW", include_secrets=True)
+    if not conn or not conn.get("api_key"):
+        raise HTTPException(status_code=404, detail="Groww is not connected yet.")
+    adapter = GrowwBrokerAdapter()
+    try:
+        token = conn.get("access_token") or ""
+        try:
+            res = adapter.test_connection(token)
+        except Exception:
+            token = adapter.authenticate(conn["api_key"], conn["api_secret"])
+            res = adapter.test_connection(token)
+            ORCH.storage.save_broker_connection(
+                broker_name="GROWW",
+                api_key=conn["api_key"],
+                api_secret=conn["api_secret"],
+                access_token=token,
+                status="CONNECTED",
+                snapshot=conn.get("snapshot") or {},
+            )
+        ORCH.storage.record_broker_audit("GROWW", "TEST_CONNECTION", "OK", f"Verified at {res.get('checked_ist')}")
+        return {"ok": True, "checked_ist": res.get("checked_ist"), "status": "CONNECTED"}
+    except Exception as exc:
+        err = str(exc)[:240]
+        ORCH.storage.save_broker_connection(
+            broker_name="GROWW",
+            api_key=conn["api_key"],
+            api_secret=conn["api_secret"],
+            access_token="",
+            status="ERROR",
+            snapshot=conn.get("snapshot") or {},
+            last_error=err,
+        )
+        ORCH.storage.record_broker_audit("GROWW", "TEST_CONNECTION", "ERROR", err)
+        raise HTTPException(status_code=502, detail=f"Groww connection test failed: {err}")
+
+
+@app.post("/api/broker/groww/sync")
+def broker_groww_sync():
+    from adapters.groww_adapter import GrowwBrokerAdapter
+    conn = ORCH.storage.get_broker_connection("GROWW", include_secrets=True)
+    if not conn or not conn.get("api_key"):
+        raise HTTPException(status_code=404, detail="Groww is not connected yet.")
+    adapter = GrowwBrokerAdapter()
+    try:
+        token = conn.get("access_token") or adapter.authenticate(conn["api_key"], conn["api_secret"])
+        try:
+            snap = adapter.sync_account(token)
+        except Exception:
+            token = adapter.authenticate(conn["api_key"], conn["api_secret"])
+            snap = adapter.sync_account(token)
+        updated = ORCH.storage.save_broker_connection(
+            broker_name="GROWW",
+            api_key=conn["api_key"],
+            api_secret=conn["api_secret"],
+            access_token=token,
+            status="CONNECTED",
+            snapshot=snap,
+            last_error="",
+        )
+        ORCH.storage.record_broker_audit(
+            "GROWW",
+            "SYNC",
+            "OK",
+            f"Synced {len(snap.get('holdings') or [])} holdings, {len(snap.get('positions') or [])} positions",
+        )
+        return {"ok": True, "connection": updated, "audit_logs": ORCH.storage.get_broker_audit_logs("GROWW", limit=25)}
+    except Exception as exc:
+        err = str(exc)[:240]
+        ORCH.storage.record_broker_audit("GROWW", "SYNC", "ERROR", err)
+        raise HTTPException(status_code=502, detail=f"Groww sync failed: {err}")
+
+
+@app.post("/api/broker/groww/disconnect")
+def broker_groww_disconnect():
+    ORCH.storage.disconnect_broker("GROWW")
+    ORCH.storage.record_broker_audit("GROWW", "DISCONNECT", "OK", "Disconnected and purged encrypted credentials")
+    return {"ok": True, "status": "DISCONNECTED"}
 
 
 @app.get("/api/validation/state")

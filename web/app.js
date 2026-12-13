@@ -255,6 +255,12 @@ async function loadRouteView(routeId, mountEl, storeRef, routerRef) {
       if (routeId === "heatmap") return mod.mountHeatmap(mountEl, storeRef, routerRef);
       return mod.mountRiskDesk(mountEl, storeRef);
     }
+    case "ema-crossovers":
+    case "broker-integration": {
+      const mod = await import("/js/views_ema_broker.js");
+      if (routeId === "ema-crossovers") return mod.mountEmaCrossovers(mountEl, storeRef, routerRef);
+      return mod.mountBrokerIntegration(mountEl, storeRef, routerRef);
+    }
     default: {
       const mod = await import("/js/views_system.js");
       if (routeId === "news") return mod.mountNews(mountEl, storeRef, routerRef);

@@ -207,9 +207,18 @@ class AssistantAdvisorAgent(BaseAgent):
         scored: List[Dict[str, Any]] = []
         for s in eligible:
             ltp = float(s.get("ltp") or 0.0)
+            if ltp <= 0:
+                continue
+            freshness = str(s.get("freshness") or s.get("data_freshness") or "DELAYED").upper()
+            if freshness in ("MISSING", "INVALID"):
+                continue
             atr = max(0.25, float(s.get("atr_14") or max(0.5, ltp * 0.015)))
             atr_pct = float(s.get("atr_pct") or ((atr / ltp) * 100.0 if ltp > 0 else 0.0))
+            if atr_pct > 9.0:
+                continue  # Reject excessive volatility spikes
             vol_surge = float(s.get("vol_surge") or 1.0)
+            if "vol_surge" in s and vol_surge < 0.45:
+                continue  # Reject poor liquidity candidates
             pct = float(s.get("pct_change") or 0.0)
             upside_pct = float(s.get("upside_pct") or 0.0)
             rsi = float(s.get("rsi_14") or 50.0)
@@ -255,6 +264,10 @@ class AssistantAdvisorAgent(BaseAgent):
             rr = round(abs(t1 - entry) / max(0.05, actual_risk), 2)
             if rr < settings.trading.MIN_PLANNER_RR:
                 continue
+            if direction == "BUY" and not (0 < sl < entry < t1 <= t2):
+                continue
+            if direction == "SELL" and not (0 < t2 <= t1 < entry < sl):
+                continue
 
             max_5x_qty = int(buying_power // max(0.5, entry))
             if max_5x_qty < 1:
@@ -291,7 +304,17 @@ class AssistantAdvisorAgent(BaseAgent):
                 "ltp": round(ltp, 2),
                 "pct_change": round(pct, 2),
                 "direction": direction,
+                "direction_label": "LONG" if direction == "BUY" else "SHORT",
+                "timeframe": str((validated or {}).get("timeframe") or s.get("timeframe") or "15m"),
                 "setup": s.get("setup", "MOMENTUM"),
+                "market_regime": ml_regime,
+                "supporting_agents": (validated or {}).get("supporting_agents") or ["technical", "aiml", "risk"],
+                "data_timestamp": s.get("updated_ist") or datetime.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"),
+                "freshness": freshness,
+                "reason": (
+                    f"{'Bullish' if direction == 'BUY' else 'Bearish'} {s.get('setup', 'MOMENTUM')} "
+                    f"(RelVol {vol_surge:.2f}x, RSI {rsi:.1f}, ATR {atr_pct:.2f}%)"
+                ),
                 "entry": entry,
                 "sl": sl,
                 "t1": t1,
@@ -348,24 +371,31 @@ class AssistantAdvisorAgent(BaseAgent):
             return f"DHANVIX BY CMS: No non-penny setups (₹{min_px:.0f}–₹{max_price:.0f}) passed Target/SL rules right now."
 
         buying_power = capital_inr * max(1.0, leverage_x)
+        ts_now = datetime.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
         lines = [
-            f"DHANVIX BY CMS · TODAY'S TOP CALLS (₹{min_px:.0f}+ | Cap ₹{capital_inr:,.0f}, {leverage_x:.0f}x ₹{buying_power:,.0f})",
-            "Simple Action Guide:",
+            f"📊 DHANVIX — TOP {len(picks)} OPPORTUNITIES",
+            f"• Capital: ₹{capital_inr:,.0f} ({leverage_x:.0f}x ₹{buying_power:,.0f}) | Min Price: ₹{min_px:.0f}",
+            f"• Updated: {ts_now}",
             "",
         ]
         for p in picks:
-            action = "BUY" if str(p.get("direction", "BUY")).upper() in ("BUY", "LONG") else "SELL"
-            lines.append(
-                f"{p['rank']}. {action} {p['symbol']} @ ₹{p['entry']:.2f} (LTP ₹{p['ltp']:.2f})\n"
-                f"   Target: ₹{p['t1']:.2f} (T2 ₹{p['t2']:.2f}) | SL: ₹{p['sl']:.2f} | Exit: {p.get('exit_time', '15:10 IST')} or if SL hits\n"
-                f"   Qty ({leverage_x:.0f}x): {p.get('qty_5x', p['qty'])} sh | Safe 1% Qty: {p['qty']} sh"
-            )
-            if detailed:
-                lines.append(
-                    f"   Note: {p['setup']} ({p['sector']}) · RelVol {p['vol_surge']}x · {p['invalidation']}"
-                )
-        lines.append("")
-        lines.append("Reply on Telegram: 'I bought <STOCK>' (example: 'I bought TATASTEEL') so all agents monitor it live and alert SELL ASAP if anything goes wrong.")
+            dir_lbl = "LONG" if str(p.get("direction", "BUY")).upper() in ("BUY", "LONG") else "SHORT"
+            lines.extend([
+                f"{p['rank']}. {p['symbol']}",
+                f"• Direction: {dir_lbl}",
+                f"• Current Price: ₹{p['ltp']:.2f}",
+                f"• Entry: ₹{p['entry']:.2f}",
+                f"• Stop Loss: ₹{p['sl']:.2f}",
+                f"• Target 1: ₹{p['t1']:.2f}",
+                f"• Target 2: ₹{p['t2']:.2f}",
+                f"• Risk/Reward: 1:{p.get('rr', '-')}",
+                f"• Conviction: {p.get('confidence', '-')}%",
+                f"• Timeframe: {p.get('timeframe', '15m')}",
+                f"• Qty ({leverage_x:.0f}x / 1%): {p.get('qty_5x', p['qty'])} / {p['qty']} sh",
+                f"• Reason: {p.get('reason') or p.get('setup', 'Aligned multi-agent structure')}",
+                "",
+            ])
+        lines.append("Reply 'I bought <STOCK>' or 'I shorted <STOCK>' for live monitoring.")
         return "\n".join(lines)
 
     def format_5m_telegram_pulse(
@@ -375,28 +405,33 @@ class AssistantAdvisorAgent(BaseAgent):
         capital_inr: float,
         leverage_x: float = 5.0,
     ) -> str:
-        """Simple continuous 5m automatic Telegram + ntfy update: What to BUY/SELL, Target, SL, and Exit."""
+        """Clean bullet-point 5m automatic Telegram + ntfy update."""
         ts_ist = (active_analysis or {}).get("updated_ist") or datetime.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
         bp = capital_inr * max(1.0, leverage_x)
         min_px = float(settings.trading.MIN_STOCK_PRICE_INR)
 
         lines = [
-            f"DHANVIX BY CMS · 5m AUTO CALLS ({ts_ist})",
-            f"Capital ₹{capital_inr:,.0f} ({leverage_x:.0f}x ₹{bp:,.0f}) · Only Non-Penny >=₹{min_px:.0f}:",
+            f"📊 DHANVIX — 5m OPPORTUNITIES ({ts_ist})",
+            f"• Capital: ₹{capital_inr:,.0f} ({leverage_x:.0f}x ₹{bp:,.0f}) | Non-Penny ≥ ₹{min_px:.0f}",
             "",
         ]
         if picks:
             for p in picks[:3]:
-                action = "BUY" if str(p.get("direction", "BUY")).upper() in ("BUY", "LONG") else "SELL"
-                lines.append(
-                    f"{p['rank']}. {action} {p['symbol']} @ ₹{p['entry']:.2f}\n"
-                    f"   Target: ₹{p['t1']:.2f} | SL: ₹{p['sl']:.2f} | Exit: If SL breaks or 15:10 IST\n"
-                    f"   Qty ({leverage_x:.0f}x): {p.get('qty_5x', p['qty'])} sh"
-                )
+                dir_lbl = "LONG" if str(p.get("direction", "BUY")).upper() in ("BUY", "LONG") else "SHORT"
+                lines.extend([
+                    f"{p['rank']}. {p['symbol']}",
+                    f"• Direction: {dir_lbl}",
+                    f"• Current Price: ₹{p.get('ltp', p['entry']):.2f}",
+                    f"• Entry: ₹{p['entry']:.2f}",
+                    f"• Stop Loss: ₹{p['sl']:.2f}",
+                    f"• Target 1: ₹{p['t1']:.2f}",
+                    f"• Target 2: ₹{p.get('t2', p['t1']):.2f}",
+                    f"• Qty ({leverage_x:.0f}x): {p.get('qty_5x', p['qty'])} sh",
+                    "",
+                ])
         else:
-            lines.append(f"No clean setups >=₹{min_px:.0f} with safe R:R right now. Monitoring all charts continuously.")
-        lines.append("")
-        lines.append("If you buy any stock, reply: I bought <SYMBOL> (e.g. 'I bought RELIANCE') for live SELL ASAP monitoring.")
+            lines.append(f"• Status: No clean setups ≥ ₹{min_px:.0f} with safe R:R right now.")
+        lines.append("Reply 'I bought <SYMBOL>' or 'I shorted <SYMBOL>' for live monitoring.")
         return "\n".join(lines)
 
     def _get_genai_client(self, api_key: str):

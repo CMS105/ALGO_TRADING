@@ -24,6 +24,8 @@ export const ROUTE_ICONS = {
   assistant: svgIcon(`<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M5 3v4M3 5h4M19 17v4M17 19h4"/>`),
   backtest: svgIcon(`<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><polyline points="12 7 12 12 15 14"/>`),
   "paper-trading": svgIcon(`<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 14l4-4 3 3 5-5"/><path d="M15 8h3v3"/>`),
+  "ema-crossovers": svgIcon(`<path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/>`),
+  "broker-integration": svgIcon(`<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>`),
   journal: svgIcon(`<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="16" y2="7"/><line x1="8" y1="11" x2="14" y2="11"/>`),
   agents: svgIcon(`<rect x="4" y="4" width="16" height="16" rx="1"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>`),
   logs: svgIcon(`<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>`),
@@ -59,6 +61,7 @@ export const NAV_GROUPS = [
     items: [
       { id: "news", path: "#/news", label: "News Agent", short: "News", icon: ROUTE_ICONS.news },
       { id: "assistant", path: "#/assistant", label: "AI Assistant", short: "AI", icon: ROUTE_ICONS.assistant },
+      { id: "ema-crossovers", path: "#/ema-crossovers", label: "EMA 20/200 Crossovers", short: "EMA", icon: ROUTE_ICONS["ema-crossovers"] },
     ],
   },
   {
@@ -75,6 +78,7 @@ export const NAV_GROUPS = [
       { id: "agents", path: "#/agents", label: "Agents", short: "Agents", icon: ROUTE_ICONS.agents },
       { id: "logs", path: "#/logs", label: "Audit Logs", short: "Logs", icon: ROUTE_ICONS.logs },
       { id: "alerts", path: "#/alerts", label: "Alerts", short: "Alerts", icon: ROUTE_ICONS.alerts },
+      { id: "broker-integration", path: "#/broker-integration", label: "Broker Integration", short: "Broker", icon: ROUTE_ICONS["broker-integration"] },
       { id: "settings", path: "#/settings", label: "Settings", short: "Settings", icon: ROUTE_ICONS.settings },
       { id: "about", path: "#/about", label: "About / Disclaimer", short: "About", icon: ROUTE_ICONS.about },
     ],
