@@ -8,7 +8,7 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-DoubleDQN_Shadow-EE4C2C?logo=pytorch&logoColor=white)](#reinforcement-learning--empirical-calibration)
 [![Trading Mode](https://img.shields.io/badge/Mode-DECISION__SUPPORT_%7C_NO__LIVE__ORDERS-F59E0B)](#regulatory-safety-and-use-disclaimer)
 
-**DHANVIX** is a modular market-intelligence, charting, multi-agent signal validation, paper-trading, and reinforcement-learning research platform built specifically for **Indian cash equities (NSE & BSE)**. It combines deterministic technical/SMC analysis with continuous paper-trade experience capture, Double DQN policy training, automated daily intelligence PDF reporting, read-only Groww portfolio synchronization, and direction-aware Telegram monitoring inside a Three.js 3D glass cockpit.
+**DHANVIX** is a modular market-intelligence, charting, multi-agent signal validation, paper-trading, and reinforcement-learning research platform built specifically for **Indian cash equities (NSE & BSE)**. It combines deterministic technical/SMC analysis with continuous paper-trade experience capture, Double DQN policy training, automated daily intelligence PDF reporting, read-only Groww portfolio synchronization, and direction-aware Telegram monitoring inside a responsive web workspace.
 
 > **Trading Safety Default:** DHANVIX runs strictly in `TRADING_MODE=DECISION_SUPPORT` with `ALLOW_LIVE_ORDERS=false` and `AUTO_EXECUTE=false`. Live broker order placement is disabled by design, and neither rule updates nor RL checkpoints are ever auto-promoted to real-capital execution.
 
@@ -17,7 +17,7 @@
 ## Live Deployments & Documentation
 
 - **Primary AWS EC2 Stack:** `http://32.237.91.56/` (5-container Docker Compose deployment: `postgres`, `api`, `worker`, `scheduler`, `rl-worker`)
-- **Render Blueprint Mirror:** [`render.yaml`](./render.yaml) (`https://nse-quant-3d-cockpit.onrender.com`)
+- **Render Blueprint:** [`render.yaml`](./render.yaml)
 - **Additional Docs:** [`DEPLOYMENT_AWS.md`](./DEPLOYMENT_AWS.md) · [`DESIGN.md`](./DESIGN.md) · [`CHANGELOG.md`](./CHANGELOG.md) · [`AUDIT.md`](./AUDIT.md)
 
 ---
@@ -37,7 +37,7 @@
 - **Data Quality Guard (`core/market_data.py`):** Every OHLCV request is classified as `FRESH`, `DELAYED`, `STALE`, `MISSING`, or `INVALID` with IST session awareness (`core/market_calendar.py` covering through 2027–2028) and mixed-timeframe protection.
 
 ### 2. Interactive Charts, 12-Setup Research Catalogue & Paper Trading
-- **23 Hash-Routed Views (`web/js/router.js`):** Including Home / Top Picks, Live Opportunities (`#/live-opportunities`), Signals, Pro Chart, SMC Chart, Technical Analysis, 3D Cockpit, Planner, All-NSE Scanner, Heatmap, Risk Desk, News, AI Assistant, **EMA 20/200 Crossovers** (`#/ema-crossovers`), **AI Daily Reports** (`#/ai-daily-reports`), **Paper Trading Command Center** (`#/paper-trading`), Backtest / Scoreboard (`#/backtest`), Journal, Agents Pipeline & RL Governance (`#/agents`), Audit Logs, Alerts, **Broker Integration** (`#/broker-integration`), Settings, and About.
+- **Modular Hash-Routed Workspace (`web/js/router.js`):** Dedicated views for Home / Top Picks, Live Opportunities (`#/live-opportunities`), Signals, Pro Chart, SMC Chart, Technical Analysis, Planner, All-NSE Scanner, Heatmap, Risk Desk, News, AI Assistant, **EMA 20/200 Crossovers** (`#/ema-crossovers`), **AI Daily Reports** (`#/ai-daily-reports`), **Paper Trading Command Center** (`#/paper-trading`), Backtest / Scoreboard (`#/backtest`), Journal, Agents Pipeline & RL Governance (`#/agents`), Audit Logs, Alerts, **Broker Integration** (`#/broker-integration`), Settings, and About.
 - **12-Setup Strategy Research Catalogue (`core/strategy_catalogue.py`, `core/strategy_catalogue_rules.py`):** Structured hypothesis catalogue (`STRAT_01_RS_NIFTY` through `STRAT_12_ORDERBOOK_TAPE`), keeping unavailable-data setups (Market Profile / L2 Tape) strictly marked `Data Unavailable`.
 - **Unified Paper Trading Ledger (`core/paper_trading.py`, `core/signal_pipeline.py`):** DB-level partial unique active position protection, NSE/BSE brokerage & slippage deduction, `VARIANT_C_ATR_TRAIL` +1R breakeven activation, 10 analytical Canvas charts, and full strategy/symbol performance attribution.
 
@@ -65,8 +65,8 @@
 
 ```text
                        ┌───────────────────────────────────────────┐
-                       │   Browser Client / Telegram Webhook       │
-                       │   Three.js 3D Glass UI · Pin Auth · SSE   │
+                       │   Web Dashboard / Telegram Webhook        │
+                       │   PIN Auth · REST API · Real-Time SSE     │
                        └─────────────────────┬─────────────────────┘
                                              │ HTTP / REST / SSE
                                              ▼
@@ -122,7 +122,7 @@
 │   ├── jobs.py                   # Idempotent job queue & dead-letter handling
 │   └── rl/                       # DoubleDQN, 26-D observations, rewards, pattern research, artifacts
 ├── engine/                       # Orchestrator & execution lifecycle managers
-├── web/                          # Institutional Three.js 3D glass UI (`index.html`, `app.js`, `js/*`)
+├── web/                          # Responsive web UI (`index.html`, `app.js`, `js/*`)
 ├── tests/                        # Unit, integration, RL, broker, PDF, auth & regression suites
 ├── docker-compose.yml            # Multi-service production compose (with `--profile local-pg`)
 ├── docker-compose.staging.yml    # 5-service staging stack with acceptance verification
@@ -136,7 +136,7 @@
 | Group | Endpoints | Purpose |
 |---|---|---|
 | **Auth & Health** | `/healthz`, `/api/system-health`, `/api/market-status`, `/api/auth/{status,register,login-pin,login-password,logout}` | Service heartbeats, exchange session clock, email+PIN authentication |
-| **Market & Agents** | `/api/state`, `/api/stream`, `/api/analyze/{symbol}`, `/api/scanner`, `/api/stock`, `/api/trending`, `/api/agents` | Real-time SSE cockpit state, multi-agent stock analysis, NSE/BSE scanner |
+| **Market & Agents** | `/api/state`, `/api/stream`, `/api/analyze/{symbol}`, `/api/scanner`, `/api/stock`, `/api/trending`, `/api/agents` | Real-time SSE dashboard state, multi-agent stock analysis, NSE/BSE scanner |
 | **Planner & Risk** | `/api/planner/run`, `/api/planner/verify-gaps`, `/api/backtest/run`, `/api/risk/evaluate`, `/api/capital` | Pre/post-market planning, strategy evaluation, capital & risk sizing |
 | **Paper & Shadow** | `/api/opportunities`, `/api/paper/{performance,positions,trades,reset}`, `/api/validation/{state,run-cycle}` | Ranked setups, paper account analytics, non-executing validation cycles |
 | **RL Governance** | `/api/rl/models`, `/api/rl/training-history`, `/api/rl/{train,evaluate,promote,rollback}` | Experience quality, candidate models, OOS metrics, manual gate controls |
