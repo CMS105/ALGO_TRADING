@@ -9,7 +9,7 @@ import { DHANVIX_BULL_SVG, APP_VERSION, esc, getDynamicAgentCount, getExchangeBa
 import { store } from "/js/store.js";
 import { DhanvixRouter, NAV_GROUPS } from "/js/router.js";
 import { initTooltips, maybeShowOnboarding, showToast } from "/js/ui.js";
-import { initBg3D } from "/js/bg3d.js";
+import { initBg3D, updateBg3DLiveMarket } from "/js/bg3d.js";
 
 initBg3D("dx-bg3d");
 
@@ -193,6 +193,9 @@ function updateHeaderTickerTape(st) {
     }
     return;
   }
+
+  const mktLbl = st?.market_status?.status_label || st?.market_status?.status || "";
+  updateBg3DLiveMarket(items, mktLbl);
 
   const sig = items.map((it) => `${it.sym}:${it.pxText}:${it.pct.toFixed(2)}`).join("|");
   if (tickerEl.dataset.sig === sig) return;
