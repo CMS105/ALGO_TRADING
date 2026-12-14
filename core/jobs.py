@@ -553,7 +553,10 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
     if jtype == JobType.PRE_MARKET_PLAN:
         res = orchestrator.run_planner_tracked(str(payload.get("session_label") or "PRE_MARKET_0830"))
         orchestrator.alerts.broadcast(
-            f"Pre-Market Watchlist Ready: {res.get('summary', '')}",
+            "\n".join([
+                "🗓️ DHANVIX — PRE-MARKET WATCHLIST",
+                f"• Summary: {res.get('summary', '')}",
+            ]),
             symbol="WATCHLIST",
             title="DHANVIX Pre-Market Plan",
             category="DAILY_SUMMARY",
@@ -597,7 +600,13 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
         journal = orchestrator.storage.get_signals_journal(limit=40)
         closed_today = [j for j in journal if j.get("status") in ("WIN_T1", "WIN_T2", "STOP_LOSS", "INVALIDATED")]
         orchestrator.alerts.broadcast(
-            f"Post-Market Session Review: {res.get('summary', '')} | Closed signals: {len(closed_today)} | Validation resolved: shadow={val_eod['shadow_resolved']}, paper={val_eod['paper_transitions']} | Calibrated samples={cal_prof.get('total_samples', 0)}",
+            "\n".join([
+                "📊 DHANVIX — POST-MARKET SESSION REVIEW",
+                f"• Summary: {res.get('summary', '')}",
+                f"• Closed Signals: {len(closed_today)}",
+                f"• Validation Resolved: shadow={val_eod['shadow_resolved']}, paper={val_eod['paper_transitions']}",
+                f"• Calibrated Samples: {cal_prof.get('total_samples', 0)}",
+            ]),
             symbol="SUMMARY",
             title="DHANVIX Post-Market Summary",
             category="DAILY_SUMMARY",

@@ -774,7 +774,7 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
     assert orch._dispatch_ma_phase_alerts([sig], max_per_cycle=2) == 1
     assert orch._dispatch_ma_phase_alerts([sig], max_per_cycle=2) == 0  # Cooldown deduplicates
     assert sent_alerts[0][1] == ["NTFY", "TELEGRAM"]
-    assert "BUY BHEL" in sent_alerts[0][2] and "Target:" in sent_alerts[0][2] and "SL:" in sent_alerts[0][2] and "Exit:" in sent_alerts[0][2]
+    assert "BUY BHEL" in sent_alerts[0][2] and "• Target 1:" in sent_alerts[0][2] and "• Stop Loss:" in sent_alerts[0][2] and "• Exit Guard:" in sent_alerts[0][2]
     assert "GOLDEN_CROSS_20_200" in sent_alerts[0][2] and "LIVE NOW (11:20 IST)" in sent_alerts[0][2]
 
     # A transition ending in UPTREND must not be mislabeled SELL because

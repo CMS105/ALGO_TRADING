@@ -246,7 +246,11 @@ def evaluate_user_positions(
                 "updated_ist": now_ist_str(),
             })
             if prev_state != new_state or (now_ep - last_alert_ep) >= cd_sec:
-                msg = f"MARKET DATA UNAVAILABLE: {ex}:{sym} (Your Entry ₹{entry:.2f}) — monitor manually until feed recovers."
+                msg = "\n".join([
+                    f"⚠️ MARKET DATA UNAVAILABLE ({ex}:{sym})",
+                    f"• Your Entry: ₹{entry:.2f}",
+                    "• Action: Monitor manually until market data feed recovers.",
+                ])
                 if hasattr(orchestrator, "alerts"):
                     orchestrator.alerts.broadcast(
                         msg,

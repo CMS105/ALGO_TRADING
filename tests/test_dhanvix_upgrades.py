@@ -146,3 +146,55 @@ def test_groww_broker_read_only_flow_and_secret_masking(tmp_path, monkeypatch):
     assert client.post("/api/broker/groww/disconnect").status_code == 200
     st = client.get("/api/broker/groww/status").json()
     assert st["connection"]["status"] == "DISCONNECTED"
+
+
+def test_bullet_telegram_alert_formatting_for_long_short_and_empty_picks(tmp_path):
+    orch = MultiAgentOrchestrator(storage=AssistantStorage(str(tmp_path / "fmt.db")))
+    captured = []
+    orch.alerts.broadcast = lambda msg, **kw: captured.append((msg, kw))
+
+    sigs = [
+        {
+            "symbol": "PATANJALI",
+            "ltp": 333.50,
+            "pct_change": -15.47,
+            "timeframe": "1d",
+            "ma_cross_valid": False,
+            "ma_cross_status": "NONE",
+            "ma20_posture": "BELOW",
+            "ma200_posture": "BELOW",
+            "phase_state": "TRIGGERED",
+            "expected_change": "UPTREND -> DOWNTREND",
+            "expected_time_ist": "14 Dec 09:11 IST",
+            "fib_nearest": "0.0% ₹322.75",
+        },
+        {
+            "symbol": "SGRL",
+            "ltp": 844.60,
+            "pct_change": 13.35,
+            "timeframe": "1d",
+            "ma_cross_valid": False,
+            "ma_cross_status": "NONE",
+            "ma20_posture": "ABOVE",
+            "ma200_posture": "ABOVE",
+            "phase_state": "TRIGGERED",
+            "expected_change": "DOWNTREND -> UPTREND",
+            "expected_time_ist": "14 Dec 09:11 IST",
+            "fib_nearest": "0.0% ₹855.0",
+        },
+    ]
+    sent = orch._dispatch_ma_phase_alerts(sigs, max_per_cycle=2)
+    assert sent == 2 and len(captured) == 2
+
+    short_msg, long_msg = captured[0][0], captured[1][0]
+    assert "DHANVIX BY CMS ALERT:" not in short_msg
+    assert "• Direction: SHORT (SELL)" in short_msg
+    assert "I shorted PATANJALI" in short_msg
+    assert "I bought PATANJALI" not in short_msg
+
+    assert "• Direction: LONG (BUY)" in long_msg
+    assert "I bought SGRL" in long_msg
+
+    empty_0910 = orch.assistant.format_daily_0910_alert([], capital_inr=10000.0, max_price=500.0)
+    assert "• Filter:" in empty_0910 and "• Status:" in empty_0910
+

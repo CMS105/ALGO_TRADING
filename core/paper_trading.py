@@ -799,7 +799,14 @@ class PaperTradingEngine:
                         transitions.append({"position_id": pid, "status": cur_status, "symbol": sym, "price": fill_px})
                         notifications.append({
                             "title": "DHANVIX Paper Fill",
-                            "message": f"PAPER OPEN {direction} {ex}:{sym} ({pos['strategy_id']}) | Qty {qty_rem} @ ₹{fill_px:.2f} SL ₹{sl:.2f} T1 ₹{t1:.2f} [SIMULATED]",
+                            "message": "\n".join([
+                                f"📝 PAPER OPEN — {direction} {ex}:{sym}",
+                                f"• Strategy: {pos['strategy_id']}",
+                                f"• Qty: {qty_rem} sh @ ₹{fill_px:.2f}",
+                                f"• Stop Loss: ₹{sl:.2f}",
+                                f"• Target 1: ₹{t1:.2f}",
+                                "• Mode: [SIMULATED PAPER]",
+                            ]),
                             "symbol": sym,
                             "category": "PAPER_EVENT",
                             "dedup_key": f"paper_open_{pid}",
@@ -828,7 +835,12 @@ class PaperTradingEngine:
                     transitions.append({"position_id": pid, "status": cur_status, "reason": "EOD_SQUAREOFF", "symbol": sym})
                     notifications.append({
                         "title": "DHANVIX Paper Square-Off",
-                        "message": f"PAPER EOD_SQUAREOFF {direction} {ex}:{sym} @ ₹{cls:.2f} | Net ₹{net_acc:+.2f} [SIMULATED]",
+                        "message": "\n".join([
+                            f"⏱️ PAPER EOD SQUAREOFF — {direction} {ex}:{sym}",
+                            f"• Exit Price: ₹{cls:.2f}",
+                            f"• Net P&L: ₹{net_acc:+.2f}",
+                            "• Mode: [SIMULATED PAPER]",
+                        ]),
                         "symbol": sym,
                         "category": "PAPER_EVENT",
                         "dedup_key": f"paper_close_{pid}",
@@ -902,7 +914,12 @@ class PaperTradingEngine:
                     transitions.append({"position_id": pid, "status": cur_status, "reason": reason, "symbol": sym})
                     notifications.append({
                         "title": "DHANVIX Paper SL Triggered",
-                        "message": f"PAPER {reason} {direction} {ex}:{sym} @ ₹{sl:.2f} | Net ₹{net_acc:+.2f} [SIMULATED]",
+                        "message": "\n".join([
+                            f"🛑 PAPER {reason} — {direction} {ex}:{sym}",
+                            f"• Exit Price: ₹{sl:.2f}",
+                            f"• Net P&L: ₹{net_acc:+.2f}",
+                            "• Mode: [SIMULATED PAPER]",
+                        ]),
                         "symbol": sym,
                         "category": "PAPER_EVENT",
                         "dedup_key": f"paper_close_{pid}",
@@ -921,7 +938,12 @@ class PaperTradingEngine:
                     transitions.append({"position_id": pid, "status": cur_status, "reason": reason, "symbol": sym})
                     notifications.append({
                         "title": "DHANVIX Paper Stop-Loss",
-                        "message": f"PAPER {reason} {direction} {ex}:{sym} @ ₹{sl:.2f} | Net ₹{net_acc:+.2f} [SIMULATED]",
+                        "message": "\n".join([
+                            f"🛑 PAPER {reason} — {direction} {ex}:{sym}",
+                            f"• Exit Price: ₹{sl:.2f}",
+                            f"• Net P&L: ₹{net_acc:+.2f}",
+                            "• Mode: [SIMULATED PAPER]",
+                        ]),
                         "symbol": sym,
                         "category": "PAPER_EVENT",
                         "dedup_key": f"paper_close_{pid}",
@@ -958,7 +980,12 @@ class PaperTradingEngine:
                     transitions.append({"position_id": pid, "status": cur_status, "reason": "PARTIAL_1R", "symbol": sym})
                     notifications.append({
                         "title": "DHANVIX Paper Partial +1R",
-                        "message": f"PAPER PARTIAL_1R {direction} {ex}:{sym}: {half_q}/{qty_init} sh @ ₹{one_r_px:.2f}, SL -> BE [SIMULATED]",
+                        "message": "\n".join([
+                            f"✅ PAPER PARTIAL +1R — {direction} {ex}:{sym}",
+                            f"• Booked: {half_q}/{qty_init} sh @ ₹{one_r_px:.2f}",
+                            f"• Stop Loss: Moved to Breakeven (₹{trigger:.2f})",
+                            "• Mode: [SIMULATED PAPER]",
+                        ]),
                         "symbol": sym,
                         "category": "PAPER_EVENT",
                         "dedup_key": f"paper_1r_{pid}",
@@ -975,7 +1002,12 @@ class PaperTradingEngine:
                     transitions.append({"position_id": pid, "status": cur_status, "reason": "TARGET_1", "symbol": sym})
                     notifications.append({
                         "title": "DHANVIX Paper Target 1",
-                        "message": f"PAPER TARGET_1 {direction} {ex}:{sym} @ ₹{t1:.2f} | Net ₹{net_acc:+.2f} [SIMULATED]",
+                        "message": "\n".join([
+                            f"🎯 PAPER TARGET 1 — {direction} {ex}:{sym}",
+                            f"• Exit Price: ₹{t1:.2f}",
+                            f"• Net P&L: ₹{net_acc:+.2f}",
+                            "• Mode: [SIMULATED PAPER]",
+                        ]),
                         "symbol": sym,
                         "category": "PAPER_EVENT",
                         "dedup_key": f"paper_close_{pid}",
@@ -993,7 +1025,12 @@ class PaperTradingEngine:
                     transitions.append({"position_id": pid, "status": cur_status, "reason": "TARGET_2", "symbol": sym})
                     notifications.append({
                         "title": "DHANVIX Paper Target 2",
-                        "message": f"PAPER TARGET_2 {direction} {ex}:{sym} @ ₹{t2:.2f} | Net ₹{net_acc:+.2f} [SIMULATED]",
+                        "message": "\n".join([
+                            f"🎯 PAPER TARGET 2 — {direction} {ex}:{sym}",
+                            f"• Exit Price: ₹{t2:.2f}",
+                            f"• Net P&L: ₹{net_acc:+.2f}",
+                            "• Mode: [SIMULATED PAPER]",
+                        ]),
                         "symbol": sym,
                         "category": "PAPER_EVENT",
                         "dedup_key": f"paper_close_{pid}",
@@ -1012,7 +1049,11 @@ class PaperTradingEngine:
         if eq_state.get("daily_loss_locked"):
             notifications.append({
                 "title": "DHANVIX Paper Daily Loss Lock",
-                "message": f"Paper trading locked for today after reaching daily loss cap (Daily P&L ₹{eq_state['daily_realized_pnl_inr']:+,.2f}).",
+                "message": "\n".join([
+                    "🔒 DHANVIX — PAPER DAILY LOSS LOCK",
+                    f"• Daily Realized P&L: ₹{eq_state['daily_realized_pnl_inr']:+,.2f}",
+                    "• Status: Remaining simulated entries paused for today",
+                ]),
                 "symbol": "PAPER",
                 "category": "RISK_LOCK",
                 "priority": "high",

@@ -368,7 +368,14 @@ class AssistantAdvisorAgent(BaseAgent):
         """Simple, direct action notification: BUY/SELL, Target, SL, and Exit time (stocks >= ₹90)."""
         min_px = float(settings.trading.MIN_STOCK_PRICE_INR)
         if not picks:
-            return f"DHANVIX BY CMS: No non-penny setups (₹{min_px:.0f}–₹{max_price:.0f}) passed Target/SL rules right now."
+            ts_now = datetime.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
+            return "\n".join([
+                "📊 DHANVIX — TOP OPPORTUNITIES",
+                f"• Checked: {ts_now}",
+                f"• Filter: Cash Equities ₹{min_px:.0f}–₹{max_price:,.0f}",
+                "• Status: No setups passed Risk/Reward & Target/SL checks right now.",
+                "• Monitoring: Live 5m/15m scanner continues watching active breakouts.",
+            ])
 
         buying_power = capital_inr * max(1.0, leverage_x)
         ts_now = datetime.datetime.now(IST).strftime("%Y-%m-%d %H:%M IST")
