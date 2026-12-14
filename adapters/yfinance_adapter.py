@@ -71,6 +71,7 @@ class YFinanceMarketAdapter(MarketDataAdapter):
         self.request_timeout = max(1.0, float(request_timeout))
         self.clock = clock
         self._cache: Dict[str, tuple[float, pd.DataFrame, str]] = {}
+        self._rt_quote_cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
         self._cache_lock = threading.Lock()
         self._screener_cooldown_until: float = 0.0
         self.screener_status: str = "IDLE"
@@ -481,6 +482,74 @@ class YFinanceMarketAdapter(MarketDataAdapter):
             "is_realtime": False,
             "error": None,
         }
+
+    def get_realtime_poll_quote(
+        self,
+        symbol: str,
+        exchange: Optional[str] = None,
+        ttl_sec: float = 4.0,
+    ) -> Dict[str, Any]:
+        """Fast 5-second poll quote via Yahoo v8 1m chart endpoint with safe fallback to get_quote."""
+        now_dt = self._now_dt()
+        now_ts = now_dt.timestamp()
+        try:
+            ex, clean_sym = _parse_exchange_and_symbol(symbol, exchange)
+        except ValueError:
+            ex, clean_sym = (str(exchange or "NSE").upper(), str(symbol or "").upper())
+
+        yf_sym = self._ns_ticker(f"{ex}:{clean_sym}" if ex in ("NSE", "BSE") else clean_sym)
+        cache_key = f"rt:{yf_sym}"
+        cache_lock = getattr(self, "_cache_lock", None)
+        rt_cache = getattr(self, "_rt_quote_cache", None)
+        if rt_cache is not None:
+            if cache_lock is not None:
+                with cache_lock:
+                    hit = rt_cache.get(cache_key)
+            else:
+                hit = rt_cache.get(cache_key)
+            if hit is not None and (now_ts - hit[0]) < max(1.0, float(ttl_sec)):
+                return dict(hit[1])
+
+        try:
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{quote(yf_sym)}?interval=1m&range=1d"
+            resp = requests.get(
+                url,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0"},
+                timeout=min(4.0, self.request_timeout),
+            )
+            if resp.status_code == 200:
+                payload = resp.json() or {}
+                res_list = (payload.get("chart") or {}).get("result") or []
+                if res_list:
+                    meta = res_list[0].get("meta") or {}
+                    closes = (((res_list[0].get("indicators") or {}).get("quote") or [{}])[0].get("close")) or []
+                    valid_closes = [float(c) for c in closes if c is not None]
+                    reg_px = meta.get("regularMarketPrice")
+                    ltp = float(reg_px) if reg_px is not None else (valid_closes[-1] if valid_closes else 0.0)
+                    prev_close = float(meta.get("previousClose") or meta.get("chartPreviousClose") or ltp or 0.0)
+                    if ltp > 0:
+                        quote_out = {
+                            "symbol": clean_sym,
+                            "exchange": ex,
+                            "status": "OK",
+                            "ltp": round(ltp, 2),
+                            "prev_close": round(prev_close, 2),
+                            "provider": "yahoo_chart_1m_rt",
+                            "retrieval_timestamp": now_dt.strftime("%Y-%m-%d %H:%M:%S IST"),
+                            "freshness": FreshnessStatus.DELAYED.value,
+                            "is_realtime": False,
+                            "error": None,
+                        }
+                        if rt_cache is not None:
+                            if cache_lock is not None:
+                                with cache_lock:
+                                    rt_cache[cache_key] = (now_ts, dict(quote_out))
+                            else:
+                                rt_cache[cache_key] = (now_ts, dict(quote_out))
+                        return quote_out
+        except Exception:
+            pass
+        return self.get_quote(clean_sym, exchange=ex)
 
     def get_global_cues(self) -> Dict[str, Any]:
         proxies = {

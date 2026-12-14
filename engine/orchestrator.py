@@ -131,6 +131,9 @@ class MultiAgentOrchestrator:
         self.last_planner_slot: str = ""
         self.last_daily_picks_date: str = ""
         self.sse_clients: List[queue.Queue] = []
+        self._pos_pulse_cooldown_until: float = 0.0
+        self._pos_pulse_lock = threading.Lock()
+        self._pos_pulse_thread: Optional[threading.Thread] = None
 
         self.adapters_health: Dict[str, Dict[str, Any]] = {
             "yfinance": {"status": "IDLE", "last_ok_ist": None, "error": None},
@@ -1962,18 +1965,61 @@ class MultiAgentOrchestrator:
 
         return alerts_sent
 
+    def start_held_position_5s_monitor(self, stop_event: Optional[threading.Event] = None) -> bool:
+        """Start the single dedicated 5-second live GOOD/BAD Telegram position monitor thread."""
+        with self._pos_pulse_lock:
+            if self._pos_pulse_thread and self._pos_pulse_thread.is_alive():
+                return False
+
+            def _loop():
+                tick_n = 0
+                interval = max(2, int(getattr(settings.alerts, "USER_POSITION_PULSE_SECONDS", 5) or 5))
+                while True:
+                    if stop_event is not None and stop_event.is_set():
+                        return
+                    try:
+                        active = self.storage.get_active_user_positions()
+                        if active:
+                            if (time.time() - self.news_last_refresh_ts) > 180.0 and (tick_n % 4 == 0):
+                                self.refresh_news_tracked()
+                            if tick_n % 4 == 0:
+                                self.monitor_user_held_positions(analyze_fresh=True)
+                            self.send_user_position_5s_pulse()
+                            self.broadcast_state()
+                    except Exception as exc:
+                        logger.warning(f"Held position 5s monitor warning: {exc}")
+                    tick_n += 1
+                    if stop_event is not None:
+                        if stop_event.wait(interval):
+                            return
+                    else:
+                        if not self.running:
+                            return
+                        time.sleep(interval)
+
+            th = threading.Thread(target=_loop, daemon=True, name="held-pos-5s-pulse")
+            self._pos_pulse_thread = th
+            th.start()
+            return True
+
     def _held_positions_monitor_loop(self):
-        """Dedicated background thread checking user-bought positions every 25s across all agents — even when website is closed."""
+        """Dedicated background thread checking user positions every 5s across all agents — even when website is closed."""
+        tick_n = 0
+        interval = max(2, int(getattr(settings.alerts, "USER_POSITION_PULSE_SECONDS", 5) or 5))
         while self.running:
             try:
                 active = self.storage.get_active_user_positions()
                 if active:
-                    self.refresh_news_tracked() if (time.time() - self.news_last_refresh_ts) > 180.0 else None
-                    self.monitor_user_held_positions(analyze_fresh=True)
+                    if (time.time() - self.news_last_refresh_ts) > 180.0 and (tick_n % 4 == 0):
+                        self.refresh_news_tracked()
+                    if tick_n % 4 == 0:
+                        self.monitor_user_held_positions(analyze_fresh=True)
+                    self.send_user_position_5s_pulse()
                     self.broadcast_state()
             except Exception as exc:
                 logger.warning(f"Held position monitor warning: {exc}")
-            for _ in range(25):
+            tick_n += 1
+            for _ in range(interval):
                 if not self.running:
                     return
                 time.sleep(1.0)
@@ -2075,6 +2121,198 @@ class MultiAgentOrchestrator:
         immediate_warnings = self.monitor_user_held_positions(analyze_fresh=False)
         return {"ok": True, "position": pos, "immediate_warnings": immediate_warnings}
 
+    def _collect_position_threats(
+        self,
+        pos: Dict[str, Any],
+        ltp: float,
+        bundle: Optional[Dict[str, Any]] = None,
+        now_ist: Optional[datetime.datetime] = None,
+        recent_news: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Evaluate direction-aware P&L, structural threats, and GOOD/BAD position verdict."""
+        dt = now_ist or datetime.datetime.now(IST)
+        hhmm = dt.strftime("%H:%M")
+        sym = str(pos["symbol"]).upper()
+        is_buy = str(pos.get("side") or "BUY").upper() != "SELL"
+        buy_px = float(pos.get("buy_price") or 0.0)
+        sl = float(pos.get("stop_loss") or 0.0)
+        t1 = float(pos.get("target_1") or 0.0)
+        qty = max(1, int(pos.get("qty") or 1))
+        ind = (bundle or {}).get("indicators") or {}
+        atr = max(0.25, float(ind.get("atr") or abs(buy_px - sl) or (buy_px * 0.01)))
+
+        threats: List[str] = []
+        urgent_reason: Optional[str] = None
+
+        sl_hit = (ltp <= sl) if is_buy else (ltp >= sl)
+        if sl_hit:
+            threats.append(f"SL breached (₹{ltp:.2f} vs SL ₹{sl:.2f})")
+            urgent_reason = "SL_BREACH"
+
+        sl_dist = (ltp - sl) if is_buy else (sl - ltp)
+        sl_near = (not sl_hit) and sl > 0 and (0 < sl_dist <= max(ltp * 0.0035, 0.35 * atr))
+        if sl_near:
+            threats.append(f"Near Stop Loss (₹{ltp:.2f} vs SL ₹{sl:.2f})")
+
+        cal_held = self.market_calendar.evaluate_exchange("NSE", now=dt)
+        if cal_held["is_open"] and cal_held["session"]["window_status"] == "FORCE_EXIT_1510":
+            threats.append(f"15:10 IST square-off exit window ({hhmm} IST)")
+            urgent_reason = urgent_reason or "TIME_EXIT_1510"
+
+        adverse_sent = "BEARISH" if is_buy else "BULLISH"
+        for n in (recent_news or []):
+            tkrs = [str(t).upper() for t in (n.get("tickers") or [])]
+            if (sym in tkrs or sym.lower() in str(n.get("title") or "").lower()) and n.get("sentiment") == adverse_sent and int(n.get("strength") or 1) >= 4:
+                threats.append(f"Adverse news: {str(n.get('title') or '')[:80]}")
+                urgent_reason = urgent_reason or "NEGATIVE_NEWS"
+                break
+
+        if bundle and not bundle.get("error"):
+            dec = bundle.get("decision") or {}
+            aiml = bundle.get("aiml") or {}
+            ma = bundle.get("ma20_200") or {}
+            ph = bundle.get("market_phase") or {}
+            scores = dec.get("agent_scores") or {}
+
+            vwap = float(ind.get("vwap") or 0.0)
+            ema9 = float(ind.get("ema9") or 0.0)
+            ema21 = float(ind.get("ema21") or 0.0)
+            if is_buy and vwap > 0 and ltp < vwap * 0.996 and ema9 > 0 and ema21 > 0 and ema9 < ema21:
+                threats.append("Technical: Lost VWAP & bearish EMA 9/21 cross")
+            elif not is_buy and vwap > 0 and ltp > vwap * 1.004 and ema9 > 0 and ema21 > 0 and ema9 > ema21:
+                threats.append("Technical: Reclaimed VWAP & bullish EMA 9/21 cross")
+
+            if is_buy and (ma.get("cross_status") == "DEATH_CROSS_20_200" or "DOWNTREND" in str(ph.get("expected_change") or "")):
+                threats.append(f"MA/Phase shift: {ph.get('expected_change') or ma.get('cross_status')}")
+            elif not is_buy and (ma.get("cross_status") == "GOLDEN_CROSS_20_200" or "UPTREND" in str(ph.get("expected_change") or "")):
+                threats.append(f"MA/Phase shift: {ph.get('expected_change') or ma.get('cross_status')}")
+
+            ml_dir = str(aiml.get("ml_direction") or "").upper()
+            if is_buy and ml_dir == "SHORT" and float(aiml.get("ml_bear_prob") or 50.0) >= 62.0:
+                threats.append(f"5m AI/ML flipped SHORT ({aiml.get('ml_bear_prob')}%)")
+            elif not is_buy and ml_dir == "LONG" and float(aiml.get("ml_bull_prob") or 50.0) >= 62.0:
+                threats.append(f"5m AI/ML flipped LONG ({aiml.get('ml_bull_prob')}%)")
+
+            if is_buy and int(scores.get("smc_agent", 0)) < 0 and int(scores.get("pattern_agent", 0)) < 0:
+                threats.append("SMC & Chart Pattern bearish reversal")
+            elif not is_buy and int(scores.get("smc_agent", 0)) > 0 and int(scores.get("pattern_agent", 0)) > 0:
+                threats.append("SMC & Chart Pattern bullish reversal")
+
+        pnl_inr = round(((ltp - buy_px) if is_buy else (buy_px - ltp)) * qty, 2)
+        pnl_pct = round(((ltp - buy_px) / max(0.05, buy_px) * 100.0) * (1 if is_buy else -1), 2)
+        t1_hit = (ltp >= t1) if is_buy else (ltp <= t1)
+        is_bad = bool(urgent_reason) or bool(threats) or (pnl_pct <= -0.75)
+        verdict = "BAD POSITION" if is_bad else "GOOD POSITION"
+        if is_bad:
+            reason = " · ".join(threats) if threats else f"Adverse drawdown ({pnl_pct:+.2f}%)"
+        elif t1_hit:
+            reason = f"Target 1 reached (+{abs(pnl_pct):.2f}%) — trail stop / book"
+        else:
+            reason = "Structure & risk intact" if pnl_pct >= 0 else "Above Stop Loss · structure holding"
+
+        return {
+            "is_buy": is_buy,
+            "direction": "LONG" if is_buy else "SHORT",
+            "buy_px": buy_px,
+            "sl": sl,
+            "t1": t1,
+            "qty": qty,
+            "pnl_inr": pnl_inr,
+            "pnl_pct": pnl_pct,
+            "threats": threats,
+            "urgent_reason": urgent_reason,
+            "sl_hit": sl_hit,
+            "t1_hit": t1_hit,
+            "is_bad": is_bad,
+            "verdict": verdict,
+            "reason": reason,
+        }
+
+    def _live_ltp_for_position(self, sym: str, ex: str = "NSE", cached_bundle: Optional[Dict[str, Any]] = None) -> float:
+        ltp = 0.0
+        try:
+            if hasattr(self.market_adapter, "get_realtime_poll_quote"):
+                q = self.market_adapter.get_realtime_poll_quote(sym, exchange=ex, ttl_sec=4.0)
+            else:
+                q = self.market_adapter.get_quote(sym, exchange=ex)
+            ltp = float((q or {}).get("ltp") or 0.0)
+            if ltp > 0:
+                with self.lock:
+                    self.latest_quotes[sym] = q
+        except Exception:
+            pass
+        if ltp <= 0:
+            with self.lock:
+                q_cached = dict(self.latest_quotes.get(sym) or {})
+            ind = (cached_bundle or {}).get("indicators") or {}
+            ltp = float(q_cached.get("ltp") or ind.get("ltp") or 0.0)
+        return ltp
+
+    def send_user_position_5s_pulse(
+        self,
+        now_ist: Optional[datetime.datetime] = None,
+        allow_closed_market: bool = False,
+    ) -> List[str]:
+        """Send live 5-second GOOD/BAD position verdict to Telegram for active user-reported trades."""
+        enabled_str = str(self.storage.get_setting("telegram_pos_pulse_enabled", "true") or "true").strip().lower()
+        if enabled_str != "true":
+            return []
+        if time.time() < float(getattr(self, "_pos_pulse_cooldown_until", 0.0)):
+            return []
+        positions = self.storage.get_active_user_positions()
+        if not positions:
+            return []
+
+        dt = now_ist or datetime.datetime.now(IST)
+        if not allow_closed_market:
+            cal_ex = self.market_calendar.evaluate_exchange("NSE", now=dt)
+            if not cal_ex.get("is_open"):
+                return []
+
+        recent_news = self.storage.get_recent_news(limit=25)
+        ts_lbl = dt.strftime("%H:%M:%S IST")
+        sent_msgs: List[str] = []
+
+        for pos in positions:
+            sym = str(pos["symbol"]).upper()
+            ex = str(pos.get("exchange") or "NSE").upper()
+            with self.lock:
+                bundle = self.analysis_cache.get(sym)
+            if (not bundle or (time.time() - float(bundle.get("_cached_ts", 0))) > 25.0) and hasattr(self, "analyze_symbol"):
+                try:
+                    bundle = self.analyze_symbol(sym, timeframe="5m", exchange=ex, enforce_time_rules=False, set_active=False, prefer_cache=True)
+                except Exception:
+                    pass
+            ltp = self._live_ltp_for_position(sym, ex=ex, cached_bundle=bundle)
+            if ltp <= 0:
+                continue
+
+            ev = self._collect_position_threats(pos, ltp, bundle=bundle, now_ist=dt, recent_news=recent_news)
+            icon = "🚨" if ev["is_bad"] else "✅"
+            state_lbl = "EXIT RISK" if ev["is_bad"] else ("BOOK / TRAIL" if ev["t1_hit"] else "HOLD")
+            close_cmd = f"Covered {sym}" if not ev["is_buy"] else f"Sold {sym}"
+            msg = "\n".join([
+                f"{icon} {ev['verdict']} — {sym} ({ev['direction']})",
+                f"• Status: {state_lbl} ({ev['reason']})",
+                f"• Live Price: ₹{ltp:.2f} ({ev['pnl_pct']:+.2f}% | ₹{ev['pnl_inr']:+,.2f})",
+                f"• Entry: ₹{ev['buy_px']:.2f} | SL: ₹{ev['sl']:.2f} | T1: ₹{ev['t1']:.2f}",
+                f"• Time: {ts_lbl}",
+                f"• Action: Reply '{close_cmd}' when closed (or 'Stop pulse')",
+            ])
+            outcomes = self.alerts.broadcast(
+                msg,
+                symbol=f"{sym}_PULSE",
+                channels=["TELEGRAM"],
+                title=f"{ev['verdict']}: {sym}",
+                priority="urgent" if ev["is_bad"] else "default",
+                category="USER_POSITION_PULSE",
+                allow_duplicate=True,
+            )
+            if any("429" in str((o or {}).get("note") or "") for o in (outcomes or [])):
+                self._pos_pulse_cooldown_until = time.time() + 15.0
+            sent_msgs.append(msg)
+        return sent_msgs
+
     def monitor_user_held_positions(
         self,
         now_ist: Optional[datetime.datetime] = None,
@@ -2086,7 +2324,6 @@ class MultiAgentOrchestrator:
             return []
 
         dt = now_ist or datetime.datetime.now(IST)
-        hhmm = dt.strftime("%H:%M")
         now_ts = time.time()
         alerts_sent: List[str] = []
         recent_news = self.storage.get_recent_news(limit=30)
@@ -2094,10 +2331,6 @@ class MultiAgentOrchestrator:
         for pos in positions:
             sym = pos["symbol"]
             pos_id = pos["id"]
-            is_buy = str(pos["side"]).upper() != "SELL"
-            buy_px = float(pos["buy_price"])
-            sl = float(pos["stop_loss"])
-            t1 = float(pos["target_1"])
             evts = pos.get("notified_events") or {}
 
             bundle = None
@@ -2130,68 +2363,17 @@ class MultiAgentOrchestrator:
             if ltp <= 0:
                 continue
 
-            threats: List[str] = []
-            urgent_reason = None
+            ev = self._collect_position_threats(pos, ltp, bundle=bundle, now_ist=dt, recent_news=recent_news)
+            is_buy = ev["is_buy"]
+            buy_px = ev["buy_px"]
+            sl = ev["sl"]
+            t1 = ev["t1"]
+            threats = ev["threats"]
+            urgent_reason = ev["urgent_reason"]
+            pnl_pct = ev["pnl_pct"]
 
-            # 1. Stop Loss Breach
-            sl_hit = (ltp <= sl) if is_buy else (ltp >= sl)
-            if sl_hit:
-                threats.append(f"SL breached (₹{ltp:.2f} vs SL ₹{sl:.2f})")
-                urgent_reason = "SL_BREACH"
-
-            # 2. 15:10 IST Forced Intraday Exit
-            cal_held = self.market_calendar.evaluate_exchange("NSE", now=dt)
-            if cal_held["is_open"] and cal_held["session"]["window_status"] == "FORCE_EXIT_1510":
-                threats.append(f"15:10 IST square-off exit window ({hhmm} IST)")
-                urgent_reason = urgent_reason or "TIME_EXIT_1510"
-
-            # 3. Breaking Adverse News Catalyst
-            adverse_sent = "BEARISH" if is_buy else "BULLISH"
-            for n in recent_news:
-                tkrs = [str(t).upper() for t in (n.get("tickers") or [])]
-                if (sym in tkrs or sym.lower() in str(n.get("title") or "").lower()) and n.get("sentiment") == adverse_sent and int(n.get("strength") or 1) >= 4:
-                    threats.append(f"Adverse news: {str(n.get('title') or '')[:80]}")
-                    urgent_reason = urgent_reason or "NEGATIVE_NEWS"
-                    break
-
-            # 4. Technical (VWAP + EMA) Reversal
-            if bundle and not bundle.get("error"):
-                dec = bundle.get("decision") or {}
-                aiml = bundle.get("aiml") or {}
-                ma = bundle.get("ma20_200") or {}
-                ph = bundle.get("market_phase") or {}
-                scores = dec.get("agent_scores") or {}
-
-                vwap = float(ind.get("vwap") or 0.0)
-                ema9 = float(ind.get("ema9") or 0.0)
-                ema21 = float(ind.get("ema21") or 0.0)
-                if is_buy and vwap > 0 and ltp < vwap * 0.996 and ema9 > 0 and ema21 > 0 and ema9 < ema21:
-                    threats.append("Technical: Lost VWAP & bearish EMA 9/21 cross")
-                elif not is_buy and vwap > 0 and ltp > vwap * 1.004 and ema9 > 0 and ema21 > 0 and ema9 > ema21:
-                    threats.append("Technical: Reclaimed VWAP & bullish EMA 9/21 cross")
-
-                # 5. MA 20/200 Crossing or Downtrend Phase Shift
-                if is_buy and (ma.get("cross_status") == "DEATH_CROSS_20_200" or "DOWNTREND" in str(ph.get("expected_change") or "")):
-                    threats.append(f"MA/Phase shift: {ph.get('expected_change') or ma.get('cross_status')}")
-                elif not is_buy and (ma.get("cross_status") == "GOLDEN_CROSS_20_200" or "UPTREND" in str(ph.get("expected_change") or "")):
-                    threats.append(f"MA/Phase shift: {ph.get('expected_change') or ma.get('cross_status')}")
-
-                # 6. 5m AI/ML Flip
-                ml_dir = str(aiml.get("ml_direction") or "").upper()
-                if is_buy and ml_dir == "SHORT" and float(aiml.get("ml_bear_prob") or 50.0) >= 62.0:
-                    threats.append(f"5m AI/ML flipped SHORT ({aiml.get('ml_bear_prob')}%)")
-                elif not is_buy and ml_dir == "LONG" and float(aiml.get("ml_bull_prob") or 50.0) >= 62.0:
-                    threats.append(f"5m AI/ML flipped LONG ({aiml.get('ml_bull_prob')}%)")
-
-                # 7. SMC / Pattern Bearish Consensus
-                if is_buy and int(scores.get("smc_agent", 0)) < 0 and int(scores.get("pattern_agent", 0)) < 0:
-                    threats.append("SMC & Chart Pattern bearish reversal")
-                elif not is_buy and int(scores.get("smc_agent", 0)) > 0 and int(scores.get("pattern_agent", 0)) > 0:
-                    threats.append("SMC & Chart Pattern bullish reversal")
-
-            should_sell_asap = bool(urgent_reason) or len(threats) >= 2
-            pnl_pct = ((ltp - buy_px) / max(0.05, buy_px) * 100.0) * (1 if is_buy else -1)
-
+            urgent_threats = [t for t in threats if not t.startswith("Near Stop Loss")]
+            should_sell_asap = bool(urgent_reason) or len(urgent_threats) >= 2
             if should_sell_asap:
                 evt_key = urgent_reason or "MULTI_AGENT_DANGER"
                 last_sent_ts = float(evts.get(evt_key, 0.0))
@@ -2218,8 +2400,7 @@ class MultiAgentOrchestrator:
                 continue
 
             # Target 1 Reached Alert
-            t1_hit = (ltp >= t1) if is_buy else (ltp <= t1)
-            if t1_hit and "T1_HIT" not in evts:
+            if ev["t1_hit"] and "T1_HIT" not in evts:
                 msg = (
                     f"TARGET HIT: {sym} reached ₹{ltp:.2f} (Target ₹{t1:.2f} | +{abs(pnl_pct):.2f}%)\n"
                     f"Action: Book profit or move SL up to cost ₹{buy_px:.2f}. Reply 'SOLD {sym}' after exit."
@@ -2310,6 +2491,14 @@ class MultiAgentOrchestrator:
                 detailed=False,
             )
 
+        if low in ("stop pulse", "pause pulse", "mute pulse", "/stop_pulse", "stop live"):
+            self.storage.set_setting("telegram_pos_pulse_enabled", "false")
+            return "⏸️ 5s GOOD/BAD position pulse paused (urgent SL/Target alerts remain active). Reply 'Resume pulse' to restart."
+
+        if low in ("start pulse", "resume pulse", "/start_pulse", "resume live"):
+            self.storage.set_setting("telegram_pos_pulse_enabled", "true")
+            return "▶️ 5s live GOOD/BAD position pulse resumed."
+
         # Short-entry intent (must be checked before Exit/Sold so "sold <SYM> short" / "sold fresh <SYM>" opens a SHORT)
         is_short_entry = bool(
             re.search(
@@ -2362,20 +2551,28 @@ class MultiAgentOrchestrator:
             reg = self.register_user_position_from_text(raw)
             if not reg.get("ok"):
                 return reg.get("error", "Could not start position tracking.")
+            self.storage.set_setting("telegram_pos_pulse_enabled", "true")
             p = reg["position"]
             dir_lbl = p.get("direction") or ("SHORT" if p["side"] == "SELL" else "LONG")
             exit_action = "COVER / EXIT SHORT ASAP" if dir_lbl == "SHORT" else "SELL ASAP"
             close_hint = f"Reply 'Covered {p['symbol']}' when you exit." if dir_lbl == "SHORT" else f"Reply 'Sold {p['symbol']}' when you exit."
+            with self.lock:
+                b_init = self.analysis_cache.get(p["symbol"])
+            ltp_init = float((self.latest_quotes.get(p["symbol"]) or {}).get("ltp") or p["buy_price"])
+            ev_init = self._collect_position_threats(p, ltp_init, bundle=b_init)
+            pulse_sec = max(2, int(getattr(settings.alerts, "USER_POSITION_PULSE_SECONDS", 5) or 5))
             lines = [
                 f"📡 DHANVIX — LIVE MONITORING ACTIVE",
                 f"• Stock: {p['symbol']}",
                 f"• Direction: {dir_lbl}",
+                f"• Verdict: {'🚨 BAD POSITION' if ev_init['is_bad'] else '✅ GOOD POSITION'} ({ev_init['reason']})",
+                f"• Live Pulse: Sending GOOD/BAD update every {pulse_sec}s while market is open",
                 f"• Entry Price: ₹{p['buy_price']:.2f}",
                 f"• Target 1: ₹{p['target_1']:.2f}",
                 f"• Target 2: ₹{p['target_2']:.2f}",
                 f"• Stop Loss: ₹{p['stop_loss']:.2f}",
                 f"• Exit Rule: {exit_action} alert if structure breaks (or 15:10 IST)",
-                f"• {close_hint}",
+                f"• {close_hint} (or 'Stop pulse')",
             ]
             if reg.get("immediate_warnings"):
                 lines.append("")
