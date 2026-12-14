@@ -788,13 +788,26 @@ class MultiAgentOrchestrator:
             if sig.get("fib_nearest"):
                 why_parts.append(f"Fib {sig['fib_nearest']}")
 
+            dir_label = "SHORT" if action == "SELL" else "LONG"
+            trend_label = "DOWNTREND / BEARISH" if action == "SELL" else "UPTREND / BULLISH"
+            reply_cmd = f"I shorted {sym}" if action == "SELL" else f"I bought {sym}"
+            t2 = round(max(1.0, ltp - 3.2 * risk_dist) if action == "SELL" else ltp + 3.2 * risk_dist, 2)
             lines = [
-                f"DHANVIX BY CMS ALERT: {action} {sym} @ ₹{ltp:.2f} ({sig['pct_change']:+.2f}%) [{sig['timeframe'].upper()}]",
-                f"Target: ₹{t1:.2f} | SL: ₹{sl:.2f} | Exit: If SL breaks or 15:10 IST",
+                f"📈 DHANVIX — MA/PHASE ALERT: {action} {sym}",
+                f"• Direction: {dir_label} ({action})",
+                f"• Trend: {trend_label}",
+                f"• Timeframe: {str(sig.get('timeframe') or '1D').upper()}",
+                f"• Current Price: ₹{ltp:.2f} ({sig['pct_change']:+.2f}%)",
+                f"• Entry: ₹{ltp:.2f}",
+                f"• Stop Loss: ₹{sl:.2f}",
+                f"• Target 1: ₹{t1:.2f}",
+                f"• Target 2: ₹{t2:.2f}",
+                f"• Risk/Reward: 1:2.2",
+                f"• Exit Guard: SL breach or 15:10 IST",
             ]
             if why_parts:
-                lines.append("Why: " + " | ".join(why_parts))
-            lines.append(f"Reply 'I bought {sym}' on Telegram so all agents monitor it live & alert SELL ASAP if danger appears.")
+                lines.append(f"• Evidence: {' | '.join(why_parts)}")
+            lines.append(f"• Reply '{reply_cmd}' on Telegram for live {dir_label} monitoring.")
             msg = "\n".join(lines)
 
             self._ma_phase_alert_ts[dedup_key] = now_ts
@@ -937,7 +950,10 @@ class MultiAgentOrchestrator:
                     self.last_planner_slot = f"{today}_PRE"
                     res = self.run_planner_tracked("PRE_MARKET_0830")
                     self.alerts.broadcast(
-                        f"Pre-Market Watchlist Ready: {res.get('summary', '')}",
+                        "\n".join([
+                            "🗓️ DHANVIX — PRE-MARKET WATCHLIST",
+                            f"• Summary: {res.get('summary', '')}",
+                        ]),
                         symbol="WATCHLIST",
                         title="DHANVIX BY CMS 08:30 Pre-Market Plan",
                     )
@@ -955,7 +971,10 @@ class MultiAgentOrchestrator:
                     self.last_planner_slot = f"{today}_POST"
                     res = self.run_planner_tracked("POST_MARKET_1535")
                     self.alerts.broadcast(
-                        f"Post-Market Plan Ready: {res.get('summary', '')}",
+                        "\n".join([
+                            "📊 DHANVIX — POST-MARKET REVIEW",
+                            f"• Summary: {res.get('summary', '')}",
+                        ]),
                         symbol="WATCHLIST",
                         title="DHANVIX BY CMS 15:35 Post-Market Plan",
                     )
@@ -1850,7 +1869,11 @@ class MultiAgentOrchestrator:
             active = [p for p in picks if p["status"] == "ACTIVE" and "TIME_EXIT_1510" not in p["notified_events"]]
             if active:
                 syms = ", ".join(p["symbol"] for p in active)
-                msg = f"TERMINATE ALL / HARD EXIT (15:10 IST): Exit {syms} immediately before MIS square-off."
+                msg = "\n".join([
+                    "⏰ TERMINATE ALL / HARD EXIT (15:10 IST)",
+                    f"• Action: Exit open intraday positions before MIS square-off",
+                    f"• Symbols: {syms}",
+                ])
                 self.alerts.broadcast(msg, symbol="1510_EXIT", title="URGENT: 15:10 Exit Guard", priority="urgent")
                 for p in active:
                     self.storage.record_monitored_pick_event(today_str, p["symbol"], "TIME_EXIT_1510", "EXITED_1510")
@@ -1880,7 +1903,11 @@ class MultiAgentOrchestrator:
             if "09:15" <= hhmm <= "09:25" and day_open > 0 and "GAP_TERM" not in evts:
                 gap_bad = (day_open <= sl) if is_buy else (day_open >= sl)
                 if gap_bad:
-                    msg = f"TERMINATE NOW ({sym}): 09:15 Open ₹{day_open:.2f} breached SL ₹{sl:.2f}. Skip/Exit setup immediately."
+                    msg = "\n".join([
+                        f"🚨 TERMINATE NOW ({sym})",
+                        f"• Reason: 09:15 Open ₹{day_open:.2f} breached SL ₹{sl:.2f}",
+                        "• Action: Skip or exit setup immediately",
+                    ])
                     self.alerts.broadcast(msg, symbol=sym, title=f"URGENT: TERMINATE {sym}", priority="urgent")
                     self.storage.record_monitored_pick_event(today_str, sym, "GAP_TERM", "TERMINATED")
                     alerts_sent.append(msg)
@@ -1889,7 +1916,12 @@ class MultiAgentOrchestrator:
             # Stop Loss Breach / Reversal Invalidation
             sl_hit = (ltp <= sl) if is_buy else (ltp >= sl)
             if sl_hit and "SL_TERM" not in evts:
-                msg = f"TERMINATE NOW ({sym} {p['direction']}): LTP ₹{ltp:.2f} hit SL ₹{sl:.2f}. Exit trade to cap 1% risk."
+                msg = "\n".join([
+                    f"🚨 TERMINATE NOW ({sym} {p['direction']})",
+                    f"• Current Price: ₹{ltp:.2f}",
+                    f"• Stop Loss Breached: ₹{sl:.2f}",
+                    "• Action: Exit trade immediately to cap risk",
+                ])
                 self.alerts.broadcast(msg, symbol=sym, title=f"URGENT: TERMINATE {sym}", priority="urgent")
                 self.storage.record_monitored_pick_event(today_str, sym, "SL_TERM", "TERMINATED")
                 alerts_sent.append(msg)
@@ -1898,7 +1930,12 @@ class MultiAgentOrchestrator:
             # Target 1 Reached
             t1_hit = (ltp >= t1) if is_buy else (ltp <= t1)
             if t1_hit and "T1_HIT" not in evts:
-                msg = f"TARGET 1 HIT ({sym}): LTP ₹{ltp:.2f} reached T1 ₹{t1:.2f}. Book partial & trail remaining SL."
+                msg = "\n".join([
+                    f"🎯 TARGET 1 HIT ({sym})",
+                    f"• Current Price: ₹{ltp:.2f}",
+                    f"• Target 1: ₹{t1:.2f}",
+                    "• Action: Book partial & trail remaining stop-loss",
+                ])
                 self.alerts.broadcast(msg, symbol=sym, title=f"T1 HIT: {sym}", priority="high")
                 self.storage.record_monitored_pick_event(today_str, sym, "T1_HIT", "T1_HIT")
                 alerts_sent.append(msg)
@@ -2339,7 +2376,10 @@ class MultiAgentOrchestrator:
         if low in ("/positions", "/holding", "/holdings", "/status", "status", "holding", "my trades", "my stocks", "what am i holding"):
             active = self.storage.get_active_user_positions()
             if not active:
-                return "No active holdings under watch. Reply 'I bought <STOCK>' (example: 'I bought TATASTEEL') to activate all-agent SELL ASAP monitoring."
+                return "\n".join([
+                    "📋 NO ACTIVE HOLDINGS UNDER WATCH",
+                    "• Reply 'I bought <STOCK>' (LONG) or 'I shorted <STOCK>' (SHORT) to activate live monitoring.",
+                ])
             out_lines = [f"ACTIVELY MONITORED POSITIONS ({len(active)}):"]
             for p in active:
                 q = self.latest_quotes.get(p["symbol"]) or {}
