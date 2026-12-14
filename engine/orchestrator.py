@@ -1053,6 +1053,17 @@ class MultiAgentOrchestrator:
 
             conf = int((cached or {}).get("confidence") or min(88, max(50, int(45 + float(s.get("priority_score") or 20) * 0.45))))
             aiml = (cached or {}).get("aiml") or {}
+            cap_prof = self.get_user_capital_profile()
+            cap_val = float(cap_prof["capital_inr"])
+            max_risk_pct = min(1.0, float(settings.trading.MAX_RISK_PER_TRADE_PCT))
+            risk_budget_val = cap_val * (max_risk_pct / 100.0)
+            fallback_qty = max(
+                1,
+                min(
+                    int(cap_val // max(1.0, entry)),
+                    int(risk_budget_val // max(0.05, abs(entry - sl))),
+                ),
+            )
             picks.append({
                 "rank": idx,
                 "symbol": sym,
@@ -1074,7 +1085,7 @@ class MultiAgentOrchestrator:
                 "ml_direction": aiml.get("ml_direction"),
                 "ml_regime": aiml.get("regime"),
                 "agreeing_factors": int(dec.get("agreeing_factors") or 0),
-                "qty_shares": int(dec.get("qty_shares") or max(1, int(self.get_user_capital_profile()["buying_power_inr"] // max(1.0, entry)))),
+                "qty_shares": int(dec.get("qty_shares") or fallback_qty),
                 "news_hits": int(s.get("_news_hits") or 0),
                 "catalyst": s.get("_catalyst") or "",
                 "analyzed": bool(cached),
@@ -1637,7 +1648,7 @@ class MultiAgentOrchestrator:
         cap = float(prof["capital_inr"])
         lev = float(prof["leverage_x"])
         buying_power = float(prof["buying_power_inr"])
-        max_risk_pct = float(settings.trading.MAX_RISK_PER_TRADE_PCT)
+        max_risk_pct = min(1.0, float(settings.trading.MAX_RISK_PER_TRADE_PCT))
         risk_budget = round(cap * (max_risk_pct / 100.0), 2)
         loss_cap = -round(cap * (float(settings.trading.DAILY_LOSS_CAP_PCT) / 100.0), 2)
         today_prefix = datetime.datetime.now(IST).strftime("%Y-%m-%d")

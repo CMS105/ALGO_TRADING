@@ -619,6 +619,7 @@ def evaluate_risk_setup(req: RiskEvaluateRequest):
         stop_loss=sl,
         target_1=t1,
         atr=atr,
+        capital_inr=daily["capital_inr"],
         requested_qty=req_qty,
         trades_today=daily["trades_today"],
         daily_pnl_inr=daily["daily_realized_pnl_inr"],

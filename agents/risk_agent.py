@@ -78,7 +78,7 @@ class RiskAgent(BaseAgent):
         exchange: str = "NSE",
     ) -> AgentResult:
         ex = "BSE" if str(exchange or "NSE").strip().upper() == "BSE" else "NSE"
-        cap = capital_inr or settings.trading.CAPITAL_INR
+        cap = capital_inr or getattr(self, "capital_inr", None) or settings.trading.CAPITAL_INR
         max_risk_pct = min(1.0, settings.trading.MAX_RISK_PER_TRADE_PCT)
         loss_cap_pct = settings.trading.DAILY_LOSS_CAP_PCT
         max_trades = settings.trading.MAX_TRADES_PER_DAY
@@ -144,8 +144,9 @@ class RiskAgent(BaseAgent):
             if requested_qty is not None and requested_qty > 0:
                 if requested_qty > max_safe_qty:
                     req_risk = round(requested_qty * risk_per_share, 2)
+                    risk_pct_lbl = "1%" if abs(max_risk_pct - 1.0) < 1e-9 else f"{max_risk_pct:g}%"
                     vetoes.append(
-                        f"1% RISK CAP VETO: Requested {requested_qty} sh risks ₹{req_risk:,.2f} (> ₹{risk_budget:,.0f} cap); max allowed = {max_safe_qty} sh."
+                        f"{risk_pct_lbl} RISK CAP VETO: Requested {requested_qty} sh risks ₹{req_risk:,.2f} (> ₹{risk_budget:,.0f} cap); max allowed = {max_safe_qty} sh."
                     )
                 qty = int(requested_qty)
             else:

@@ -863,3 +863,54 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
     reply_sold = orch._handle_telegram_query("Sold TATASTEEL")
     assert "Exited & stopped live monitoring for TATASTEEL" in reply_sold
     assert len(tmp_storage.get_active_user_positions()) == 0
+
+
+def test_risk_evaluate_uses_custom_capital_and_configured_risk_pct(tmp_storage, monkeypatch):
+    import web_server as fastapi_app
+    from config import settings
+    from fastapi.testclient import TestClient
+    from engine.orchestrator import MultiAgentOrchestrator
+
+    monkeypatch.setattr(settings.trading, "MAX_RISK_PER_TRADE_PCT", 0.8)
+    monkeypatch.setattr(settings.trading, "CAPITAL_INR", 100_000.0)
+    monkeypatch.setattr(settings.trading, "ALLOW_LIVE_ORDERS", False)
+
+    orig_orch = fastapi_app.ORCH
+    orch = MultiAgentOrchestrator(storage=tmp_storage)
+    orch.running = False
+    orch.set_user_capital_profile(capital_inr=100_000.0, leverage_x=1.0)
+    fastapi_app.ORCH = orch
+    try:
+        client = TestClient(fastapi_app.app)
+        daily = orch._compute_real_daily_risk()
+        assert daily["max_risk_per_trade_pct"] == 0.8
+        assert daily["risk_budget_per_trade_inr"] == 800.0
+
+        # Exact 0.8% risk size on ₹8.68 SL distance -> floor(800 / 8.68) = 92 sh must pass
+        r_ok = client.post("/api/risk/evaluate", json={
+            "symbol": "TESTSTOCK",
+            "side": "LONG",
+            "entry_price": 300.0,
+            "stop_loss": 291.32,
+            "target_1": 318.0,
+            "atr": 6.0,
+            "qty": 92,
+        }).json()
+        assert r_ok["ok"] is True
+        assert r_ok["qty"] == 92
+
+        # Old hardcoded 1% qty (115 sh) violates ₹800 cap -> cleanly reports "0.8% RISK CAP VETO"
+        r_over = client.post("/api/risk/evaluate", json={
+            "symbol": "TESTSTOCK",
+            "side": "LONG",
+            "entry_price": 300.0,
+            "stop_loss": 291.32,
+            "target_1": 318.0,
+            "atr": 6.0,
+            "qty": 115,
+        }).json()
+        assert r_over["ok"] is False
+        assert "0.8% RISK CAP VETO" in r_over["error"]
+        assert "max allowed = 92 sh" in r_over["error"]
+    finally:
+        fastapi_app.ORCH = orig_orch
