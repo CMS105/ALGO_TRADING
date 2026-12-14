@@ -95,8 +95,14 @@ class CloudWorkerRunner:
         return processed
 
     def run_forever(self, start_telegram_listener: bool = True):
+        pulse_stop = threading.Event()
         if start_telegram_listener:
-            self.orchestrator.alerts.start_telegram_bot(self.orchestrator._handle_telegram_query)
+            self.orchestrator.alerts.start_telegram_bot(
+                self.orchestrator._handle_telegram_query,
+                meta_handler=getattr(self.orchestrator, "handle_telegram_inbound_event", None),
+            )
+            if hasattr(self.orchestrator, "start_held_position_5s_monitor"):
+                self.orchestrator.start_held_position_5s_monitor(stop_event=pulse_stop)
 
         hb_stop = threading.Event()
         start_heartbeat_keeper(
@@ -137,6 +143,7 @@ class CloudWorkerRunner:
                             pass
                     time.sleep(1.0)
         finally:
+            pulse_stop.set()
             hb_stop.set()
             self.orchestrator.alerts.stop_telegram_bot()
             logger.info("DHANVIX Worker stopped cleanly.")

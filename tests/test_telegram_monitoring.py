@@ -6,6 +6,7 @@ import datetime
 import json
 import os
 import sys
+import time
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
@@ -195,4 +196,74 @@ def test_user_position_monitoring_states_and_hysteresis(tmp_path, monkeypatch):
         "market_regime": "TREND_CONTINUATION",
     })
     assert "NSE:RELIANCE" in sig_txt and "• Direction: LONG" in sig_txt and "I bought RELIANCE 1300.00" in sig_txt
+    st.conn.close()
+
+
+def test_telegram_5s_live_good_bad_position_pulse_for_long_and_short(tmp_path, monkeypatch):
+    from engine.orchestrator import MultiAgentOrchestrator
+    from config import settings
+
+    st = AssistantStorage(str(tmp_path / "tg_5s_pulse.db"))
+    orch = MultiAgentOrchestrator(storage=st)
+    orch.running = False
+    assert settings.alerts.USER_POSITION_PULSE_SECONDS == 5
+
+    live_px = {"ADANIPOWER": 330.0}
+    monkeypatch.setattr(
+        orch.market_adapter,
+        "get_realtime_poll_quote",
+        lambda sym, exchange="NSE", ttl_sec=4.0: {"ltp": live_px.get(sym, 0.0), "symbol": sym, "exchange": exchange},
+    )
+    monkeypatch.setattr(orch, "analyze_symbol", lambda sym, **kw: orch.analysis_cache.get(sym, {
+        "symbol": sym,
+        "indicators": {"ltp": live_px.get(sym, 0.0), "vwap": 335.0, "ema9": 331.0, "ema21": 334.0, "atr": 4.0},
+        "decision": {"sl": 336.0, "t1": 320.0, "t2": 315.0, "agent_scores": {"smc_agent": -1, "pattern_agent": -1}},
+        "aiml": {"ml_direction": "SHORT", "ml_bear_prob": 66.0, "ml_bull_prob": 34.0},
+        "ma20_200": {"cross_status": "NONE"},
+        "market_phase": {"expected_change": ""},
+        "_cached_ts": time.time(),
+    }))
+    orch.analysis_cache["ADANIPOWER"] = orch.analyze_symbol("ADANIPOWER")
+
+    captured = []
+    monkeypatch.setattr(
+        orch.alerts,
+        "broadcast",
+        lambda msg, **kw: captured.append((msg, kw)) or [{"ok": True, "delivered": True}],
+    )
+
+    # 1. User messages "I shorted ADANIPOWER at 332 sl 336" -> immediate verdict + 5s pulse enabled
+    reply = orch._handle_telegram_query("I shorted ADANIPOWER at 332 sl 336")
+    assert "LIVE MONITORING ACTIVE" in reply
+    assert "• Direction: SHORT" in reply
+    assert "GOOD POSITION" in reply
+
+    now_open = datetime.datetime(2026, 12, 14, 10, 30, tzinfo=IST)
+    # 2. Repeated 5s ticks pass allow_duplicate=True & report GOOD POSITION when SHORT is in profit
+    p1 = orch.send_user_position_5s_pulse(now_ist=now_open)
+    p2 = orch.send_user_position_5s_pulse(now_ist=now_open + datetime.timedelta(seconds=5))
+    assert len(p1) == 1 and "GOOD POSITION — ADANIPOWER (SHORT)" in p1[0]
+    assert len(p2) == 1 and "GOOD POSITION — ADANIPOWER (SHORT)" in p2[0]
+    assert captured[-1][1].get("allow_duplicate") is True
+
+    # 3. Structure turns bullish against SHORT (price > VWAP & EMA9 > EMA21) -> BAD POSITION
+    live_px["ADANIPOWER"] = 335.2
+    orch.analysis_cache["ADANIPOWER"] = {
+        "symbol": "ADANIPOWER",
+        "indicators": {"ltp": 335.2, "vwap": 332.0, "ema9": 334.5, "ema21": 332.8, "atr": 4.0},
+        "decision": {"agent_scores": {"smc_agent": 1, "pattern_agent": 1}},
+        "aiml": {"ml_direction": "LONG", "ml_bull_prob": 68.0, "ml_bear_prob": 32.0},
+        "ma20_200": {"cross_status": "NONE"},
+        "market_phase": {"expected_change": "DOWNTREND -> UPTREND"},
+        "_cached_ts": time.time(),
+    }
+    p3 = orch.send_user_position_5s_pulse(now_ist=now_open + datetime.timedelta(seconds=10))
+    assert len(p3) == 1 and "BAD POSITION — ADANIPOWER (SHORT)" in p3[0]
+
+    # 4. Stop pulse pauses 5s updates cleanly; Resume pulse re-enables them
+    assert "paused" in orch._handle_telegram_query("Stop pulse").lower()
+    assert orch.send_user_position_5s_pulse(now_ist=now_open + datetime.timedelta(seconds=15)) == []
+    assert "resumed" in orch._handle_telegram_query("Resume pulse").lower()
+    assert len(orch.send_user_position_5s_pulse(now_ist=now_open + datetime.timedelta(seconds=20))) == 1
+
     st.conn.close()

@@ -572,11 +572,13 @@ def handle_authorized_telegram_message(
             linked_signal_id=linked_sig_id,
             chat_id=cid,
         )
+        storage.set_setting("telegram_pos_pulse_enabled", "true")
         link_note = f" (Linked signal #{linked_sig_id})" if linked_sig_id else ""
         reply = "\n".join([
             f"TRACKING ACTIVE: {ex}:{clean_sym} {'LONG' if side == 'BUY' else 'SHORT'} x{qty} @ ₹{fill_px:.2f}{link_note}",
             f"SL: ₹{sl:.2f} | T1: ₹{t1:.2f} | T2: ₹{t2:.2f} | Status: HOLD",
-            f"Reply `CLOSE {clean_sym}` when exited.",
+            "Live 5s Pulse: Sending GOOD/BAD POSITION updates every 5s while market is open.",
+            f"Reply `CLOSE {clean_sym}` (or `Stop pulse`) to stop updates.",
         ])
         storage.record_telegram_message(
             update_id=uid, chat_id=cid, sender_name=sender_name, direction="INBOUND",
