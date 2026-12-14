@@ -19,7 +19,7 @@ import pandas as pd
 from loguru import logger
 
 from config import settings
-from core.jobs import JobQueueService, JobType
+from core.jobs import JobQueueService, JobType, start_heartbeat_keeper
 from core.rl.policy import TORCH_AVAILABLE, TORCH_IMPORT_ERROR
 from core.storage import AssistantStorage
 from core.system_metrics import get_cloud_resource_metrics
@@ -201,25 +201,54 @@ class CloudRLWorkerRunner:
             self.current_job = ""
 
     def run_forever(self) -> None:
+        hb_stop = threading.Event()
+        start_heartbeat_keeper(
+            self.storage.db_path,
+            "rl_worker",
+            self.worker_id,
+            lambda: {
+                "status": "OPERATIONAL" if TORCH_AVAILABLE else "DEGRADED",
+                "meta": {
+                    "torch_available": TORCH_AVAILABLE,
+                    "runtime_dependency_status": "AVAILABLE" if TORCH_AVAILABLE else "UNAVAILABLE_DEPENDENCY",
+                    "dependency_error": TORCH_IMPORT_ERROR,
+                    "active_model_version": self._active_model_details()["version"],
+                    "active_model_available": self._active_model_details()["available"],
+                    "current_job": self.current_job or None,
+                    "training_active": bool(self._training_thread and self._training_thread.is_alive()),
+                    "current_training_job": self._training_job_id or None,
+                    "inference_mode": "REMOTE_SHADOW_ONLY",
+                    "last_inference_ist": self.last_inference_ist or None,
+                    "processed_count": self.processed_count,
+                },
+                "last_error": "" if TORCH_AVAILABLE else (TORCH_IMPORT_ERROR or "PyTorch is unavailable"),
+            },
+            hb_stop,
+            interval_sec=settings.worker.HEARTBEAT_INTERVAL_SECONDS,
+        )
         logger.info(
             f"DHANVIX RL worker started (id={self.worker_id}, "
             f"torch_available={TORCH_AVAILABLE}, backend={self.storage.backend_name})."
         )
         try:
             while self.running:
+                did_work = 0
                 try:
-                    self.run_once(wait_for_training=False)
+                    did_work = self.run_once(wait_for_training=False)
                 except Exception as exc:
                     logger.exception(f"RL worker loop failed: {exc}")
                     try:
                         self._heartbeat("FAILED", str(exc))
                     except Exception:
                         pass
+                if did_work > 0:
+                    continue
                 for _ in range(max(1, int(os.getenv("RL_WORKER_POLL_SECONDS", "1")))):
                     if not self.running:
                         break
                     time.sleep(1)
         finally:
+            hb_stop.set()
             try:
                 self._heartbeat("STOPPED")
             except Exception:

@@ -46,11 +46,16 @@ async function updatePaperRlDot() {
     const allReady = dbOk && workerOk && schedOk && rlOk;
     const isOpen = String(h?.market_status?.status || "").toUpperCase() === "OPEN";
     const rlTraining = Boolean(h?.rl_worker?.meta?.training_active);
+    const badServices = [];
+    if (!dbOk) badServices.push("database");
+    if (!workerOk) badServices.push(`worker (${h?.worker?.status || "OFFLINE"})`);
+    if (!schedOk) badServices.push(`scheduler (${h?.scheduler?.status || "OFFLINE"})`);
+    if (!rlOk) badServices.push(`rl_worker (${h?.rl_worker?.status || "OFFLINE"})`);
     let cls = "is-yellow";
     let title = "All services ready — waiting for market to open";
     if (!allReady) {
       cls = "is-red";
-      title = "RL / Paper Trading error or service offline";
+      title = `RL / Paper Trading issue: ${badServices.join(", ")}`;
     } else if (isOpen || rlTraining) {
       cls = "is-green-blink";
       title = rlTraining ? "RL training active" : "RL & Paper Trading running live";

@@ -3210,6 +3210,34 @@ class MultiAgentOrchestrator:
             },
         }
 
+    def _prefetch_historical_with_meta(
+        self,
+        pairs: List[tuple[str, str]],
+        interval: str = "5m",
+        period: str = "5d",
+    ) -> Dict[tuple[str, str], Dict[str, Any]]:
+        """Prefetch multi-symbol OHLCV boundedly in parallel so validation jobs finish well inside worker timeouts."""
+        unique = list(dict.fromkeys((str(ex or "NSE").upper(), str(sym or "").upper()) for ex, sym in pairs if sym))
+        out: Dict[tuple[str, str], Dict[str, Any]] = {}
+        if len(unique) <= 2:
+            return out
+
+        def _fetch(ex_sym: tuple[str, str]):
+            ex_n, s_n = ex_sym
+            return ex_sym, self.market_adapter.get_historical_data_with_meta(
+                s_n, interval=interval, period=period, exchange=ex_n,
+            )
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(unique))) as pool:
+            futs = [pool.submit(_fetch, item) for item in unique]
+            for fut in futs:
+                try:
+                    k, res = fut.result(timeout=20.0)
+                    out[k] = res
+                except Exception:
+                    pass
+        return out
+
     def run_live_validation_cycle(
         self,
         symbols: Optional[List[str]] = None,
@@ -3254,6 +3282,13 @@ class MultiAgentOrchestrator:
         transitions = 0
         checked_all: List[str] = []
 
+        all_targets = [
+            (ex_name, sym)
+            for ex_name, target_syms in exchange_targets.items()
+            for sym in target_syms
+        ]
+        prefetched_meta = self._prefetch_historical_with_meta(all_targets, interval=timeframe, period="5d")
+
         for ex_name, target_syms in exchange_targets.items():
             cal = self.market_calendar.evaluate_exchange(ex_name)
             cal_open = bool(cal.get("is_open"))
@@ -3268,7 +3303,7 @@ class MultiAgentOrchestrator:
 
             for sym in target_syms:
                 checked_all.append(f"{ex_name}:{sym}")
-                df_res = self.market_adapter.get_historical_data_with_meta(
+                df_res = prefetched_meta.get((ex_name, sym)) or self.market_adapter.get_historical_data_with_meta(
                     sym, interval=timeframe, period="5d", exchange=ex_name,
                 )
                 chart_df = df_res.get("df")
@@ -3381,8 +3416,14 @@ class MultiAgentOrchestrator:
         }
         sh_closed = 0
         pp_transitions = 0
-        for sym, ex in sorted(pairs):
-            df_res = self.market_adapter.get_historical_data_with_meta(
+        sorted_pairs = sorted(pairs)
+        prefetched_mon = self._prefetch_historical_with_meta(
+            [(ex, sym) for sym, ex in sorted_pairs],
+            interval=timeframe,
+            period="5d",
+        )
+        for sym, ex in sorted_pairs:
+            df_res = prefetched_mon.get((str(ex or "NSE").upper(), str(sym or "").upper())) or self.market_adapter.get_historical_data_with_meta(
                 sym, interval=timeframe, period="5d", exchange=ex,
             )
             chart_df = df_res.get("df")

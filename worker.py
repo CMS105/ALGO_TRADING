@@ -10,11 +10,12 @@ from __future__ import annotations
 import os
 import signal
 import sys
+import threading
 import time
 from loguru import logger
 
 from config import settings
-from core.jobs import JobQueueService, execute_queued_job
+from core.jobs import JobQueueService, execute_queued_job, start_heartbeat_keeper
 from core.storage import AssistantStorage
 from engine.orchestrator import MultiAgentOrchestrator
 
@@ -28,6 +29,9 @@ class CloudWorkerRunner:
         self.running = True
         self._last_hb_ts = 0.0
         self._was_degraded = False
+        self._active_started_ep = 0.0
+        self._active_timeout_sec = 0
+        self._active_job_type = ""
 
     def _emit_heartbeat(self, status: str = "OPERATIONAL", last_error: str = ""):
         from core.system_metrics import get_cloud_resource_metrics
@@ -52,6 +56,9 @@ class CloudWorkerRunner:
             if not job:
                 break
             job_id = job["job_id"]
+            self._active_job_type = str(job.get("job_type") or "")
+            self._active_started_ep = time.time()
+            self._active_timeout_sec = int(job.get("timeout_seconds") or settings.worker.STUCK_JOB_TIMEOUT_SECONDS)
             try:
                 summary = execute_queued_job(job, self.orchestrator)
                 self.queue.complete_job(job_id, summary=summary)
@@ -64,6 +71,8 @@ class CloudWorkerRunner:
                         title="DHANVIX Worker Recovery",
                         category="RECOVERY",
                     )
+                if (time.time() - self._last_hb_ts) >= settings.worker.HEARTBEAT_INTERVAL_SECONDS:
+                    self._emit_heartbeat("OPERATIONAL")
             except Exception as exc:
                 err_msg = str(exc)
                 logger.warning(f"Worker job {job_id} ({job['job_type']}) failed: {err_msg}")
@@ -79,12 +88,34 @@ class CloudWorkerRunner:
                         category="WORKER_FAILURE",
                         dedup_key=f"deadletter_{job['job_type']}",
                     )
+            finally:
+                self._active_started_ep = 0.0
+                self._active_timeout_sec = 0
+                self._active_job_type = ""
         return processed
 
     def run_forever(self, start_telegram_listener: bool = True):
         if start_telegram_listener:
             self.orchestrator.alerts.start_telegram_bot(self.orchestrator._handle_telegram_query)
 
+        hb_stop = threading.Event()
+        start_heartbeat_keeper(
+            self.storage.db_path,
+            "worker",
+            self.worker_id,
+            lambda: {
+                "status": "DEGRADED" if self._was_degraded else "OPERATIONAL",
+                "active_started_ep": self._active_started_ep,
+                "active_timeout_sec": self._active_timeout_sec,
+                "active_job_type": self._active_job_type,
+                "meta": {
+                    "db_backend": self.storage.backend_name,
+                    "active_job_type": self._active_job_type or None,
+                },
+            },
+            hb_stop,
+            interval_sec=settings.worker.HEARTBEAT_INTERVAL_SECONDS,
+        )
         logger.info(f"DHANVIX Worker started (id={self.worker_id}, backend={self.storage.backend_name}).")
         try:
             while self.running:
@@ -106,6 +137,7 @@ class CloudWorkerRunner:
                             pass
                     time.sleep(1.0)
         finally:
+            hb_stop.set()
             self.orchestrator.alerts.stop_telegram_bot()
             logger.info("DHANVIX Worker stopped cleanly.")
 

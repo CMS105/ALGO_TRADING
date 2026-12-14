@@ -49,17 +49,26 @@ def _translate_sql_to_postgres(sql: str) -> str:
     if re.search(r"INSERT\s+OR\s+IGNORE\s+INTO", out, flags=re.IGNORECASE):
         out = re.sub(r"INSERT\s+OR\s+IGNORE\s+INTO", "INSERT INTO", out, flags=re.IGNORECASE)
         out = out.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
-    # Replace positional ? placeholders cleanly outside single-quoted literals
+    # Replace unquoted positional ? placeholders and SQLite REAL (float32 in PG) with DOUBLE PRECISION
     parts: List[str] = []
+    buf: List[str] = []
     in_sq = False
     for ch in out:
         if ch == "'":
+            seg = "".join(buf)
+            buf.clear()
+            if in_sq:
+                parts.append(seg)
+            else:
+                seg = re.sub(r"\bREAL\b", "DOUBLE PRECISION", seg).replace("?", "%s")
+                parts.append(seg)
             in_sq = not in_sq
             parts.append(ch)
-        elif ch == "?" and not in_sq:
-            parts.append("%s")
         else:
-            parts.append(ch)
+            buf.append(ch)
+    if buf:
+        seg = "".join(buf)
+        parts.append(seg if in_sq else re.sub(r"\bREAL\b", "DOUBLE PRECISION", seg).replace("?", "%s"))
     return "".join(parts)
 
 
