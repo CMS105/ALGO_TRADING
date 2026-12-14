@@ -349,6 +349,8 @@ class MarketSchedulePlanner:
         bucket_2m = minute_of_day // 2
         bucket_5m = minute_of_day // 5
         bucket_15m = minute_of_day // 15
+        val_interval = max(1, min(15, int(getattr(settings.trading, "LIVE_VALIDATION_INTERVAL_MINUTES", 5) or 5)))
+        bucket_val = minute_of_day // val_interval
 
         # Fail closed on market jobs if exchange calendar could not be verified
         if not cal_verified or not is_trading_day:
@@ -419,8 +421,8 @@ class MarketSchedulePlanner:
             })
             due.append({
                 "job_type": JobType.LIVE_VALIDATION,
-                "idempotency_key": f"liveval_{date_str}_{bucket_5m}",
-                "payload": {"bucket": bucket_5m},
+                "idempotency_key": f"liveval_{date_str}_{val_interval}m_{bucket_val}",
+                "payload": {"bucket": bucket_val, "interval_minutes": val_interval},
             })
             due.append({
                 "job_type": JobType.NEWS_REFRESH,

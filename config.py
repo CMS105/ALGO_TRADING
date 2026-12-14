@@ -122,6 +122,10 @@ class TradingConfig:
     MIN_STOP_PCT: float = float(os.getenv("MIN_STOP_PCT", "0.5"))
     DAILY_LOSS_CAP_PCT: float = float(os.getenv("DAILY_LOSS_CAP_PCT", "2.5"))
     MAX_TRADES_PER_DAY: int = int(os.getenv("MAX_TRADES_PER_DAY", "3"))
+    PAPER_COOLDOWN_LOSSES_LIMIT: int = int(os.getenv("PAPER_COOLDOWN_LOSSES_LIMIT", os.getenv("COOLDOWN_LOSSES_LIMIT", "3")))
+    PAPER_MAX_PENDING_BARS: int = int(os.getenv("PAPER_MAX_PENDING_BARS", "3"))
+    LIVE_VALIDATION_INTERVAL_MINUTES: int = int(os.getenv("LIVE_VALIDATION_INTERVAL_MINUTES", "5"))
+    PAPER_MULTI_TIMEFRAME: bool = os.getenv("PAPER_MULTI_TIMEFRAME", "false").strip().lower() in ("1", "true", "yes")
     MIN_PLANNER_RR: float = 2.0
     MAX_CHASE_ATR: float = 2.5
     MAX_COST_PCT_OF_PROFIT: float = 10.0

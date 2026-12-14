@@ -493,9 +493,9 @@ class RLShadowEngine:
             risk_vetoes.append("Daily loss cap locked")
         if trades_today >= settings.trading.MAX_TRADES_PER_DAY:
             risk_vetoes.append("Max trades/day reached")
-        if consecutive_losses >= 3:
+        if consecutive_losses >= settings.trading.PAPER_COOLDOWN_LOSSES_LIMIT:
             risk_vetoes.append(f"Cooling-off lock active ({consecutive_losses} consecutive losses)")
-        if open_positions >= 3:
+        if open_positions >= settings.trading.MAX_CONCURRENT_POSITIONS:
             risk_vetoes.append("Max simultaneous open positions reached")
         if enforce_time_rules:
             if is_market_open is False:

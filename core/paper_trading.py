@@ -95,6 +95,8 @@ class PaperTradingEngine:
             max_position_pct=settings.trading.MAX_POSITION_PCT,
             min_order_qty=settings.trading.MIN_ORDER_QTY,
             min_notional_inr=settings.trading.MIN_NOTIONAL_INR,
+            cooldown_losses_limit=settings.trading.PAPER_COOLDOWN_LOSSES_LIMIT,
+            max_pending_bars=settings.trading.PAPER_MAX_PENDING_BARS,
         )
         self.base_cost_config = (cost_config or IndiaEquityCostConfig()).normalized()
         self.reward_config = reward_config or RewardConfig()
@@ -136,6 +138,15 @@ class PaperTradingEngine:
             )
         elif cur_date < last_d:
             acct = self.storage.update_paper_account(self.account_id, {"last_reset_date": cur_date})
+        else:
+            patch: Dict[str, Any] = {}
+            if int(acct.get("cooldown_active") or 0) == 1 and int(acct.get("consecutive_losses") or 0) < self.risk_config.cooldown_losses_limit:
+                patch["cooldown_active"] = 0
+            cap_inr = -(float(acct.get("equity_inr") or self.risk_config.initial_capital_inr) * (self.risk_config.daily_loss_cap_pct / 100.0))
+            if int(acct.get("daily_loss_locked") or 0) == 1 and float(acct.get("daily_realized_pnl_inr") or 0.0) > cap_inr:
+                patch["daily_loss_locked"] = 0
+            if patch:
+                acct = self.storage.update_paper_account(self.account_id, patch)
         return acct
 
     def get_account_summary(self, now_dt: Optional[datetime.datetime] = None) -> Dict[str, Any]:
@@ -160,7 +171,7 @@ class PaperTradingEngine:
 
     def _active_exposure_inr(self) -> Tuple[int, float]:
         active = self.storage.get_paper_positions(
-            limit=50, statuses=ACTIVE_PAPER_STATUSES, account_id=self.account_id,
+            limit=200, statuses=ACTIVE_PAPER_STATUSES, account_id=self.account_id,
         )
         exp = 0.0
         for p in active:
