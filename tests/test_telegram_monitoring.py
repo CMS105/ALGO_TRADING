@@ -266,4 +266,10 @@ def test_telegram_5s_live_good_bad_position_pulse_for_long_and_short(tmp_path, m
     assert "resumed" in orch._handle_telegram_query("Resume pulse").lower()
     assert len(orch.send_user_position_5s_pulse(now_ist=now_open + datetime.timedelta(seconds=20))) == 1
 
+    # 5. Stale previous-day positions never trigger 5s flood today
+    with st.lock:
+        st.conn.execute("UPDATE user_positions SET opened_ist = '2026-12-08 10:00:00 IST'")
+        st.conn.commit()
+    assert orch.send_user_position_5s_pulse(now_ist=now_open + datetime.timedelta(seconds=25)) == []
+
     st.conn.close()

@@ -2252,6 +2252,7 @@ class MultiAgentOrchestrator:
         self,
         now_ist: Optional[datetime.datetime] = None,
         allow_closed_market: bool = False,
+        today_only: bool = True,
     ) -> List[str]:
         """Send live 5-second GOOD/BAD position verdict to Telegram for active user-reported trades."""
         enabled_str = str(self.storage.get_setting("telegram_pos_pulse_enabled", "true") or "true").strip().lower()
@@ -2260,6 +2261,9 @@ class MultiAgentOrchestrator:
         if time.time() < float(getattr(self, "_pos_pulse_cooldown_until", 0.0)):
             return []
         positions = self.storage.get_active_user_positions()
+        if today_only:
+            today_ist = datetime.datetime.now(IST).strftime("%Y-%m-%d")
+            positions = [p for p in positions if str(p.get("opened_ist") or "").startswith(today_ist)]
         if not positions:
             return []
 
