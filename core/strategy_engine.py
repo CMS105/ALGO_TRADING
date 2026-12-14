@@ -398,9 +398,9 @@ def evaluate_strategy_setup(
     orb_trend_filter: bool = True,
     leverage_x: float = 1.0,
     consecutive_losses: int = 0,
-    cooldown_losses_limit: int = 3,
+    cooldown_losses_limit: Optional[int] = None,
     open_positions: int = 0,
-    max_simultaneous_positions: int = 3,
+    max_simultaneous_positions: Optional[int] = None,
     check_conflicts: bool = True,
     precomputed_indicators: Optional[Dict[str, Any]] = None,
     precomputed_quality: Optional[Any] = None,
@@ -641,11 +641,13 @@ def evaluate_strategy_setup(
     exit_var = str(cand.get("exit_variant") or ExitVariant.VARIANT_A_SINGLE_TARGET.value)
 
     # Risk validation checks (invalid stop-loss, R:R, daily risk cooldown/simultaneous, position sizing, costs, conflicts)
+    eff_cooldown_limit = int(cooldown_losses_limit if cooldown_losses_limit is not None else getattr(settings.trading, "PAPER_COOLDOWN_LOSSES_LIMIT", 3))
+    eff_max_open = int(max_simultaneous_positions if max_simultaneous_positions is not None else getattr(settings.trading, "MAX_CONCURRENT_POSITIONS", 3))
     risk_vetoes: List[str] = []
-    if consecutive_losses >= cooldown_losses_limit:
-        risk_vetoes.append(f"COOLING_OFF_ACTIVE: {consecutive_losses} consecutive losses reached limit {cooldown_losses_limit}.")
-    if open_positions >= max_simultaneous_positions:
-        risk_vetoes.append(f"MAX_SIMULTANEOUS_EXPOSURE: {open_positions}/{max_simultaneous_positions} positions open.")
+    if consecutive_losses >= eff_cooldown_limit:
+        risk_vetoes.append(f"COOLING_OFF_ACTIVE: {consecutive_losses} consecutive losses reached limit {eff_cooldown_limit}.")
+    if open_positions >= eff_max_open:
+        risk_vetoes.append(f"MAX_SIMULTANEOUS_EXPOSURE: {open_positions}/{eff_max_open} positions open.")
     if float(leverage_x) > 1.0 + 1e-6:
         risk_vetoes.append(f"LEVERAGE_REJECTED: Requested {float(leverage_x):.2f}x exceeds strict 1.0x unleveraged cash limit.")
     if sl <= 0 or entry <= 0:
@@ -873,7 +875,9 @@ def generate_candidate_setups(
     order_book: Optional[Dict[str, Any]] = None,
     orb_trend_filter: bool = True,
     consecutive_losses: int = 0,
+    cooldown_losses_limit: Optional[int] = None,
     open_positions: int = 0,
+    max_simultaneous_positions: Optional[int] = None,
     precomputed_indicators: Optional[Dict[str, Any]] = None,
     include_evaluations_dict: bool = True,
 ) -> Dict[str, Any]:
@@ -936,7 +940,9 @@ def generate_candidate_setups(
                 order_book=order_book,
                 orb_trend_filter=orb_trend_filter,
                 consecutive_losses=consecutive_losses,
+                cooldown_losses_limit=cooldown_losses_limit,
                 open_positions=open_positions,
+                max_simultaneous_positions=max_simultaneous_positions,
                 check_conflicts=False,
                 precomputed_indicators=pre_ind,
                 precomputed_quality=pre_quality,

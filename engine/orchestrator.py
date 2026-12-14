@@ -3233,51 +3233,79 @@ class MultiAgentOrchestrator:
                 )
                 chart_df = df_res.get("df")
                 prov = df_res.get("provider", "yfinance")
-                p_acct = self.paper_engine.get_account_summary()
-                out = self.shadow_validator.evaluate_and_record_signal(
-                    df=chart_df,
-                    symbol=sym,
-                    exchange=ex_name,
-                    timeframe=timeframe,
-                    provider=prov,
-                    is_market_open=cal_open,
-                    news_items=self.storage.get_recent_news(limit=25),
-                    index_df=idx_df,
-                    capital_inr=p_acct["equity_inr"],
-                    daily_pnl_inr=p_acct["daily_realized_pnl_inr"],
-                    trades_today=p_acct["trades_today"],
-                    consecutive_losses=p_acct["consecutive_losses"],
-                    enforce_time_rules=enforce_time_rules,
-                )
-                if out.get("signal_id") and not out.get("duplicate_skipped"):
-                    signals_recorded += 1
-                    if out.get("decision") in ("LONG", "SHORT"):
-                        sel = out["selected_setup"]
-                        p_sub = self.paper_engine.submit_simulated_entry(
-                            {**sel, "source_agent": "shadow_validation", "signal_source": "SHADOW"},
-                            signal_id=out["signal_id"],
-                            rl_model_version=out.get("rl_model_version", "NONE_UNAPPROVED"),
-                            observation_dict=(sel.get("rl_observation") or None),
-                            is_market_open=cal_open,
-                            enforce_time_rules=enforce_time_rules,
+                now_cycle_dt = datetime.datetime.now(IST)
+                p_acct = self.paper_engine.get_account_summary(now_dt=now_cycle_dt)
+                active_cnt, _ = self.paper_engine._active_exposure_inr()
+
+                eval_pairs: List[tuple[str, Optional[pd.DataFrame]]] = [(timeframe, chart_df)]
+                if (
+                    bool(getattr(settings.trading, "PAPER_MULTI_TIMEFRAME", False))
+                    and timeframe == "5m"
+                    and symbols is None
+                    and chart_df is not None
+                    and len(chart_df) >= 90
+                ):
+                    try:
+                        df_15m = (
+                            chart_df.resample("15min", label="left", closed="left")
+                            .agg({"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"})
+                            .dropna(subset=["Open", "High", "Low", "Close"])
                         )
-                        if p_sub.get("accepted"):
-                            paper_submitted += 1
-                            self.alerts.broadcast(
-                                format_finalized_trade_alert({
-                                    **sel,
-                                    "symbol": sym,
-                                    "exchange": ex_name,
-                                    "direction": out["decision"],
-                                    "strategy_id": out.get("strategy_id"),
-                                    "explanation": out.get("explanation"),
-                                }),
-                                symbol=sym,
-                                channels=["TELEGRAM"],
-                                title=f"DHANVIX Signal {ex_name}:{sym}",
-                                category="FINALIZED_SIGNAL",
-                                dedup_key=f"tg_val_{ex_name}_{sym}_{out['signal_id']}",
+                        if len(df_15m) >= 30:
+                            eval_pairs.append(("15m", df_15m))
+                    except Exception:
+                        pass
+
+                for eval_tf, eval_df in eval_pairs:
+                    out = self.shadow_validator.evaluate_and_record_signal(
+                        df=eval_df,
+                        symbol=sym,
+                        exchange=ex_name,
+                        timeframe=eval_tf,
+                        provider=prov,
+                        now_dt=now_cycle_dt,
+                        is_market_open=cal_open,
+                        news_items=self.storage.get_recent_news(limit=25),
+                        index_df=idx_df,
+                        capital_inr=p_acct["equity_inr"],
+                        daily_pnl_inr=p_acct["daily_realized_pnl_inr"],
+                        trades_today=p_acct["trades_today"],
+                        consecutive_losses=p_acct["consecutive_losses"],
+                        open_positions=active_cnt,
+                        enforce_time_rules=enforce_time_rules,
+                    )
+                    if out.get("signal_id") and not out.get("duplicate_skipped"):
+                        signals_recorded += 1
+                        if out.get("decision") in ("LONG", "SHORT"):
+                            sel = out["selected_setup"]
+                            p_sub = self.paper_engine.submit_simulated_entry(
+                                {**sel, "source_agent": "shadow_validation", "signal_source": "SHADOW"},
+                                signal_id=out["signal_id"],
+                                rl_model_version=out.get("rl_model_version", "NONE_UNAPPROVED"),
+                                observation_dict=(sel.get("rl_observation") or None),
+                                now_dt=now_cycle_dt,
+                                is_market_open=cal_open,
+                                enforce_time_rules=enforce_time_rules,
                             )
+                            if p_sub.get("accepted"):
+                                paper_submitted += 1
+                                active_cnt += 1
+                                self.alerts.broadcast(
+                                    format_finalized_trade_alert({
+                                        **sel,
+                                        "symbol": sym,
+                                        "exchange": ex_name,
+                                        "direction": out["decision"],
+                                        "strategy_id": out.get("strategy_id"),
+                                        "explanation": out.get("explanation"),
+                                    }),
+                                    symbol=sym,
+                                    channels=["TELEGRAM"],
+                                    title=f"DHANVIX Signal {ex_name}:{sym}",
+                                    category="FINALIZED_SIGNAL",
+                                    dedup_key=f"tg_val_{ex_name}_{sym}_{out['signal_id']}",
+                                )
+                            break
                 if chart_df is not None and not chart_df.empty:
                     step = self.paper_engine.process_market_bars(sym, chart_df, exchange=ex_name)
                     transitions += len(step.get("transitions") or [])
@@ -3302,9 +3330,9 @@ class MultiAgentOrchestrator:
 
     def monitor_validation_positions(self, timeframe: str = "5m") -> Dict[str, Any]:
         """Reconcile all pending shadow signals & active paper positions without touching user_positions."""
-        pending_sh = self.storage.get_shadow_signals(limit=50, evaluation_status="PENDING")
+        pending_sh = self.storage.get_shadow_signals(limit=200, evaluation_status="PENDING")
         active_pp = self.storage.get_paper_positions(
-            limit=50, statuses=["PENDING", "OPEN", "PARTIALLY_CLOSED"],
+            limit=200, statuses=["PENDING", "OPEN", "PARTIALLY_CLOSED"],
         )
         pairs = {
             (r["symbol"], r.get("exchange", "NSE"))
