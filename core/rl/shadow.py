@@ -299,7 +299,7 @@ class RLShadowEngine:
                     if status in ("DEAD_LETTER", "FAILED"):
                         fallback["explanation"] = f"RL inference worker job failed: {job.get('last_error') or status}. Safe NO_TRADE fallback applied."
                         return fallback
-                time.sleep(0.25)
+                time.sleep(0.05)
             fallback["inference_job_id"] = job_id
             fallback["explanation"] = (
                 "Dedicated RL worker did not respond before the inference deadline; neural inference safely defaults to NO_TRADE. "

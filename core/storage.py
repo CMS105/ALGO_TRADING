@@ -42,6 +42,8 @@ class AssistantStorage:
                     pass
             try:
                 self._exec_schema_ddl(cur)
+                if self.is_postgres:
+                    self._upgrade_pg_real_columns(cur)
             finally:
                 if self.is_postgres:
                     try:
@@ -50,6 +52,33 @@ class AssistantStorage:
                     except Exception:
                         pass
         self.migrate_recalculate_r_multiple()
+
+    def _upgrade_pg_real_columns(self, cur) -> None:
+        """Upgrade legacy PostgreSQL float4 (REAL) epoch columns to float8 DOUBLE PRECISION."""
+        try:
+            rows = cur.execute(
+                """
+                SELECT table_name, column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND data_type = 'real'
+                  AND column_name LIKE '%_epoch'
+                """
+            ).fetchall()
+        except Exception:
+            return
+        for row in rows or []:
+            tbl = str(row["table_name"] if isinstance(row, dict) else row[0] or "")
+            col = str(row["column_name"] if isinstance(row, dict) else row[1] or "")
+            if not (tbl.isidentifier() and col.isidentifier()):
+                continue
+            try:
+                cur.execute(f'ALTER TABLE "{tbl}" ALTER COLUMN "{col}" TYPE DOUBLE PRECISION')
+            except Exception:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
 
     def _exec_schema_ddl(self, cur):
         if True:

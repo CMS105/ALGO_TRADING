@@ -524,3 +524,51 @@ def test_16_stale_data_and_no_automatic_broker_execution(tmp_path):
         from core.jobs import execute_queued_job
         execute_queued_job(claimed, stale_orch)
     st.conn.close()
+
+
+def test_postgres_real_epoch_translation_and_worker_heartbeat_keeper(tmp_path, monkeypatch):
+    # 1. PostgreSQL DDL must use float8 DOUBLE PRECISION instead of float4 REAL (which rounds epochs to 128s)
+    pg_ddl = _translate_sql_to_postgres(
+        "CREATE TABLE IF NOT EXISTS t (last_heartbeat_epoch REAL NOT NULL, tag TEXT DEFAULT 'REAL')"
+    )
+    assert "last_heartbeat_epoch DOUBLE PRECISION NOT NULL" in pg_ddl
+    assert "DEFAULT 'REAL'" in pg_ddl
+
+    # 2. Scheduler tick deduplicates excess periodic PENDING backlog without dropping single active job
+    db_file = str(tmp_path / "hb_dedup.db")
+    st = AssistantStorage(db_file)
+    q = JobQueueService(st)
+    for i in range(4):
+        q.enqueue_job(JobType.POSITION_MONITOR, idempotency_key=f"pos_old_{i}")
+    planner = MarketSchedulePlanner(st)
+    t_live = datetime.datetime(2026, 12, 14, 10, 15, tzinfo=IST)
+    planner.tick(now_dt=t_live, scheduler_id="sched-dedup")
+    with st.lock:
+        pend_pos = st.conn.execute(
+            "SELECT COUNT(*) AS c FROM background_jobs WHERE status = 'PENDING' AND job_type = ?",
+            (JobType.POSITION_MONITOR,),
+        ).fetchone()["c"]
+    assert pend_pos == 1
+
+    # 3. Daemon heartbeat keeper updates heartbeat on healthy work and pauses past timeout_seconds
+    import threading
+    from core.jobs import start_heartbeat_keeper
+
+    stop_evt = threading.Event()
+    state = {"status": "OPERATIONAL", "active_started_ep": time.time(), "active_timeout_sec": 30, "active_job_type": "LIVE_VALIDATION"}
+    th = start_heartbeat_keeper(db_file, "worker", "w-hb-test", lambda: state, stop_evt, interval_sec=2)
+    assert th is not None
+    time.sleep(2.4)
+    hbs = st.get_heartbeats()
+    assert "worker" in hbs and hbs["worker"]["instance_id"] == "w-hb-test"
+    prev_ist = hbs["worker"]["last_heartbeat_ist"]
+
+    # Exceed active timeout -> keeper must not mask genuine hang
+    state["active_started_ep"] = time.time() - 60.0
+    time.sleep(2.3)
+    hbs2 = st.get_heartbeats()
+    assert hbs2["worker"]["last_heartbeat_ist"] == prev_ist
+
+    stop_evt.set()
+    th.join(timeout=3.0)
+    st.conn.close()

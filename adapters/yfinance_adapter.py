@@ -8,6 +8,7 @@ timestamps accurately, and never silently substitutes stale prices or mixed-time
 import datetime
 import inspect
 import re
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote
@@ -70,6 +71,7 @@ class YFinanceMarketAdapter(MarketDataAdapter):
         self.request_timeout = max(1.0, float(request_timeout))
         self.clock = clock
         self._cache: Dict[str, tuple[float, pd.DataFrame, str]] = {}
+        self._cache_lock = threading.Lock()
         self._screener_cooldown_until: float = 0.0
         self.screener_status: str = "IDLE"
         self.last_provider_error: Optional[str] = None
@@ -213,8 +215,14 @@ class YFinanceMarketAdapter(MarketDataAdapter):
         cache_key = f"{yf_sym}:{interval}:{period}"
         ttl = 45.0 if interval in ("1m", "3m", "5m", "15m") else 300.0
 
-        if cache_key in self._cache:
-            ts, cached_df, cached_provider = self._cache[cache_key]
+        cache_lock = getattr(self, "_cache_lock", None)
+        if cache_lock is not None:
+            with cache_lock:
+                cached_entry = self._cache.get(cache_key)
+        else:
+            cached_entry = self._cache.get(cache_key)
+        if cached_entry is not None:
+            ts, cached_df, cached_provider = cached_entry
             if (now_ts - ts) < ttl and not cached_df.empty:
                 q = assess_dataframe_quality(
                     cached_df,
@@ -265,7 +273,11 @@ class YFinanceMarketAdapter(MarketDataAdapter):
                     err_msg = None
 
         if not norm.empty:
-            self._cache[cache_key] = (now_ts, norm, provider_used)
+            if cache_lock is not None:
+                with cache_lock:
+                    self._cache[cache_key] = (now_ts, norm, provider_used)
+            else:
+                self._cache[cache_key] = (now_ts, norm, provider_used)
             self.last_provider_error = None
             self.last_provider_name = provider_used
             if self.storage and interval in ("5m", "15m") and ex in ("NSE", "BSE"):

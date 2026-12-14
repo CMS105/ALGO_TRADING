@@ -8,11 +8,13 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import threading
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from config import settings
+from core.db_compat import DBConnectionCompat
 from core.market_calendar import MarketCalendarService, default_market_calendar
 from core.storage import AssistantStorage, IST, now_ist_str
 
@@ -423,6 +425,7 @@ class MarketSchedulePlanner:
                 "job_type": JobType.LIVE_VALIDATION,
                 "idempotency_key": f"liveval_{date_str}_{val_interval}m_{bucket_val}",
                 "payload": {"bucket": bucket_val, "interval_minutes": val_interval},
+                "timeout_seconds": max(300, int(settings.worker.STUCK_JOB_TIMEOUT_SECONDS)),
             })
             due.append({
                 "job_type": JobType.NEWS_REFRESH,
@@ -490,18 +493,72 @@ class MarketSchedulePlanner:
         })
         return due
 
+    _SINGLETON_PERIODIC_JOBS = frozenset({
+        JobType.POSITION_MONITOR,
+        JobType.MARKET_SCAN,
+        JobType.SYMBOL_ANALYSIS,
+        JobType.LIVE_VALIDATION,
+        JobType.NEWS_REFRESH,
+        JobType.FORECAST_DATA_VALIDATION,
+        JobType.FORECAST_GENERATION,
+        JobType.FORECAST_OUTCOME_EVALUATION,
+        JobType.FORECAST_MODEL_MONITORING,
+    })
+
     def tick(self, now_dt: Optional[datetime.datetime] = None, scheduler_id: str = "scheduler-1") -> Dict[str, Any]:
         now = _ist_now(now_dt)
         recovered = self.queue.recover_stuck_jobs(exclude_job_types=("RL_INFERENCE", "RL_TRAINING"))
         due_jobs = self.compute_due_jobs(now_dt=now)
+
+        # Prevent unbounded queue pile-up of periodic polling jobs when the worker is busy
+        pending_periodic: set[str] = set()
+        now_s = now_ist_str()
+        with self.storage.lock:
+            rows = self.storage.conn.execute(
+                """
+                SELECT job_id, job_type
+                FROM background_jobs
+                WHERE status = 'PENDING' AND attempts = 0
+                ORDER BY available_after_epoch DESC, created_ist DESC
+                """
+            ).fetchall()
+            superseded_ids: List[str] = []
+            for r in rows or []:
+                jt = str(r["job_type"] or "").upper()
+                if jt in self._SINGLETON_PERIODIC_JOBS:
+                    if jt in pending_periodic:
+                        superseded_ids.append(str(r["job_id"]))
+                    else:
+                        pending_periodic.add(jt)
+            if superseded_ids:
+                placeholders = ",".join("?" for _ in superseded_ids)
+                self.storage.conn.execute(
+                    f"""
+                    UPDATE background_jobs
+                    SET status = 'COMPLETED',
+                        completed_ist = ?,
+                        result_summary = 'Superseded duplicate periodic tick',
+                        updated_ist = ?
+                    WHERE job_id IN ({placeholders}) AND status = 'PENDING'
+                    """,
+                    (now_s, now_s, *superseded_ids),
+                )
+                self.storage.conn.commit()
+
         enqueued: List[Dict[str, Any]] = []
         for spec in due_jobs:
+            jtype = str(spec["job_type"]).upper()
+            if jtype in self._SINGLETON_PERIODIC_JOBS and jtype in pending_periodic:
+                continue
             res = self.queue.enqueue_job(
                 job_type=spec["job_type"],
                 payload=spec.get("payload"),
                 idempotency_key=spec.get("idempotency_key"),
+                timeout_seconds=spec.get("timeout_seconds"),
             )
             if res.get("enqueued"):
+                if jtype in self._SINGLETON_PERIODIC_JOBS:
+                    pending_periodic.add(jtype)
                 enqueued.append({"job_id": res["job_id"], "job_type": spec["job_type"]})
 
         from core.system_metrics import get_cloud_resource_metrics
@@ -794,3 +851,82 @@ def build_system_health(
         "market_data": market_data_health,
         "channels": channels,
     }
+
+
+def start_heartbeat_keeper(
+    db_target: str,
+    service_name: str,
+    instance_id: str,
+    get_state: Callable[[], Dict[str, Any]],
+    stop_event: threading.Event,
+    interval_sec: int = 15,
+) -> Optional[threading.Thread]:
+    """
+    Maintain periodic worker heartbeats on an isolated DB connection so legitimate
+    multi-step jobs never falsely go STALE, while genuinely hung jobs still expire.
+    """
+    target = str(db_target or "").strip()
+    if not target or target == ":memory:":
+        return None
+    step = max(2, int(interval_sec or 15))
+
+    def _run():
+        from core.system_metrics import get_cloud_resource_metrics
+
+        conn: Optional[DBConnectionCompat] = None
+        try:
+            while not stop_event.wait(step):
+                try:
+                    st = get_state() or {}
+                    active_started = float(st.get("active_started_ep") or 0.0)
+                    active_timeout = int(st.get("active_timeout_sec") or 0)
+                    if active_started > 0 and active_timeout > 0 and (time.time() - active_started) > active_timeout:
+                        # Do not mask genuinely hung jobs past timeout_seconds
+                        continue
+                    if conn is None:
+                        conn = DBConnectionCompat(target)
+                    meta = dict(st.get("meta") or {})
+                    meta.setdefault("resources", get_cloud_resource_metrics())
+                    conn.execute(
+                        """
+                        INSERT INTO service_heartbeats
+                        (service_name, instance_id, status, pid, last_heartbeat_epoch, last_heartbeat_ist, meta_json, last_error)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(service_name) DO UPDATE SET
+                            instance_id = excluded.instance_id,
+                            status = excluded.status,
+                            pid = excluded.pid,
+                            last_heartbeat_epoch = excluded.last_heartbeat_epoch,
+                            last_heartbeat_ist = excluded.last_heartbeat_ist,
+                            meta_json = excluded.meta_json,
+                            last_error = excluded.last_error
+                        """,
+                        (
+                            str(service_name).lower(),
+                            str(instance_id),
+                            str(st.get("status") or "OPERATIONAL").upper(),
+                            int(os.getpid()),
+                            time.time(),
+                            now_ist_str(),
+                            json.dumps(meta),
+                            str(st.get("last_error") or ""),
+                        ),
+                    )
+                    conn.commit()
+                except Exception:
+                    try:
+                        if conn is not None:
+                            conn.close()
+                    except Exception:
+                        pass
+                    conn = None
+        finally:
+            try:
+                if conn is not None:
+                    conn.close()
+            except Exception:
+                pass
+
+    th = threading.Thread(target=_run, name=f"hb-{service_name}", daemon=True)
+    th.start()
+    return th
