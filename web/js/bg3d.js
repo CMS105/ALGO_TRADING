@@ -1,170 +1,141 @@
 /**
- * bg3d.js — Photorealistic 3D Indian Stock Market (Dalal Street NSE / BSE) Environment.
- * Features procedural atmospheric sky dome, Mumbai BSE Phiroze Jeejeebhoy Tower & glass
- * financial skyline with illuminated architectural curtain walls, scrolling 3D curved
- * NSE/BSE ticker arc, reflective floor, 3D lit OHLC candlesticks, volume depth pillars,
- * and brushed metallic-gold TubeGeometry trend ribbons.
- * Uses locally bundled Three.js (/vendor/three.module.min.js).
+ * bg3d.js — Live 3D Photorealistic Mumbai BKC Financial District Backdrop.
+ * Renders the authentic BKC night glass skyscrapers (/assets/bkc-night-bg.jpg)
+ * inside a Three.js 3D depth-parallax shader scene with:
+ *   1. Real architectural 3D depth parallax relief + smooth camera motion.
+ *   2. Individual office window bays across 7 tower facades switching ON and OFF.
+ *   3. Curved atrium LED stock ticker mapped directly onto the building fascia,
+ *      fed by real live market data via updateBg3DLiveMarket().
+ *   4. Subtle atrium glass / wet-asphalt live ticker reflections & skyline beacons.
  */
 
 import * as THREE from "/vendor/three.module.min.js";
 
-function createSkyTexture(isLight) {
-  const c = document.createElement("canvas");
-  c.width = 16;
-  c.height = 512;
-  const ctx = c.getContext("2d");
-  const g = ctx.createLinearGradient(0, 0, 0, c.height);
-  if (isLight) {
-    // Rich Mumbai coastal morning sky -> warm Dalal Street golden horizon -> slate floor glow
-    g.addColorStop(0.0, "#7fa2c9");
-    g.addColorStop(0.32, "#adc5df");
-    g.addColorStop(0.50, "#e6d7c3");
-    g.addColorStop(0.60, "#f2c68a");
-    g.addColorStop(0.75, "#cfd9e6");
-    g.addColorStop(1.0, "#9fb1c7");
-  } else {
-    // Midnight Dalal Street obsidian indigo -> warm bronze/gold city skyline haze
-    g.addColorStop(0.0, "#04060d");
-    g.addColorStop(0.38, "#091020");
-    g.addColorStop(0.54, "#1c1512");
-    g.addColorStop(0.62, "#2f1e0e");
-    g.addColorStop(0.78, "#0b0e17");
-    g.addColorStop(1.0, "#05070c");
+const IMG_W = 1344;
+const IMG_H = 756;
+const TOTAL_BAYS = 149;
+
+const DEFAULT_TICKER_ITEMS = [
+  { sym: "NSE / BSE", pxText: "BKC LIVE FEED", pct: 0, neutral: true },
+  { sym: "DHANVIX", pxText: "SYNCING QUOTES", pct: 0, neutral: true },
+];
+
+let activeItems = DEFAULT_TICKER_ITEMS;
+let activeMarketStatus = "";
+let activeTickerCanvas = null;
+let activeTickerTex = null;
+let activeTickerWidthRatio = 1.0;
+
+function drawLiveTickerCanvas(items, marketStatus) {
+  if (!activeTickerCanvas) {
+    activeTickerCanvas = document.createElement("canvas");
+    activeTickerCanvas.width = 2048;
+    activeTickerCanvas.height = 96;
   }
-  ctx.fillStyle = g;
+  const c = activeTickerCanvas;
+  const ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+
+  // Subtle dark LED module substrate gradient
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, c.height);
+  bgGrad.addColorStop(0, "#070b12");
+  bgGrad.addColorStop(0.5, "#0b111c");
+  bgGrad.addColorStop(1, "#060910");
+  ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, c.width, c.height);
-  const tex = new THREE.CanvasTexture(c);
-  tex.needsUpdate = true;
-  return tex;
-}
 
-function createFacadeTextures(isLight) {
-  const w = 512;
-  const h = 512;
-  const diff = document.createElement("canvas");
-  diff.width = w;
-  diff.height = h;
-  const dctx = diff.getContext("2d");
+  const feed = Array.isArray(items) && items.length ? items : DEFAULT_TICKER_ITEMS;
+  const segments = [];
+  if (marketStatus) {
+    segments.push({ sym: String(marketStatus).toUpperCase(), pxText: "●", pct: 0, neutral: true });
+  }
+  for (let i = 0; i < Math.min(feed.length, 16); i++) {
+    segments.push(feed[i]);
+  }
 
-  const emis = document.createElement("canvas");
-  emis.width = w;
-  emis.height = h;
-  const ectx = emis.getContext("2d");
+  ctx.textBaseline = "middle";
+  const cy = c.height * 0.52;
 
-  dctx.fillStyle = isLight ? "#4b627d" : "#0b111e";
-  dctx.fillRect(0, 0, w, h);
-  ectx.fillStyle = "#000000";
-  ectx.fillRect(0, 0, w, h);
-
-  const cols = 10;
-  const rows = 20;
-  const cw = w / cols;
-  const rh = h / rows;
-
-  let seed = 42;
-  const rnd = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
+  // Measure one complete cycle so we tile cleanly for seamless wrap-around scrolling
+  const measurePass = () => {
+    let w = 0;
+    for (const it of segments) {
+      ctx.font = "800 34px 'JetBrains Mono', 'Segoe UI', sans-serif";
+      w += ctx.measureText(String(it.sym || "")).width + 14;
+      if (it.pxText) {
+        ctx.font = "600 30px 'JetBrains Mono', 'Segoe UI', sans-serif";
+        w += ctx.measureText(String(it.pxText)).width + 12;
+      }
+      if (!it.neutral) {
+        const up = Number(it.pct || 0) >= 0;
+        const pctTxt = `${up ? "▲" : "▼"} ${up ? "+" : ""}${Number(it.pct || 0).toFixed(2)}%`;
+        ctx.font = "700 28px 'JetBrains Mono', 'Segoe UI', sans-serif";
+        w += ctx.measureText(pctTxt).width + 18;
+      }
+      w += 42; // separator diamond gap
+    }
+    return Math.max(420, w);
   };
 
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const x = c * cw + 4;
-      const y = r * rh + 4;
-      const bw = cw - 8;
-      const bh = rh - 7;
-      const p = rnd();
-      if (isLight) {
-        const g = dctx.createLinearGradient(x, y, x, y + bh);
-        g.addColorStop(0, p > 0.65 ? "#dce9f7" : "#7b97b8");
-        g.addColorStop(1, p > 0.65 ? "#9cb8d6" : "#4b6685");
-        dctx.fillStyle = g;
-        dctx.fillRect(x, y, bw, bh);
-        if (p > 0.72) {
-          ectx.fillStyle = p > 0.88 ? "rgba(255, 224, 150, 0.55)" : "rgba(210, 232, 255, 0.35)";
-          ectx.fillRect(x, y, bw, bh);
-        }
-      } else {
-        dctx.fillStyle = p > 0.55 ? "#1b273b" : "#111827";
-        dctx.fillRect(x, y, bw, bh);
-        if (p > 0.58) {
-          ectx.fillStyle = p > 0.86 ? "#fbbf24" : p > 0.72 ? "#fde68a" : "#38bdf8";
-          ectx.globalAlpha = p > 0.86 ? 0.82 : 0.42;
-          ectx.fillRect(x, y, bw, bh);
-          ectx.globalAlpha = 1.0;
-        }
+  const cycleW = measurePass();
+  const reps = Math.max(1, Math.ceil(c.width / cycleW) + 1);
+  // Compute scale factor so exact integer cycles fill 2048px seamlessly with zero seam jump
+  const targetCycles = Math.max(1, Math.round(c.width / cycleW));
+  const scaleX = c.width / (targetCycles * cycleW);
+  activeTickerWidthRatio = 1.0;
+
+  ctx.save();
+  ctx.scale(scaleX, 1);
+  let x = 20;
+  for (let r = 0; r < targetCycles + 1; r++) {
+    if (x * scaleX > c.width + 64) break;
+    for (const it of segments) {
+      const sym = String(it.sym || "").toUpperCase();
+      ctx.font = "800 34px 'JetBrains Mono', 'Segoe UI', sans-serif";
+      ctx.fillStyle = it.neutral ? "#fbbf24" : "#f8fafc";
+      ctx.fillText(sym, x, cy);
+      x += ctx.measureText(sym).width + 14;
+
+      if (it.pxText) {
+        ctx.font = "600 30px 'JetBrains Mono', 'Segoe UI', sans-serif";
+        ctx.fillStyle = it.neutral ? "#e2e8f0" : "#cbd5e1";
+        ctx.fillText(String(it.pxText), x, cy);
+        x += ctx.measureText(String(it.pxText)).width + 12;
       }
+
+      if (!it.neutral) {
+        const pctNum = Number(it.pct || 0);
+        const up = pctNum >= 0;
+        const pctTxt = `${up ? "▲" : "▼"} ${up ? "+" : ""}${pctNum.toFixed(2)}%`;
+        ctx.font = "700 28px 'JetBrains Mono', 'Segoe UI', sans-serif";
+        ctx.fillStyle = up ? "#34f59a" : "#ff5a5f";
+        ctx.fillText(pctTxt, x, cy);
+        x += ctx.measureText(pctTxt).width + 18;
+      }
+
+      ctx.font = "700 22px 'Segoe UI', sans-serif";
+      ctx.fillStyle = "rgba(245, 184, 65, 0.72)";
+      ctx.fillText("◆", x, cy);
+      x += 42;
     }
   }
+  ctx.restore();
 
-  // Crisp steel floor bands
-  dctx.fillStyle = isLight ? "#334155" : "#070a12";
-  for (let r = 0; r <= rows; r++) {
-    dctx.fillRect(0, r * rh - 1.5, w, 3);
+  if (activeTickerTex) {
+    activeTickerTex.needsUpdate = true;
   }
-
-  const diffTex = new THREE.CanvasTexture(diff);
-  diffTex.wrapS = THREE.RepeatWrapping;
-  diffTex.wrapT = THREE.RepeatWrapping;
-  const emisTex = new THREE.CanvasTexture(emis);
-  emisTex.wrapS = THREE.RepeatWrapping;
-  emisTex.wrapT = THREE.RepeatWrapping;
-  return { diffTex, emisTex };
 }
 
-function createIndianTickerTexture(isLight) {
-  const c = document.createElement("canvas");
-  c.width = 2048;
-  c.height = 128;
-  const ctx = c.getContext("2d");
-
-  ctx.fillStyle = isLight ? "rgba(18, 25, 38, 0.86)" : "rgba(8, 11, 20, 0.88)";
-  ctx.fillRect(0, 0, c.width, c.height);
-
-  // Top & bottom brushed gold hairline
-  ctx.fillStyle = "#d99b26";
-  ctx.fillRect(0, 0, c.width, 4);
-  ctx.fillRect(0, c.height - 4, c.width, 4);
-
-  const items = [
-    { sym: "NIFTY 50", tag: "▲ NSE BENCHMARK", up: true },
-    { sym: "SENSEX", tag: "▲ BSE 30 INDEX", up: true },
-    { sym: "BANKNIFTY", tag: "▲ FINANCIALS", up: true },
-    { sym: "RELIANCE ₹", tag: "▲ ENERGY · TELECOM", up: true },
-    { sym: "TCS ₹", tag: "▲ IT SERVICES", up: true },
-    { sym: "HDFCBANK ₹", tag: "● BANKING CORE", up: true },
-    { sym: "ICICIBANK ₹", tag: "▲ PRIVATE BANK", up: true },
-    { sym: "INFY ₹", tag: "▼ TECH ADR", up: false },
-    { sym: "SBIN ₹", tag: "▲ PSU BANKING", up: true },
-    { sym: "TATAMOTORS ₹", tag: "▲ AUTO EV", up: true },
-  ];
-
-  ctx.font = "700 32px 'JetBrains Mono', 'Segoe UI', monospace";
-  ctx.textBaseline = "middle";
-  let x = 28;
-  const y = c.height / 2;
-  items.forEach((it) => {
-    ctx.fillStyle = "#f8fafc";
-    ctx.fillText(it.sym, x, y);
-    x += ctx.measureText(it.sym).width + 14;
-
-    ctx.font = "600 24px 'JetBrains Mono', 'Segoe UI', monospace";
-    ctx.fillStyle = it.up ? "#34d399" : "#f87171";
-    ctx.fillText(it.tag, x, y);
-    x += ctx.measureText(it.tag).width + 30;
-
-    ctx.fillStyle = "rgba(217, 155, 38, 0.65)";
-    ctx.fillText("◆", x, y);
-    x += 36;
-    ctx.font = "700 32px 'JetBrains Mono', 'Segoe UI', monospace";
-  });
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.repeat.set(1.35, 1);
-  return tex;
+export function updateBg3DLiveMarket(items, marketStatus = "") {
+  if (!Array.isArray(items) || !items.length) return;
+  const sig = items.map((i) => `${i.sym}:${i.pxText}:${Number(i.pct || 0).toFixed(2)}`).join("|") + "|" + marketStatus;
+  if (updateBg3DLiveMarket._lastSig === sig) return;
+  updateBg3DLiveMarket._lastSig = sig;
+  activeItems = items;
+  activeMarketStatus = marketStatus || "";
+  if (activeTickerTex) {
+    drawLiveTickerCanvas(activeItems, activeMarketStatus);
+  }
 }
 
 export function initBg3D(canvasId = "dx-bg3d") {
@@ -188,278 +159,312 @@ export function initBg3D(canvasId = "dx-bg3d") {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x0b0e17, 0.015);
+  const camera = new THREE.PerspectiveCamera(36, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 100);
+  camera.position.set(0, 0, 10);
 
-  const camera = new THREE.PerspectiveCamera(44, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 160);
-  camera.position.set(0, 2.6, 20.5);
-  camera.lookAt(0, 0.4, -4);
+  // Build initial Live LED Ticker Texture
+  drawLiveTickerCanvas(activeItems, activeMarketStatus);
+  activeTickerTex = new THREE.CanvasTexture(activeTickerCanvas);
+  activeTickerTex.wrapS = THREE.RepeatWrapping;
+  activeTickerTex.wrapT = THREE.ClampToEdgeWrapping;
+  activeTickerTex.minFilter = THREE.LinearFilter;
+  activeTickerTex.magFilter = THREE.LinearFilter;
+  activeTickerTex.needsUpdate = true;
 
-  // Studio + Golden-Hour Mumbai Lighting
-  const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x332418, 0.95);
-  const sunLight = new THREE.DirectionalLight(0xffe6b3, 1.85);
-  sunLight.position.set(14, 22, 16);
-  const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.85);
-  rimLight.position.set(-16, 10, -14);
-  const bseAccent = new THREE.PointLight(0xf59e0b, 2.2, 26);
-  bseAccent.position.set(-8.5, 5.5, -9.5);
-  scene.add(hemiLight, sunLight, rimLight, bseAccent);
-
-  // 1. Atmospheric Gradient Sky Dome (100% full-bleed backdrop — zero empty void)
-  const skyGeo = new THREE.SphereGeometry(85, 32, 24);
-  const skyMat = new THREE.MeshBasicMaterial({ side: THREE.BackSide, depthWrite: false });
-  const skyDome = new THREE.Mesh(skyGeo, skyMat);
-  scene.add(skyDome);
-
-  // 2. Reflective Dalal Street Trading Floor + Perspective Architectural Grid
-  const floorGeo = new THREE.PlaneGeometry(90, 60);
-  floorGeo.rotateX(-Math.PI / 2);
-  const floorMat = new THREE.MeshStandardMaterial({
-    color: 0x0d1320,
-    roughness: 0.22,
-    metalness: 0.65,
-  });
-  const floorMesh = new THREE.Mesh(floorGeo, floorMat);
-  floorMesh.position.set(0, -4.6, -10);
-  scene.add(floorMesh);
-
-  const floorGrid = new THREE.GridHelper(80, 56, 0xd4af37, 0x475569);
-  floorGrid.position.set(0, -4.57, -10);
-  floorGrid.material.transparent = true;
-  floorGrid.material.opacity = 0.28;
-  scene.add(floorGrid);
-
-  // 3. Mumbai Dalal Street Skyline: BSE Phiroze Jeejeebhoy Tower + NSE/BKC Skyscrapers
-  const skylineGroup = new THREE.Group();
-  const facadeMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.24,
-    metalness: 0.72,
-    emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: 0.55,
-  });
-  const trimGoldMat = new THREE.MeshStandardMaterial({
-    color: 0xe39b24,
-    emissive: 0x7c4a08,
-    emissiveIntensity: 0.45,
-    roughness: 0.22,
-    metalness: 0.88,
-  });
-
-  // Hero Landmark: BSE Phiroze Jeejeebhoy Tower (tiered cylinder + iconic cantilevered crown)
-  const towerGeos = [];
-  const bseGroup = new THREE.Group();
-  bseGroup.position.set(-8.8, -4.6, -13.5);
-  const bsePodiumGeo = new THREE.CylinderGeometry(2.6, 2.9, 2.2, 8);
-  const bseShaftGeo = new THREE.CylinderGeometry(1.55, 1.85, 11.2, 24);
-  const bseCrownGeo = new THREE.CylinderGeometry(2.55, 2.15, 0.9, 32);
-  const bseHaloGeo = new THREE.TorusGeometry(2.68, 0.08, 12, 48);
-  const bseSpireGeo = new THREE.CylinderGeometry(0.06, 0.32, 3.2, 12);
-  towerGeos.push(bsePodiumGeo, bseShaftGeo, bseCrownGeo, bseHaloGeo, bseSpireGeo);
-
-  const bsePodium = new THREE.Mesh(bsePodiumGeo, facadeMat);
-  bsePodium.position.y = 1.1;
-  const bseShaft = new THREE.Mesh(bseShaftGeo, facadeMat);
-  bseShaft.position.y = 6.8;
-  const bseCrown = new THREE.Mesh(bseCrownGeo, trimGoldMat);
-  bseCrown.position.y = 11.6;
-  const bseHalo = new THREE.Mesh(bseHaloGeo, trimGoldMat);
-  bseHalo.rotation.x = Math.PI / 2;
-  bseHalo.position.y = 11.8;
-  const bseSpire = new THREE.Mesh(bseSpireGeo, trimGoldMat);
-  bseSpire.position.y = 13.7;
-  bseGroup.add(bsePodium, bseShaft, bseCrown, bseHalo, bseSpire);
-  skylineGroup.add(bseGroup);
-
-  // Flanking NSE / BKC Financial District Glass Towers
-  const towerSpecs = [
-    { x: -24, z: -18, w: 3.4, h: 12.5, d: 3.4 },
-    { x: -19.5, z: -15, w: 3.0, h: 15.2, d: 3.0 },
-    { x: -14.8, z: -16.5, w: 3.6, h: 10.8, d: 3.6 },
-    { x: -3.2, z: -17.5, w: 3.2, h: 13.8, d: 3.2 },
-    { x: 2.0, z: -19, w: 3.8, h: 16.4, d: 3.8 },
-    { x: 7.4, z: -14.5, w: 3.2, h: 14.6, d: 3.2 },
-    { x: 12.6, z: -16.0, w: 3.5, h: 12.0, d: 3.5 },
-    { x: 17.8, z: -14.5, w: 3.1, h: 15.8, d: 3.1 },
-    { x: 23.0, z: -17.5, w: 3.6, h: 11.4, d: 3.6 },
-    { x: -11.5, z: -22, w: 4.2, h: 17.0, d: 4.2 },
-    { x: 11.0, z: -22, w: 4.4, h: 18.2, d: 4.4 },
-  ];
-  towerSpecs.forEach((t, idx) => {
-    const g = new THREE.BoxGeometry(t.w, t.h, t.d);
-    towerGeos.push(g);
-    const mesh = new THREE.Mesh(g, facadeMat);
-    mesh.position.set(t.x, -4.6 + t.h * 0.5, t.z);
-    skylineGroup.add(mesh);
-
-    // Architectural rooftop trim band
-    const capG = new THREE.BoxGeometry(t.w + 0.14, 0.24, t.d + 0.14);
-    towerGeos.push(capG);
-    const cap = new THREE.Mesh(capG, trimGoldMat);
-    cap.position.set(t.x, -4.6 + t.h + 0.1, t.z);
-    skylineGroup.add(cap);
-
-    if (idx % 3 === 1) {
-      const antG = new THREE.CylinderGeometry(0.03, 0.08, 2.2, 8);
-      towerGeos.push(antG);
-      const ant = new THREE.Mesh(antG, trimGoldMat);
-      ant.position.set(t.x, -4.6 + t.h + 1.2, t.z);
-      skylineGroup.add(ant);
-    }
-  });
-  scene.add(skylineGroup);
-
-  // 4. Scrolling 3D Panoramic Indian Market Ticker Arc (NIFTY 50, SENSEX, RELIANCE ₹, TCS ₹...)
-  const tickerGeo = new THREE.CylinderGeometry(18.5, 18.5, 1.35, 64, 1, true, -0.78, 1.56);
-  const tickerMat = new THREE.MeshBasicMaterial({
-    transparent: true,
-    opacity: 0.92,
-    side: THREE.FrontSide,
-  });
-  const tickerArc = new THREE.Mesh(tickerGeo, tickerMat);
-  tickerArc.position.set(0, 4.7, -26.5);
-  scene.add(tickerArc);
-
-  // 5. Realistic Lit 3D Stock Candlesticks & Brushed-Gold TubeGeometry Trend Ribbon
-  const candleCount = 34;
-  const spanX = 34;
-  const candles = [];
-  const marketGroup = new THREE.Group();
-  marketGroup.position.set(0, -1.1, -3.5);
-
-  const boxGeo = new THREE.BoxGeometry(0.46, 1, 0.46);
-  const bullMat = new THREE.MeshStandardMaterial({
-    color: 0x16a34a,
-    emissive: 0x052e16,
-    emissiveIntensity: 0.35,
-    roughness: 0.22,
-    metalness: 0.32,
-  });
-  const bearMat = new THREE.MeshStandardMaterial({
-    color: 0xdc2626,
-    emissive: 0x450a0a,
-    emissiveIntensity: 0.32,
-    roughness: 0.22,
-    metalness: 0.32,
-  });
-  const wickPositions = new Float32Array(candleCount * 6);
-  const wickGeo = new THREE.BufferGeometry();
-  wickGeo.setAttribute("position", new THREE.BufferAttribute(wickPositions, 3));
-  const wickMat = new THREE.LineBasicMaterial({ color: 0xe39b24, transparent: true, opacity: 0.72 });
-  marketGroup.add(new THREE.LineSegments(wickGeo, wickMat));
-
-  const volGeo = new THREE.BoxGeometry(0.44, 1, 0.44);
-  const volMatBull = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.35, metalness: 0.25, transparent: true, opacity: 0.55 });
-  const volMatBear = new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.35, metalness: 0.25, transparent: true, opacity: 0.50 });
-
-  for (let i = 0; i < candleCount; i++) {
-    const frac = i / (candleCount - 1);
-    const x = (frac - 0.5) * spanX;
-    const isBull = Math.sin(i * 1.18 + 0.5) >= -0.22;
-    const bodyH = 0.65 + Math.abs(Math.sin(i * 1.85)) * 1.65;
-    const z = Math.sin(frac * Math.PI * 2.0) * 1.4;
-
-    const mesh = new THREE.Mesh(boxGeo, isBull ? bullMat : bearMat);
-    mesh.scale.set(1, bodyH, 1);
-    mesh.position.set(x, 0, z);
-    marketGroup.add(mesh);
-
-    const vh = 0.45 + Math.abs(Math.cos(i * 1.45)) * 1.45;
-    const vmesh = new THREE.Mesh(volGeo, isBull ? volMatBull : volMatBear);
-    vmesh.scale.set(1, vh, 1);
-    vmesh.position.set(x, -3.5 + vh * 0.5, z - 0.6);
-    marketGroup.add(vmesh);
-
-    candles.push({ mesh, vmesh, x, z, bodyH, vh, wickHalf: bodyH * 0.7 + 0.4, phase: i * 0.25 });
+  // Per-bay dynamic office lighting state (256 x 1 RGBA DataTexture)
+  // R: lighting level (0.50 = baseline, <0.48 = dimmed OFF, >0.52 = lit ON)
+  // G: color temperature (0 = warm tungsten gold, 255 = cool daylight fluorescent)
+  const bayData = new Uint8Array(256 * 4);
+  const bayStates = [];
+  for (let i = 0; i < 256; i++) {
+    const baseState = 0.5;
+    const warmCool = ((i * 73) % 100) / 100.0;
+    bayStates.push({
+      cur: baseState,
+      target: baseState,
+      warm: warmCool,
+      nextChange: 0.4 + ((i * 37) % 100) * 0.09,
+      speed: 3.5 + ((i * 19) % 5),
+    });
+    bayData[i * 4 + 0] = Math.round(baseState * 255);
+    bayData[i * 4 + 1] = Math.round(warmCool * 255);
+    bayData[i * 4 + 2] = 255;
+    bayData[i * 4 + 3] = 255;
   }
 
-  // Sculpted 3D Brushed-Gold EMA Trend Tube
-  const curvePts = [];
-  for (let i = 0; i < 36; i++) {
-    const frac = i / 35;
-    const x = (frac - 0.5) * spanX;
-    const z = Math.sin(frac * Math.PI * 2.0) * 1.4 + 0.6;
-    curvePts.push(new THREE.Vector3(x, 0, z));
-  }
-  let goldTube = null;
-  function rebuildGoldTube(t) {
-    for (let i = 0; i < curvePts.length; i++) {
-      const x = curvePts[i].x;
-      curvePts[i].y = priceCurve(x, t) + 0.35;
+  // Kick off initial varied office states immediately so the towers look alive on first frame
+  for (let i = 1; i <= TOTAL_BAYS; i++) {
+    const r = ((i * 1103515245 + 12345) >>> 16) % 100;
+    if (r < 24) {
+      bayStates[i].target = 0.90 + (r % 10) * 0.01;
+      bayStates[i].cur = bayStates[i].target;
+    } else if (r < 42) {
+      bayStates[i].target = 0.14 + (r % 8) * 0.01;
+      bayStates[i].cur = bayStates[i].target;
     }
-    const curve = new THREE.CatmullRomCurve3(curvePts);
-    const nextGeo = new THREE.TubeGeometry(curve, 84, 0.065, 8, false);
-    if (!goldTube) {
-      goldTube = new THREE.Mesh(nextGeo, trimGoldMat);
-      marketGroup.add(goldTube);
-    } else {
-      goldTube.geometry.dispose();
-      goldTube.geometry = nextGeo;
-    }
+    bayData[i * 4 + 0] = Math.round(bayStates[i].cur * 255);
   }
-  scene.add(marketGroup);
 
-  let skyTex = null;
-  let facadeTexPair = null;
-  let tickerTex = null;
+  const bayStateTex = new THREE.DataTexture(bayData, 256, 1, THREE.RGBAFormat);
+  bayStateTex.minFilter = THREE.NearestFilter;
+  bayStateTex.magFilter = THREE.NearestFilter;
+  bayStateTex.needsUpdate = true;
 
-  function applyThemeTextures() {
+  // Placeholder 1x1 dark texture before real BKC photo finishes streaming
+  const placeholderTex = new THREE.DataTexture(new Uint8Array([8, 12, 20, 255]), 1, 1, THREE.RGBAFormat);
+  placeholderTex.needsUpdate = true;
+
+  const uniforms = {
+    uPhoto: { value: placeholderTex },
+    uMeta: { value: placeholderTex },
+    uBayTex: { value: bayStateTex },
+    uTickerTex: { value: activeTickerTex },
+    uImgSize: { value: new THREE.Vector2(IMG_W, IMG_H) },
+    uViewAspect: { value: window.innerWidth / Math.max(1, window.innerHeight) },
+    uParallax: { value: new THREE.Vector2(0, 0) },
+    uTime: { value: 0 },
+    uTickerScroll: { value: 0 },
+    uLightMode: { value: document.documentElement.getAttribute("data-theme") === "light" ? 1.0 : 0.0 },
+    uReady: { value: 0.0 },
+  };
+
+  const vertexShader = /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `;
+
+  const fragmentShader = /* glsl */ `
+    precision highp float;
+    uniform sampler2D uPhoto;
+    uniform sampler2D uMeta;
+    uniform sampler2D uBayTex;
+    uniform sampler2D uTickerTex;
+    uniform vec2 uImgSize;
+    uniform float uViewAspect;
+    uniform vec2 uParallax;
+    uniform float uTime;
+    uniform float uTickerScroll;
+    uniform float uLightMode;
+    uniform float uReady;
+
+    varying vec2 vUv;
+
+    float yTopPx(float x) {
+      return 0.000438869438 * x * x - 0.586014408 * x + 614.777675 - 0.8;
+    }
+
+    float yBotPx(float x) {
+      return 0.000381342758 * x * x - 0.509411642 * x + 615.449066 + 1.4;
+    }
+
+    vec2 toCoverUv(vec2 screenUv) {
+      float imgAspect = uImgSize.x / uImgSize.y;
+      vec2 uv = screenUv - 0.5;
+      // Zoom slightly (1.06) to prevent border clamping under 3D parallax & tilt
+      uv /= 1.06;
+      if (uViewAspect > imgAspect) {
+        uv.y *= imgAspect / uViewAspect;
+      } else {
+        uv.x *= uViewAspect / imgAspect;
+      }
+      return uv + 0.5;
+    }
+
+    void main() {
+      if (uReady < 0.5) {
+        vec3 fallback = mix(vec3(0.025, 0.038, 0.065), vec3(0.75, 0.82, 0.90), uLightMode);
+        gl_FragColor = vec4(fallback, 1.0);
+        return;
+      }
+
+      vec2 baseUv = toCoverUv(vUv);
+
+      // 4-step iterative depth-parallax mapping so towers shift forward in 3D space
+      vec2 pUv = baseUv;
+      for (int i = 0; i < 4; i++) {
+        float d = texture2D(uMeta, clamp(pUv, 0.002, 0.998)).b;
+        pUv = baseUv - uParallax * (d - 0.22);
+      }
+      pUv = clamp(pUv, 0.001, 0.999);
+
+      vec3 col = texture2D(uPhoto, pUv).rgb;
+      vec4 meta = texture2D(uMeta, pUv);
+      float bayId = floor(meta.r * 255.0 + 0.5);
+      float bayMask = meta.g;
+      float depthVal = meta.b;
+
+      // 1. Dynamic Office Window Lights (ON and OFF states per indexed room bay)
+      if (bayId > 0.5 && bayMask > 0.01) {
+        vec4 bState = texture2D(uBayTex, vec2((bayId + 0.5) / 256.0, 0.5));
+        float st = bState.r;
+        if (st < 0.47) {
+          float offAmt = clamp((0.47 - st) / 0.40, 0.0, 1.0);
+          vec3 darkGlass = col * 0.22 + vec3(0.012, 0.022, 0.038);
+          col = mix(col, darkGlass, offAmt * bayMask * 0.88);
+        } else if (st > 0.53) {
+          float onAmt = clamp((st - 0.53) / 0.44, 0.0, 1.0);
+          vec3 warmHue = vec3(1.00, 0.78, 0.44);
+          vec3 coolHue = vec3(0.80, 0.91, 1.00);
+          vec3 roomTint = mix(warmHue, coolHue, bState.g);
+          float luma = dot(col, vec3(0.299, 0.587, 0.114));
+          // Multiply existing glass & office interior detail while warming/cooling gently (no milky flat blocks)
+          vec3 exposedGlass = col * (1.85 + 1.35 * (1.0 - smoothstep(0.05, 0.45, luma)));
+          vec3 ceilingBounce = roomTint * (0.08 + 0.22 * smoothstep(0.03, 0.22, luma));
+          vec3 litRoom = exposedGlass * mix(vec3(1.0), roomTint * 1.15, 0.65) + ceilingBounce;
+          col = mix(col, litRoom, onAmt * bayMask * 0.82);
+        }
+      }
+
+      // 2. Curved Concave Atrium LED Ticker Tape (live quotes scrolling across facade)
+      vec2 px = vec2(pUv.x * uImgSize.x, (1.0 - pUv.y) * uImgSize.y);
+      if (px.x >= 380.0 && px.x <= 978.0) {
+        float yt = yTopPx(px.x);
+        float yb = yBotPx(px.x);
+        if (px.y >= yt && px.y <= yb) {
+          float tx = (px.x - 380.0) / 598.0;
+          float ty = (px.y - yt) / max(1.0, yb - yt);
+          // Concave cylindrical perspective foreshortening along atrium bowl
+          float cx = (tx - 0.5) * 2.0;
+          float arcTx = 0.5 + 0.5 * (cx * 0.84 + cx * cx * cx * 0.16);
+          float ledU = fract(arcTx * 0.88 + uTickerScroll);
+          float ledV = clamp(1.0 - ty, 0.02, 0.98);
+          vec3 ledSample = texture2D(uTickerTex, vec2(ledU, ledV)).rgb;
+
+          // Subtle physical SMD LED pixel pitch & architectural glass sheen
+          float diodeGrid = 0.90 + 0.10 * sin(px.x * 2.6) * sin(px.y * 2.6);
+          float sheenPos = fract(uTime * 0.08);
+          float glassSheen = exp(-pow((tx - sheenPos) * 7.0, 2.0)) * 0.07;
+
+          // Soft anti-aliased blending inside bezel trim
+          float edgeY = smoothstep(0.0, 0.09, ty) * smoothstep(1.0, 0.91, ty);
+          float edgeX = smoothstep(0.0, 0.015, tx) * smoothstep(1.0, 0.985, tx);
+          vec3 finalLed = ledSample * diodeGrid * 1.16 + vec3(0.75, 0.88, 1.0) * glassSheen;
+          col = mix(col, finalLed, edgeX * edgeY * 0.97);
+        }
+
+        // 3. Real-time Ticker Light Spill & Reflection on Glass Lobby Canopy & Wet Plaza below
+        float distBelow = px.y - yb;
+        if (distBelow > 2.0 && distBelow < 96.0 && px.x > 395.0 && px.x < 965.0) {
+          float tx = (px.x - 380.0) / 598.0;
+          float cx = (tx - 0.5) * 2.0;
+          float arcTx = 0.5 + 0.5 * (cx * 0.84 + cx * cx * cx * 0.16);
+          float ledU = fract(arcTx * 0.88 + uTickerScroll);
+          vec3 glowSample = texture2D(uTickerTex, vec2(ledU, 0.5)).rgb;
+          float lobbyMask = smoothstep(2.0, 12.0, distBelow) * smoothstep(96.0, 16.0, distBelow);
+          float wingMask = smoothstep(395.0, 440.0, px.x) * smoothstep(965.0, 920.0, px.x);
+          col += glowSample * lobbyMask * wingMask * 0.15;
+        }
+      }
+
+      // 4. Wet Asphalt Street Shimmer + Distant Aviation Skyline Beacons
+      if (px.y > 630.0) {
+        float shimmer = sin(px.x * 0.08 + uTime * 0.9) * cos(px.y * 0.14 - uTime * 0.6);
+        float puddle = smoothstep(630.0, 745.0, px.y) * smoothstep(0.18, 0.45, dot(col, vec3(0.3, 0.5, 0.2)));
+        col += vec3(0.10, 0.08, 0.05) * puddle * max(0.0, shimmer) * 0.14;
+      }
+
+      // Twin aviation red beacons atop high corner roofs + far tower
+      float b1 = exp(-dot(px - vec2(408.0, 62.0), px - vec2(408.0, 62.0)) / 18.0);
+      float b2 = exp(-dot(px - vec2(948.0, 108.0), px - vec2(948.0, 108.0)) / 18.0);
+      float pulse1 = pow(0.5 + 0.5 * sin(uTime * 2.4), 6.0);
+      float pulse2 = pow(0.5 + 0.5 * sin(uTime * 2.4 + 1.4), 6.0);
+      col += vec3(1.0, 0.18, 0.12) * (b1 * pulse1 * 0.65 + b2 * pulse2 * 0.65);
+
+      // Subtle drifting Mumbai upper coastal atmospheric haze
+      if (depthVal < 0.22) {
+        float haze = (sin(pUv.x * 4.2 + uTime * 0.045) * 0.5 + 0.5) * (1.0 - smoothstep(0.0, 0.22, depthVal));
+        col += vec3(0.025, 0.045, 0.075) * haze * 0.22;
+      }
+
+      // Gentle entrance atrium lobby warm breathing
+      float atriumDist = length((px - vec2(680.0, 520.0)) / vec2(260.0, 75.0));
+      float lobbyPulse = (1.0 - smoothstep(0.2, 1.0, atriumDist)) * (0.04 * sin(uTime * 0.85));
+      col += vec3(1.0, 0.85, 0.55) * lobbyPulse;
+
+      // Support Ivory Light theme smoothly without hiding the building or live ticker
+      if (uLightMode > 0.01) {
+        float luma = dot(col, vec3(0.299, 0.587, 0.114));
+        vec3 daylightMist = mix(vec3(0.76, 0.83, 0.91), vec3(0.92, 0.95, 0.98), clamp(luma * 1.4, 0.0, 1.0));
+        col = mix(col, daylightMist, 0.42 * uLightMode);
+      }
+
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    }
+  `;
+
+  // Perspective plane sized dynamically to fill camera frustum edge-to-edge
+  const planeGeo = new THREE.PlaneGeometry(1, 1, 1, 1);
+  const planeMat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader,
+    fragmentShader,
+    depthWrite: false,
+    depthTest: false,
+  });
+  const bgMesh = new THREE.Mesh(planeGeo, planeMat);
+  scene.add(bgMesh);
+
+  function fitPlaneToFrustum() {
+    const dist = camera.position.z - bgMesh.position.z;
+    const vFov = THREE.MathUtils.degToRad(camera.fov);
+    const visH = 2 * Math.tan(vFov / 2) * dist;
+    const visW = visH * camera.aspect;
+    // Slight 1.03 overscan so subtle 3D mesh tilt never reveals black edge gap
+    bgMesh.scale.set(visW * 1.03, visH * 1.03, 1);
+    uniforms.uViewAspect.value = camera.aspect;
+  }
+  fitPlaneToFrustum();
+
+  // Load clean BKC image + architectural bay/depth meta texture
+  let photoTex = null;
+  let metaTex = null;
+  let loadedCount = 0;
+  const loader = new THREE.TextureLoader();
+
+  const onTexReady = () => {
+    loadedCount += 1;
+    if (loadedCount >= 2) {
+      uniforms.uReady.value = 1.0;
+      renderer.render(scene, camera);
+    }
+  };
+
+  loader.load("/assets/bkc-night-bg.jpg?v=2", (tex) => {
+    photoTex = tex;
+    photoTex.minFilter = THREE.LinearFilter;
+    photoTex.magFilter = THREE.LinearFilter;
+    photoTex.colorSpace = THREE.NoColorSpace;
+    uniforms.uPhoto.value = photoTex;
+    onTexReady();
+  }, undefined, () => onTexReady());
+
+  loader.load("/assets/bkc-meta.png?v=2", (tex) => {
+    metaTex = tex;
+    metaTex.minFilter = THREE.NearestFilter;
+    metaTex.magFilter = THREE.NearestFilter;
+    uniforms.uMeta.value = metaTex;
+    onTexReady();
+  }, undefined, () => onTexReady());
+
+  const updateTheme = () => {
     const isLight = document.documentElement.getAttribute("data-theme") === "light";
-    if (skyTex) skyTex.dispose();
-    if (facadeTexPair) {
-      facadeTexPair.diffTex.dispose();
-      facadeTexPair.emisTex.dispose();
-    }
-    if (tickerTex) tickerTex.dispose();
-
-    skyTex = createSkyTexture(isLight);
-    skyMat.map = skyTex;
-    skyMat.needsUpdate = true;
-
-    facadeTexPair = createFacadeTextures(isLight);
-    facadeMat.map = facadeTexPair.diffTex;
-    facadeMat.emissiveMap = facadeTexPair.emisTex;
-    facadeMat.emissiveIntensity = isLight ? 0.35 : 0.75;
-    facadeMat.needsUpdate = true;
-
-    tickerTex = createIndianTickerTexture(isLight);
-    tickerMat.map = tickerTex;
-    tickerMat.needsUpdate = true;
-
-    if (isLight) {
-      scene.fog.color.setHex(0xdbe5f1);
-      scene.fog.density = 0.012;
-      floorMat.color.setHex(0x8ea3bd);
-      floorMat.roughness = 0.28;
-      floorGrid.material.opacity = 0.25;
-      sunLight.intensity = 2.05;
-      hemiLight.intensity = 1.15;
-    } else {
-      scene.fog.color.setHex(0x0a0e18);
-      scene.fog.density = 0.015;
-      floorMat.color.setHex(0x0b111e);
-      floorMat.roughness = 0.20;
-      floorGrid.material.opacity = 0.28;
-      sunLight.intensity = 1.65;
-      hemiLight.intensity = 0.85;
-    }
-  }
-  applyThemeTextures();
-
-  const themeObserver = new MutationObserver(applyThemeTextures);
+    uniforms.uLightMode.value = isLight ? 1.0 : 0.0;
+    renderer.render(scene, camera);
+  };
+  const themeObserver = new MutationObserver(updateTheme);
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
-  // Composed architectural camera parallax
-  let targetCamX = 0;
-  let targetCamY = 2.6;
-  let pointerX = 0;
+  let pointerNX = 0;
+  let pointerNY = 0;
   let smoothPX = 0;
+  let smoothPY = 0;
 
   const onPointerMove = (e) => {
-    const nx = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
-    const ny = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
-    targetCamX = nx * 2.2;
-    targetCamY = 2.6 - ny * 0.85;
-    pointerX = nx * 15.0;
+    pointerNX = (e.clientX / Math.max(1, window.innerWidth) - 0.5) * 2;
+    pointerNY = (e.clientY / Math.max(1, window.innerHeight) - 0.5) * 2;
   };
   window.addEventListener("pointermove", onPointerMove, { passive: true });
 
@@ -468,47 +473,44 @@ export function initBg3D(canvasId = "dx-bg3d") {
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
+    fitPlaneToFrustum();
   };
   window.addEventListener("resize", onResize);
 
-  function priceCurve(x, t) {
-    return (
-      Math.sin(x * 0.19 - t * 0.16) * 1.45 +
-      Math.cos(x * 0.09 + t * 0.11) * 1.05 +
-      x * 0.055
-    );
-  }
-
-  let frameCounter = 0;
-  function updateScene(t, dt) {
-    smoothPX += (pointerX - smoothPX) * 0.05;
-    if (tickerTex) {
-      tickerTex.offset.x = (tickerTex.offset.x + dt * 0.028) % 1;
+  function updateOfficeLights(dt) {
+    let changed = false;
+    for (let i = 1; i <= TOTAL_BAYS; i++) {
+      const b = bayStates[i];
+      b.nextChange -= dt;
+      if (b.nextChange <= 0) {
+        const roll = Math.random();
+        if (roll < 0.34) {
+          // Switch office ON brightly
+          b.target = 0.85 + Math.random() * 0.14;
+          b.warm = Math.random() < 0.62 ? Math.random() * 0.25 : 0.72 + Math.random() * 0.28;
+          b.speed = 6.5; // crisp switch-on
+        } else if (roll < 0.66) {
+          // Switch office OFF to dark smoked glass
+          b.target = 0.12 + Math.random() * 0.10;
+          b.speed = 3.2;
+        } else {
+          // Return to natural baseline
+          b.target = 0.50;
+          b.speed = 2.8;
+        }
+        b.nextChange = 2.4 + Math.random() * 11.0;
+      }
+      const diff = b.target - b.cur;
+      if (Math.abs(diff) > 0.004) {
+        b.cur += diff * Math.min(1.0, dt * b.speed);
+        bayData[i * 4 + 0] = Math.round(b.cur * 255);
+        bayData[i * 4 + 1] = Math.round(b.warm * 255);
+        changed = true;
+      }
     }
-    bseHalo.rotation.z = t * 0.18;
-
-    const wP = wickGeo.attributes.position;
-    for (let i = 0; i < candles.length; i++) {
-      const c = candles[i];
-      const dx = c.x - smoothPX;
-      const focus = Math.exp(-(dx * dx) / 16.0) * 0.42;
-      const baseY = priceCurve(c.x, t) + focus;
-      const liveH = c.bodyH * (1 + Math.sin(t * 0.45 + c.phase) * 0.07 + focus * 0.15);
-      c.mesh.position.y = baseY;
-      c.mesh.scale.y = liveH;
-      wP.setXYZ(i * 2, c.x, baseY - liveH * 0.5 - c.wickHalf * 0.4, c.z);
-      wP.setXYZ(i * 2 + 1, c.x, baseY + liveH * 0.5 + c.wickHalf * 0.4, c.z);
-
-      const vh = c.vh * (1 + Math.sin(t * 0.5 + c.phase) * 0.1);
-      c.vmesh.scale.y = vh;
-      c.vmesh.position.y = -3.5 + vh * 0.5;
+    if (changed) {
+      bayStateTex.needsUpdate = true;
     }
-    wP.needsUpdate = true;
-
-    if (frameCounter % 3 === 0) {
-      rebuildGoldTube(t);
-    }
-    frameCounter++;
   }
 
   let rafId = 0;
@@ -519,10 +521,25 @@ export function initBg3D(canvasId = "dx-bg3d") {
     const elapsed = clock.getElapsedTime();
     const dt = Math.min(0.05, Math.max(0.001, elapsed - lastT));
     lastT = elapsed;
-    updateScene(elapsed, dt);
-    camera.position.x += (targetCamX - camera.position.x) * 0.045;
-    camera.position.y += (targetCamY - camera.position.y) * 0.045;
-    camera.lookAt(smoothPX * 0.04, 0.3, -6);
+
+    // Combine user pointer parallax with gentle ambient 3D architectural breathing
+    const autoX = Math.sin(elapsed * 0.22) * 0.22;
+    const autoY = Math.cos(elapsed * 0.17) * 0.16;
+    const targetX = pointerNX * 0.78 + autoX;
+    const targetY = pointerNY * 0.62 + autoY;
+
+    smoothPX += (targetX - smoothPX) * 0.055;
+    smoothPY += (targetY - smoothPY) * 0.055;
+
+    uniforms.uTime.value = elapsed;
+    uniforms.uTickerScroll.value = (uniforms.uTickerScroll.value + dt * 0.036) % 1.0;
+    uniforms.uParallax.value.set(smoothPX * 0.017, -smoothPY * 0.012);
+
+    // Subtle real 3D plane tilt in perspective frustum
+    bgMesh.rotation.y = smoothPX * 0.014;
+    bgMesh.rotation.x = -smoothPY * 0.010;
+
+    updateOfficeLights(dt);
     renderer.render(scene, camera);
   }
 
@@ -533,11 +550,10 @@ export function initBg3D(canvasId = "dx-bg3d") {
     rafId = requestAnimationFrame(loop);
   }
 
-  updateScene(0, 0.016);
-  rebuildGoldTube(0);
-  renderer.render(scene, camera);
   if (!prefersReducedMotion) {
     rafId = requestAnimationFrame(loop);
+  } else {
+    renderer.render(scene, camera);
   }
 
   return () => {
@@ -545,32 +561,13 @@ export function initBg3D(canvasId = "dx-bg3d") {
     themeObserver.disconnect();
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("resize", onResize);
-    if (skyTex) skyTex.dispose();
-    if (facadeTexPair) {
-      facadeTexPair.diffTex.dispose();
-      facadeTexPair.emisTex.dispose();
-    }
-    if (tickerTex) tickerTex.dispose();
-    skyGeo.dispose();
-    skyMat.dispose();
-    floorGeo.dispose();
-    floorMat.dispose();
-    floorGrid.geometry.dispose();
-    floorGrid.material.dispose();
-    tickerGeo.dispose();
-    tickerMat.dispose();
-    boxGeo.dispose();
-    volGeo.dispose();
-    wickGeo.dispose();
-    if (goldTube) goldTube.geometry.dispose();
-    towerGeos.forEach((g) => g.dispose());
-    facadeMat.dispose();
-    trimGoldMat.dispose();
-    bullMat.dispose();
-    bearMat.dispose();
-    volMatBull.dispose();
-    volMatBear.dispose();
-    wickMat.dispose();
+    if (photoTex) photoTex.dispose();
+    if (metaTex) metaTex.dispose();
+    if (activeTickerTex) activeTickerTex.dispose();
+    bayStateTex.dispose();
+    placeholderTex.dispose();
+    planeGeo.dispose();
+    planeMat.dispose();
     renderer.dispose();
   };
 }
