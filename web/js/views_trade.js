@@ -111,6 +111,8 @@ export function mountHome(mountEl, store, router) {
     const rb = st?.risk_banner || {};
     const dr = st?.daily_risk || {};
     const cap = Number(dr.capital_inr || 100000);
+    const maxRiskPct = Math.min(1.0, Number(dr.max_risk_per_trade_pct ?? 1.0));
+    const riskBudget = Number(dr.risk_budget_per_trade_inr ?? (cap * (maxRiskPct / 100)));
     const lev = store.getActiveLeverage();
     const isPro = store.prefs.mode === "pro";
     const ms = st?.market_status || {};
@@ -182,7 +184,7 @@ export function mountHome(mountEl, store, router) {
         <div class="dx-ss-item">
           <span class="dx-k">Daily P&amp;L vs Cap</span>
           <strong class="dx-v ${(rb.daily_realized_pnl_inr ?? 0) >= 0 ? "pos" : "neg"}">${fmtCompactINR(rb.daily_realized_pnl_inr ?? 0)} <span class="dx-muted-sm">/ ${fmtCompactINR(rb.daily_loss_cap_inr ?? -2500)}</span></strong>
-          <span class="dx-ss-meta">1% max risk per trade</span>
+          <span class="dx-ss-meta">${maxRiskPct}% max risk per trade</span>
         </div>
         <div class="dx-ss-item">
           <span class="dx-k">${esc(guardInfo.kLabel)}</span>
@@ -201,7 +203,7 @@ export function mountHome(mountEl, store, router) {
           const t1 = Number(p.t1 || 0);
           const conf = Math.max(0, Math.min(100, Math.round(Number(p.confidence || 65))));
           const riskPerSh = Math.max(0.05, Math.abs(entry - sl));
-          const safeQty = Math.max(1, Math.min(Math.floor((cap * lev) / Math.max(1, entry)), Math.floor((cap * 0.01) / riskPerSh)));
+          const safeQty = Math.max(1, Math.min(Math.floor((cap * lev) / Math.max(1, entry)), Math.floor(riskBudget / riskPerSh)));
           const why = buildPlainEnglishWhy(p);
           return `
             <article class="dx-card dx-setup-card" data-pick-idx="${i}" tabindex="0" role="button" aria-label="Inspect ${esc(p.symbol)} setup details">
