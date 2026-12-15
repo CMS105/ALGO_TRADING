@@ -459,6 +459,29 @@ html[data-theme="light"] .dx-ticker-sym { color: #8D561C; }
 }
 .dx-btn-ghost { background: transparent; color: var(--text-secondary); border: 1px solid transparent; }
 .dx-btn-ghost:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.dx-btn-reject {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  font-family: var(--font-ui);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--neg-tint);
+  color: var(--neg);
+  border: 1px solid var(--neg-border);
+  border-radius: 9999px;
+  transition: background var(--tr-fast), border-color var(--tr-fast), color var(--tr-fast), transform var(--tr-fast);
+}
+.dx-btn-reject:hover:not(:disabled) {
+  background: rgba(255, 69, 58, 0.24);
+  border-color: var(--neg);
+  color: var(--text-primary);
+}
+.dx-btn-reject:active:not(:disabled) { transform: scale(0.985); }
+.dx-btn-reject:disabled { opacity: 0.45; cursor: not-allowed; }
 .dx-btn-sm { min-height: 38px; padding: 6px 10px; font-size: var(--fs-xs); }
 .dx-btn-xs { min-height: 32px; padding: 4px 9px; font-size: var(--fs-xs); }
 .dx-icon-btn {
@@ -548,8 +571,35 @@ html[data-theme="light"] .dx-ticker-sym { color: #8D561C; }
 .dx-conv-track { width: 100%; height: 6px; background: var(--bg-elevated); border-radius: var(--r-pill); overflow: hidden; border: 1px solid var(--border-subtle); }
 .dx-conv-fill { display: block; height: 100%; background: var(--gold); border-radius: var(--r-pill); }
 .dx-sc-why { margin: 0; font-size: var(--fs-sm); color: var(--text-secondary); line-height: 1.5; }
-.dx-sc-actions { display: flex; gap: 10px; margin-top: auto; padding-top: 4px; }
-.dx-sc-actions > button { flex: 1; }
+.dx-sc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; }
+.dx-sc-actions > button { flex: 1 1 auto; }
+.dx-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--pos);
+  background: var(--pos-tint);
+  border: 1px solid var(--pos-border);
+  vertical-align: middle;
+}
+.dx-live-pill::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--pos);
+  box-shadow: 0 0 6px var(--pos);
+}
+@keyframes dxTickUp { 0% { color: var(--pos); } 100% { color: inherit; } }
+@keyframes dxTickDown { 0% { color: var(--neg); } 100% { color: inherit; } }
+.dx-tick-up { animation: dxTickUp 1.1s ease-out; }
+.dx-tick-down { animation: dxTickDown 1.1s ease-out; }
 
 .dx-pulse-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
 .dx-pulse-tile { background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--r-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }

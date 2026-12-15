@@ -97,11 +97,14 @@ export function openSetupDetailSheet(pick, store, router) {
   const analysis = store.state?.analysis?.symbol === pick.symbol ? store.state.analysis : null;
   const whyText = buildPlainEnglishWhy(pick, analysis);
 
+  overlay.dataset.liveSheetSym = String(pick.symbol || "").toUpperCase();
+  overlay._livePick = { ...pick };
+
   body.innerHTML = `
     <div class="dx-sheet-head">
       <div>
         <span class="dx-badge ${dir === "SHORT" ? "neg" : "pos"}">${esc(dir)} ${rawDir === "WAIT" ? "WATCH" : "SETUP"}</span>
-        <h2 class="dx-sheet-title">${esc(pick.symbol)} <span class="dx-mono">${fmtINR(pick.ltp || entry)}</span></h2>
+        <h2 class="dx-sheet-title">${esc(pick.symbol)} <span class="dx-mono" data-sheet-field="ltp">${fmtINR(pick.ltp || entry)}</span></h2>
         <div class="dx-muted-sm">${esc(pick.name || pick.symbol)} · ${esc(pick.sector || "NSE Cash EQ")}</div>
       </div>
       <button type="button" class="dx-icon-btn" id="btn-sheet-close" aria-label="Close setup details">✕</button>
@@ -113,14 +116,14 @@ export function openSetupDetailSheet(pick, store, router) {
     </div>
 
     <div class="dx-stat-grid">
-      <div class="dx-stat"><span class="dx-k">Entry Point</span><strong class="dx-v">${fmtINR(entry)}</strong></div>
-      <div class="dx-stat"><span class="dx-k">Stop Loss</span><strong class="dx-v neg">${fmtINR(sl)}</strong></div>
-      <div class="dx-stat"><span class="dx-k">Target 1</span><strong class="dx-v pos">${fmtINR(t1)}</strong></div>
-      <div class="dx-stat"><span class="dx-k">Target 2</span><strong class="dx-v pos">${fmtINR(t2)}</strong></div>
-      <div class="dx-stat"><span class="dx-k">${maxRiskPct}% Risk Qty (1X Cash)</span><strong class="dx-v gold">${qtySafe} shares</strong></div>
-      <div class="dx-stat"><span class="dx-k">Risk : Reward</span><strong class="dx-v">1:${pick.rr || "3.0"}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Entry Point (Live)</span><strong class="dx-v" data-sheet-field="entry">${fmtINR(entry)}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Stop Loss</span><strong class="dx-v neg" data-sheet-field="sl">${fmtINR(sl)}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Target 1</span><strong class="dx-v pos" data-sheet-field="t1">${fmtINR(t1)}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Target 2</span><strong class="dx-v pos" data-sheet-field="t2">${fmtINR(t2)}</strong></div>
+      <div class="dx-stat"><span class="dx-k">${maxRiskPct}% Risk Qty (1X Cash)</span><strong class="dx-v gold" data-sheet-field="qty">${qtySafe} shares</strong></div>
+      <div class="dx-stat"><span class="dx-k">Risk : Reward</span><strong class="dx-v" data-sheet-field="rr">1:${pick.rr || "3.0"}</strong></div>
       <div class="dx-stat"><span class="dx-k">Agreement Confidence</span><strong class="dx-v">${pick.confidence || 65}%</strong></div>
-      <div class="dx-stat"><span class="dx-k">Est. Charges (STT/Brok)</span><strong class="dx-v">${fmtCompactINR(chargesEst)}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Est. Charges (STT/Brok)</span><strong class="dx-v" data-sheet-field="charges">${fmtCompactINR(chargesEst)}</strong></div>
     </div>
 
     <div class="dx-muted-sm">
@@ -135,27 +138,37 @@ export function openSetupDetailSheet(pick, store, router) {
   `;
 
   overlay.classList.remove("hidden");
-  const close = () => overlay.classList.add("hidden");
+  const close = () => {
+    overlay.classList.add("hidden");
+    delete overlay.dataset.liveSheetSym;
+    delete overlay._livePick;
+  };
   document.getElementById("btn-sheet-close")?.addEventListener("click", close);
   overlay.onclick = (e) => { if (e.target === overlay) close(); };
 
   document.getElementById("btn-sheet-validate")?.addEventListener("click", async () => {
+    const cur = overlay._livePick || pick;
+    const cEntry = Number(cur.entry || cur.ltp || 0);
+    const cSl = Number(cur.sl || cur.stop_loss || 0);
+    const cT1 = Number(cur.t1 || cur.target_1 || cur.expected_high || 0);
+    const cT2 = Number(cur.t2 || cur.target_2 || cT1);
+    const cQty = computeSafeSetupQty(store.state, cEntry, cSl);
     const out = await store.evaluateRisk({
-      symbol: pick.symbol,
+      symbol: cur.symbol,
       side: dir,
-      entry_price: entry,
-      stop_loss: sl,
-      target_1: t1,
-      target_2: t2,
-      qty: qtySafe,
+      entry_price: cEntry,
+      stop_loss: cSl,
+      target_1: cT1,
+      target_2: cT2,
+      qty: cQty,
     });
     const el = document.getElementById("dx-sheet-result");
     if (out.ok) {
       el.innerHTML = `<span class="pos">Approved by Risk Agent: ${out.qty} shares · Est Charges ${fmtINR(out.charges_inr)}</span>`;
-      showToast(`${pick.symbol} validated (${out.qty} shares)`, "pos");
+      showToast(`${cur.symbol} validated (${out.qty} shares)`, "pos");
     } else {
       el.innerHTML = `<span class="neg">Vetoed: ${esc(out.error || "Risk rule violated")}</span>`;
-      showToast(`${pick.symbol} blocked by Risk Agent`, "neg");
+      showToast(`${cur.symbol} blocked by Risk Agent`, "neg");
     }
   });
 
@@ -164,6 +177,32 @@ export function openSetupDetailSheet(pick, store, router) {
     await store.analyzeSymbol(pick.symbol);
     router.navigate("pro-chart");
   });
+}
+
+export function syncSetupDetailSheetLive(pick, store) {
+  const overlay = document.getElementById("dx-detail-overlay");
+  if (!overlay || overlay.classList.contains("hidden") || !pick) return;
+  const sym = String(pick.symbol || "").toUpperCase();
+  if (!sym || overlay.dataset.liveSheetSym !== sym) return;
+  overlay._livePick = { ...pick };
+  const entry = Number(pick.entry || pick.ltp || 0);
+  const sl = Number(pick.sl || pick.stop_loss || 0);
+  const t1 = Number(pick.t1 || pick.target_1 || 0);
+  const t2 = Number(pick.t2 || pick.target_2 || t1);
+  const qtySafe = computeSafeSetupQty(store.state, entry, sl);
+  const chargesEst = Math.max(8, Math.round(qtySafe * entry * 0.0008));
+  const setTxt = (field, txt) => {
+    const el = overlay.querySelector(`[data-sheet-field="${field}"]`);
+    if (el) el.textContent = txt;
+  };
+  setTxt("ltp", fmtINR(pick.ltp || entry));
+  setTxt("entry", fmtINR(entry));
+  setTxt("sl", fmtINR(sl));
+  setTxt("t1", fmtINR(t1));
+  setTxt("t2", fmtINR(t2));
+  setTxt("qty", `${qtySafe} shares`);
+  setTxt("rr", `1:${pick.rr || "3.0"}`);
+  setTxt("charges", fmtCompactINR(chargesEst));
 }
 
 /** 3-Step First-Visit Onboarding Modal requiring explicit risk disclosure acknowledgment */

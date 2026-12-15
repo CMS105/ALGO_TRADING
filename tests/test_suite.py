@@ -1051,3 +1051,132 @@ def test_top3_snapshot_uses_5m_cache_and_never_inverts_wait_targets(tmp_storage)
     assert wk["candidate_direction"] == "SHORT"
     assert 0 < wk["t2"] < wk["t1"] < wk["entry"] < wk["sl"]
     assert wk["rr"] == 3.0
+
+
+def test_top3_individual_reject_replacement_and_live_entry_sync(tmp_storage, monkeypatch):
+    import json
+    import time
+    from fastapi.testclient import TestClient
+    import web_server as fastapi_app
+    from config import settings
+    from engine.orchestrator import MultiAgentOrchestrator
+
+    orch = MultiAgentOrchestrator(storage=tmp_storage)
+    orch.running = False
+    orch.scanner_stocks = [
+        {"symbol": "TOP1", "exchange": "NSE", "name": "Top One", "sector": "IT", "ltp": 150.0, "pct_change": 2.4, "vol_surge": 2.1, "atr_14": 3.0, "bias": "BULLISH", "setup": "BREAKOUT ▲", "priority_score": 95.0, "upside_pct": 3.0, "is_upcoming": True},
+        {"symbol": "SHORT1", "exchange": "NSE", "name": "Short One", "sector": "Metals", "ltp": 220.0, "pct_change": -2.1, "vol_surge": 2.0, "atr_14": 4.0, "bias": "BEARISH", "setup": "BREAKDOWN ▼", "priority_score": 92.0, "upside_pct": 0.0, "is_upcoming": False},
+        {"symbol": "TOP3", "exchange": "NSE", "name": "Top Three", "sector": "Auto", "ltp": 310.0, "pct_change": 1.6, "vol_surge": 1.8, "atr_14": 5.0, "bias": "BULLISH", "setup": "MOMENTUM ▲", "priority_score": 89.0, "upside_pct": 2.1, "is_upcoming": True},
+        {"symbol": "BACKUP1", "exchange": "NSE", "name": "Backup One", "sector": "Pharma", "ltp": 420.0, "pct_change": 1.4, "vol_surge": 1.5, "atr_14": 6.0, "bias": "BULLISH", "setup": "MOMENTUM ▲", "priority_score": 84.0, "upside_pct": 1.8, "is_upcoming": False},
+        {"symbol": "BACKUP2", "exchange": "NSE", "name": "Backup Two", "sector": "Infra", "ltp": 180.0, "pct_change": 1.1, "vol_surge": 1.4, "atr_14": 3.2, "bias": "BULLISH", "setup": "MOMENTUM ▲", "priority_score": 80.0, "upside_pct": 1.5, "is_upcoming": False},
+    ]
+
+    # Seed fresh cached 5m analyses so reject & live quote checks don't call external yfinance
+    now_ts = time.time()
+    for sym, px, side in [("TOP1", 150.0, "LONG"), ("SHORT1", 220.0, "SHORT"), ("TOP3", 310.0, "LONG"), ("BACKUP1", 420.0, "LONG"), ("BACKUP2", 180.0, "LONG")]:
+        sl = round(px - 2.0, 2) if side == "LONG" else round(px + 2.5, 2)
+        t1 = round(px + 6.0, 2) if side == "LONG" else round(px - 7.5, 2)
+        t2 = round(px + 8.0, 2) if side == "LONG" else round(px - 10.0, 2)
+        orch.analysis_cache[f"NSE:{sym}"] = {
+            "symbol": sym, "exchange": "NSE", "timeframe": "5m", "confidence": 75,
+            "updated_ist": "2026-12-15 12:30:00 IST", "_cached_ts": now_ts,
+            "data_quality": {"is_usable_for_strategy": True, "freshness": "FRESH"},
+            "indicators": {"ltp": px, "atr": 2.0},
+            "decision": {
+                "signal_active": False, "risk_approved": True, "trade_decision": "NO_TRADE",
+                "candidate_direction": side, "entry": px, "sl": sl, "t1": t1, "t2": t2,
+                "rr": 3.0, "agreeing_factors": 3, "qty_shares": 250,
+            },
+        }
+
+    # Simulated live quotes shifting Entry continuously with market price
+    live_prices = {"TOP1": 153.40, "SHORT1": 216.20, "TOP3": 312.80, "BACKUP1": 424.50, "BACKUP2": 182.10}
+    monkeypatch.setattr(
+        orch.market_adapter,
+        "get_realtime_poll_quote",
+        lambda sym, exchange="NSE", ttl_sec=4.0: {
+            "symbol": sym,
+            "exchange": exchange,
+            "status": "OK",
+            "ltp": live_prices[sym],
+            "prev_close": live_prices[sym] * 0.99,
+            "provider": "yahoo_chart_1m_rt",
+            "retrieval_timestamp": "2026-12-15 12:32:05 IST",
+            "freshness": "FRESH",
+        },
+    )
+
+    orig_orch = fastapi_app.ORCH
+    fastapi_app.ORCH = orch
+    monkeypatch.setenv("API_AUTH_TOKEN", "top3-test-secret")
+    monkeypatch.setattr(settings, "API_AUTH_TOKEN", "top3-test-secret")
+    try:
+        client = TestClient(fastapi_app.app)
+        orch.refresh_trending_picks(max_picks=12, deep_analyze_count=0)
+
+        # 1. Live trending endpoint continuously updates Entry/SL/T1/T2 to match current LTP
+        live_resp = client.get("/api/trending?live=1").json()
+        assert live_resp["ok"] is True
+        by_sym = {p["symbol"]: p for p in live_resp["trending_picks"]}
+        assert by_sym["TOP1"]["entry"] == 153.40
+        assert by_sym["TOP1"]["ltp"] == 153.40
+        assert by_sym["TOP1"]["entry_live_synced"] is True
+        assert 0 < by_sym["TOP1"]["sl"] < 153.40 < by_sym["TOP1"]["t1"] < by_sym["TOP1"]["t2"]
+        assert by_sym["TOP1"]["rr"] == 3.0
+
+        assert by_sym["SHORT1"]["entry"] == 216.20
+        assert 0 < by_sym["SHORT1"]["t2"] < by_sym["SHORT1"]["t1"] < 216.20 < by_sym["SHORT1"]["sl"]
+        assert by_sym["SHORT1"]["rr"] == 3.0
+
+        # Subsequent live price tick immediately shifts Entry again
+        live_prices["TOP1"] = 155.15
+        orch._last_top_live_quote_ts = 0.0
+        live_resp2 = client.get("/api/trending?live=1").json()
+        top1_v2 = next(p for p in live_resp2["trending_picks"] if p["symbol"] == "TOP1")
+        assert top1_v2["entry"] == 155.15
+        assert top1_v2["sl"] < 155.15 < top1_v2["t1"] < top1_v2["t2"]
+
+        # 2. Protected POST /api/trending/reject rejects individual stock & promotes next stock
+        unauth = client.post("/api/trending/reject", json={"symbol": "SHORT1", "exchange": "NSE"})
+        assert unauth.status_code == 401
+
+        rej = client.post(
+            "/api/trending/reject",
+            headers={"X-API-Key": "top3-test-secret"},
+            json={"symbol": "SHORT1", "exchange": "NSE"},
+        )
+        assert rej.status_code == 200
+        rj = rej.json()
+        assert rj["ok"] is True
+        assert rj["rejected_symbol"] == "SHORT1"
+        assert "SHORT1" in rj["rejected_symbols"]
+        top3_after = [p["symbol"] for p in rj["trending_picks"][:3]]
+        assert top3_after == ["TOP1", "TOP3", "BACKUP1"]
+
+        # Persistence across fresh orchestrator reload (same IST day)
+        reloaded = MultiAgentOrchestrator(storage=tmp_storage)
+        reloaded.running = False
+        reloaded.scanner_stocks = orch.scanner_stocks
+        assert reloaded.get_rejected_top_symbols() == ["SHORT1"]
+        reloaded_syms = [p["symbol"] for p in reloaded._build_trending_picks_snapshot(max_picks=3)]
+        assert "SHORT1" not in reloaded_syms
+        assert "BACKUP1" in reloaded_syms
+
+        # Yesterday's rejection date expires cleanly
+        tmp_storage.set_setting("top3_rejected_symbols", json.dumps({"date": "2020-01-01", "symbols": ["TOP1"]}))
+        assert reloaded.get_rejected_top_symbols() == []
+
+        # Restore works cleanly
+        tmp_storage.set_setting(
+            "top3_rejected_symbols",
+            json.dumps({"date": datetime.datetime.now(IST).strftime("%Y-%m-%d"), "symbols": ["SHORT1"]}),
+        )
+        rst = client.post(
+            "/api/trending/reset-rejected",
+            headers={"X-API-Key": "top3-test-secret"},
+            json={},
+        )
+        assert rst.status_code == 200 and rst.json()["rejected_symbols"] == []
+        assert "SHORT1" in [p["symbol"] for p in rst.json()["trending_picks"][:3]]
+    finally:
+        fastapi_app.ORCH = orig_orch

@@ -8,7 +8,7 @@ import {
   esc, fmtINR, fmtCompactINR, fmtPct, infoTip, buildPlainEnglishWhy, humanizeTag, cleanEngineSummary,
   getExchangeBadge, getMarketFreshnessSummary,
 } from "/js/branding.js";
-import { openSetupDetailSheet, showToast, safeRenderWidget, getRiskSizingProfile, computeSafeSetupQty } from "/js/ui.js";
+import { openSetupDetailSheet, syncSetupDetailSheetLive, showToast, safeRenderWidget, getRiskSizingProfile, computeSafeSetupQty } from "/js/ui.js";
 
 function skelCards(n = 3) {
   return Array.from({ length: n }, () => `
@@ -104,7 +104,35 @@ function bindStockQuickBar(root, store, onDone) {
 }
 
 /* ═══════════════ ROUTE 1: HOME / TOP PICKS ═══════════════ */
+function filterHomeTopPicks(st) {
+  const rejectedSet = new Set(
+    (Array.isArray(st?.rejected_top_symbols) ? st.rejected_top_symbols : []).map((s) => String(s || "").toUpperCase())
+  );
+  let picks = (st?.trending_picks || [])
+    .filter((p) => Number(p.ltp || p.entry || 0) >= 90 && !rejectedSet.has(String(p.symbol || "").toUpperCase()))
+    .slice(0, 3);
+  if (!picks.length && st?.watchlist?.items?.length && !rejectedSet.size) {
+    picks = st.watchlist.items.filter((w) => Number(w.entry_zone_high || 0) >= 90).slice(0, 3).map((w) => ({
+      symbol: w.symbol,
+      sector: w.sector,
+      ltp: w.entry_zone_high,
+      direction: w.bias,
+      entry: w.entry_zone_high,
+      sl: w.stop_loss,
+      t1: w.target_1,
+      t2: w.target_2,
+      rr: w.risk_reward,
+      confidence: w.confidence,
+      setup: w.gap_status || "PLANNER",
+    }));
+  }
+  return picks;
+}
+
 export function mountHome(mountEl, store, router) {
+  let renderedSyms = [];
+  let currentPicks = [];
+
   const render = () => safeRenderWidget(mountEl, () => {
     const st = store.state;
     const loading = store.loading && !st;
@@ -127,23 +155,11 @@ export function mountHome(mountEl, store, router) {
         ? `${ms.day || ""}, ${ms.date} · ${reasonTxt} (IST)`
         : `${ms.timezone || "Asia/Kolkata"}`;
 
-    // Choose Top 3 non-penny (>= ₹90) candidate setups sorted cleanly by AI + Confidence score
-    let picks = (st?.trending_picks || []).filter((p) => Number(p.ltp || p.entry || 0) >= 90).slice(0, 3);
-    if (!picks.length && st?.watchlist?.items?.length) {
-      picks = st.watchlist.items.filter((w) => Number(w.entry_zone_high || 0) >= 90).slice(0, 3).map((w) => ({
-        symbol: w.symbol,
-        sector: w.sector,
-        ltp: w.entry_zone_high,
-        direction: w.bias,
-        entry: w.entry_zone_high,
-        sl: w.stop_loss,
-        t1: w.target_1,
-        t2: w.target_2,
-        rr: w.risk_reward,
-        confidence: w.confidence,
-        setup: w.gap_status || "PLANNER",
-      }));
-    }
+    const rejectedSyms = Array.isArray(st?.rejected_top_symbols) ? st.rejected_top_symbols : [];
+    const picks = filterHomeTopPicks(st);
+    currentPicks = picks;
+    renderedSyms = picks.map((p) => String(p.symbol || "").toUpperCase());
+    const liveMarketActive = !store.isMarketClosed();
 
     const cues = st?.watchlist?.global_cues || {};
     const nifty = cues.NIFTY_50 || {};
@@ -154,12 +170,13 @@ export function mountHome(mountEl, store, router) {
       <div class="dx-page-head">
         <div>
           <h1 class="dx-h1">Today's Top Picks</h1>
-          <p class="dx-sub">Curated non-penny NSE setups (&ge; ₹90) — vetted across volume, chart structure &amp; live news.</p>
+          <p class="dx-sub">Curated non-penny NSE setups (&ge; ₹90) — live market Entry syncing, individual reject &amp; multi-agent R:R 1:3.</p>
         </div>
         <div class="dx-head-meta">
           <button type="button" class="dx-btn-gold dx-btn-sm" id="home-send-tg-pick">Send 09:15 Best Pick to Telegram</button>
           <button type="button" class="dx-btn-outline dx-btn-sm" id="home-send-wa-top3">Send Top 3 to WhatsApp</button>
-          <span class="dx-muted-sm">${esc(fresh.shortText)}</span>
+          ${rejectedSyms.length > 0 ? `<button type="button" class="dx-btn-ghost dx-btn-sm" id="home-restore-rejected" title="Restore skipped Top 3 stocks">Restore Rejected (${rejectedSyms.length})</button>` : ""}
+          <span class="dx-muted-sm" id="home-fresh-lbl">${esc(fresh.shortText)}</span>
           <button type="button" class="dx-btn-outline dx-btn-sm" id="home-refresh-btn">↻ Refresh</button>
         </div>
       </div>
@@ -205,26 +222,26 @@ export function mountHome(mountEl, store, router) {
           const safeQty = computeSafeSetupQty(st, entry, sl);
           const why = buildPlainEnglishWhy(p);
           return `
-            <article class="dx-card dx-setup-card" data-pick-idx="${i}" tabindex="0" role="button" aria-label="Inspect ${esc(p.symbol)} setup details">
+            <article class="dx-card dx-setup-card" data-pick-idx="${i}" data-sym="${esc(p.symbol)}" tabindex="0" role="button" aria-label="Inspect ${esc(p.symbol)} setup details">
               <div class="dx-sc-head">
                 <div class="dx-sc-id">
                   <div class="dx-sc-title-row">
                     <span class="dx-rank-chip">#${i + 1}</span>
                     <strong class="dx-sc-sym">${esc(p.symbol)}</strong>
                   </div>
-                  <div class="dx-sc-ltp">${fmtINR(p.ltp || entry)}</div>
+                  <div class="dx-sc-ltp" data-live-field="ltp">${fmtINR(p.ltp || entry)}</div>
                 </div>
                 <span class="dx-badge ${dirCls}">${esc(dirLabel)}</span>
               </div>
               <div class="dx-sc-nums">
-                <div><span class="dx-k">Entry</span><strong>${fmtINR(entry)}</strong></div>
-                <div><span class="dx-k">Stop Loss</span><strong class="neg">${fmtINR(sl)}</strong></div>
-                <div><span class="dx-k">Target 1</span><strong class="pos">${fmtINR(t1)}</strong></div>
+                <div><span class="dx-k">Entry ${(liveMarketActive || p.entry_live_synced) ? '<span class="dx-live-pill" title="Continuously synced to market price">LIVE</span>' : ""}</span><strong data-live-field="entry">${fmtINR(entry)}</strong></div>
+                <div><span class="dx-k">Stop Loss</span><strong class="neg" data-live-field="sl">${fmtINR(sl)}</strong></div>
+                <div><span class="dx-k">Target 1</span><strong class="pos" data-live-field="t1">${fmtINR(t1)}</strong></div>
               </div>
               <div class="dx-conviction">
                 <div class="dx-conv-top">
                   <span><strong>${conf}% Conviction</strong> ${infoTip("R:R")}</span>
-                  <span>R:R <strong>1:${p.rr || 3}</strong> · 1X <strong class="gold">${safeQty} sh</strong></span>
+                  <span>R:R <strong>1:${p.rr || 3}</strong> · 1X <strong class="gold" data-live-field="qty">${safeQty} sh</strong></span>
                 </div>
                 <div class="dx-conv-track" role="progressbar" aria-valuenow="${conf}" aria-valuemin="0" aria-valuemax="100" aria-label="AI conviction ${conf} percent">
                   <span class="dx-conv-fill" style="width:${conf}%"></span>
@@ -235,18 +252,22 @@ export function mountHome(mountEl, store, router) {
               <div class="dx-sc-actions">
                 <button type="button" class="dx-btn-gold dx-btn-sm" data-val-idx="${i}">Check Setup</button>
                 <button type="button" class="dx-btn-outline dx-btn-sm" data-chart-idx="${i}">Open Chart</button>
+                <button type="button" class="dx-btn-reject dx-btn-sm" data-reject-idx="${i}" data-reject-sym="${esc(p.symbol)}" title="Reject ${esc(p.symbol)} and show next stock">✕ Reject</button>
               </div>
             </article>`;
         }).join("") : `
           <div class="dx-card dx-empty-wide">
-            <h3>${scannerLoading ? "Loading NSE stocks..." : scannerCount === 0 ? "Market data unavailable" : "No setups meet R:R &ge; 1:3 right now"}</h3>
+            <h3>${scannerLoading ? "Loading NSE stocks..." : scannerCount === 0 ? "Market data unavailable" : rejectedSyms.length > 0 ? "All matching Top Picks rejected for today" : "No setups meet R:R &ge; 1:3 right now"}</h3>
             <p class="dx-muted-sm">${scannerLoading
               ? "DHANVIX is fetching the NSE/BSE cash-equity universe. Stock cards will appear automatically when the first scan completes."
               : scannerCount === 0
                 ? esc(st?.scanner?.error || "The market-data provider has not returned usable prices yet. Check System Health or retry the scan.")
-                : "The scanner loaded " + scannerCount + " stocks, but none currently passed the high-conviction setup filter. Open the scanner to inspect the full ranked list."}</p>
+                : rejectedSyms.length > 0
+                  ? `You skipped ${rejectedSyms.length} setup${rejectedSyms.length === 1 ? "" : "s"} for today's session. Restore rejected stocks to bring candidates back into Top 3.`
+                  : "The scanner loaded " + scannerCount + " stocks, but none currently passed the high-conviction setup filter. Open the scanner to inspect the full ranked list."}</p>
             <div class="dx-row-gap">
-              <button type="button" class="dx-btn-gold" id="empty-go-scanner">Open All-NSE Scanner</button>
+              ${rejectedSyms.length > 0 ? `<button type="button" class="dx-btn-gold" id="empty-restore-rejected">Restore Rejected Stocks (${rejectedSyms.length})</button>` : ""}
+              <button type="button" class="${rejectedSyms.length > 0 ? "dx-btn-outline" : "dx-btn-gold"}" id="empty-go-scanner">Open All-NSE Scanner</button>
               <button type="button" class="dx-btn-outline" id="empty-run-plan">Run Planner</button>
             </div>
           </div>`}
@@ -370,37 +391,151 @@ export function mountHome(mountEl, store, router) {
       showToast("Planner updated", "gold");
     });
 
+    const handleRestoreRejected = async (btn) => {
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Restoring...";
+      }
+      try {
+        await store.resetRejectedTopPicks();
+        showToast("Restored rejected Top 3 stocks", "pos");
+      } catch (err) {
+        showToast(`Restore failed: ${err?.message || "error"}`, "neg");
+        if (btn) btn.disabled = false;
+      }
+    };
+    mountEl.querySelector("#home-restore-rejected")?.addEventListener("click", (e) => handleRestoreRejected(e.currentTarget));
+    mountEl.querySelector("#empty-restore-rejected")?.addEventListener("click", (e) => handleRestoreRejected(e.currentTarget));
+
     mountEl.querySelectorAll("[data-pick-idx]").forEach((card) => {
       const i = Number(card.dataset.pickIdx);
-      const pick = picks[i];
       card.addEventListener("click", (e) => {
         if (e.target.closest("button")) return;
-        openSetupDetailSheet(pick, store, router);
+        const pick = currentPicks[i];
+        if (pick) openSetupDetailSheet(pick, store, router);
       });
       card.addEventListener("keydown", (e) => {
         if ((e.key === "Enter" || e.key === " ") && !e.target.closest("button")) {
           e.preventDefault();
-          openSetupDetailSheet(pick, store, router);
+          const pick = currentPicks[i];
+          if (pick) openSetupDetailSheet(pick, store, router);
         }
       });
     });
 
     mountEl.querySelectorAll("[data-val-idx]").forEach((b) => {
-      b.addEventListener("click", () => openSetupDetailSheet(picks[Number(b.dataset.valIdx)], store, router));
+      b.addEventListener("click", () => {
+        const pick = currentPicks[Number(b.dataset.valIdx)];
+        if (pick) openSetupDetailSheet(pick, store, router);
+      });
     });
     mountEl.querySelectorAll("[data-chart-idx]").forEach((b) => {
       b.addEventListener("click", async () => {
-        const p = picks[Number(b.dataset.chartIdx)];
+        const p = currentPicks[Number(b.dataset.chartIdx)];
         if (!p) return;
         await store.analyzeSymbol(p.symbol);
         router.navigate("pro-chart");
+      });
+    });
+    mountEl.querySelectorAll("[data-reject-idx]").forEach((b) => {
+      b.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const idx = Number(b.dataset.rejectIdx);
+        const p = currentPicks[idx];
+        const sym = p?.symbol || b.dataset.rejectSym;
+        if (!sym || b.disabled) return;
+        b.disabled = true;
+        b.textContent = "Skipping...";
+        try {
+          const res = await store.rejectTopPick(sym, p?.exchange || "NSE");
+          const nextPicks = filterHomeTopPicks(res?.state || store.state);
+          const nextReplacement = nextPicks.find((np) => !renderedSyms.includes(String(np.symbol || "").toUpperCase()));
+          showToast(
+            nextReplacement
+              ? `Rejected ${sym} · Loaded ${nextReplacement.symbol}`
+              : `Rejected ${sym}`,
+            "gold"
+          );
+        } catch (err) {
+          showToast(`Reject failed: ${err?.message || "error"}`, "neg");
+          b.disabled = false;
+          b.textContent = "✕ Reject";
+        }
       });
     });
   });
 
   render();
   const unsub = store.subscribe(render);
-  return { unmount: () => unsub() };
+
+  let liveBusy = false;
+  const applyLiveTick = async () => {
+    if (liveBusy || !mountEl.isConnected || document.visibilityState !== "visible") return;
+    if (!store.state) return;
+    liveBusy = true;
+    try {
+      const res = await store.fetchLiveTrending();
+      if (!res || !mountEl.isConnected) return;
+      const nextPicks = filterHomeTopPicks(store.state);
+      const nextSyms = nextPicks.map((p) => String(p.symbol || "").toUpperCase());
+      if (nextSyms.join("|") !== renderedSyms.join("|")) {
+        render();
+        return;
+      }
+      nextPicks.forEach((p, idx) => {
+        const prev = currentPicks[idx] || {};
+        const prevEntry = Number(prev.entry || prev.ltp || 0);
+        const entry = Number(p.entry || p.ltp || 0);
+        const sl = Number(p.sl || 0);
+        const t1 = Number(p.t1 || 0);
+        const safeQty = computeSafeSetupQty(store.state, entry, sl);
+        currentPicks[idx] = p;
+
+        const card = Array.from(mountEl.querySelectorAll(".dx-setup-card")).find((el) => el.dataset.sym === String(p.symbol || ""));
+        if (card) {
+          const ltpEl = card.querySelector('[data-live-field="ltp"]');
+          const enEl = card.querySelector('[data-live-field="entry"]');
+          const slEl = card.querySelector('[data-live-field="sl"]');
+          const t1El = card.querySelector('[data-live-field="t1"]');
+          const qtyEl = card.querySelector('[data-live-field="qty"]');
+          if (ltpEl) ltpEl.textContent = fmtINR(p.ltp || entry);
+          if (enEl) enEl.textContent = fmtINR(entry);
+          if (slEl) slEl.textContent = fmtINR(sl);
+          if (t1El) t1El.textContent = fmtINR(t1);
+          if (qtyEl) qtyEl.textContent = `${safeQty} sh`;
+          if (prevEntry > 0 && entry > 0 && Math.abs(entry - prevEntry) >= 0.01) {
+            const tickCls = entry > prevEntry ? "dx-tick-up" : "dx-tick-down";
+            [ltpEl, enEl].forEach((el) => {
+              if (!el) return;
+              el.classList.remove("dx-tick-up", "dx-tick-down");
+              void el.offsetWidth;
+              el.classList.add(tickCls);
+            });
+          }
+        }
+        syncSetupDetailSheetLive(p, store);
+      });
+      const freshEl = mountEl.querySelector("#home-fresh-lbl");
+      if (freshEl && res.live_updated_ist) {
+        freshEl.textContent = getMarketFreshnessSummary(store.state, store.cachedAtIst).shortText;
+      }
+    } finally {
+      liveBusy = false;
+    }
+  };
+
+  const initialTickTimer = setTimeout(() => applyLiveTick(), 500);
+  const liveInterval = setInterval(() => {
+    if (!store.isMarketClosed()) applyLiveTick();
+  }, 5000);
+
+  return {
+    unmount: () => {
+      clearTimeout(initialTickTimer);
+      clearInterval(liveInterval);
+      unsub();
+    },
+  };
 }
 
 /* ═══════════════ ROUTE 2: SIGNALS (CONFLUENCE + TICKET) ═══════════════ */
