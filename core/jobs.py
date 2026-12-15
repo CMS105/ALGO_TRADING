@@ -596,6 +596,11 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
             orchestrator.scan_ema_20_200_crossovers(timeframes=("15m",), notify_telegram=True)
         except Exception:
             pass
+        try:
+            if hasattr(orchestrator, "send_top3_to_whatsapp"):
+                orchestrator.send_top3_to_whatsapp(force=False)
+        except Exception:
+            pass
         return f"Scanned {len(stocks)} cash equities"
 
     if jtype == JobType.SYMBOL_ANALYSIS:
@@ -623,7 +628,13 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
 
     if jtype == JobType.DAILY_TOP_PICKS:
         orchestrator.refresh_cash_scanner(force=True)
+        orchestrator.refresh_trending_picks(max_picks=6, deep_analyze_count=3)
         out = orchestrator.send_daily_0910_alert()
+        try:
+            if hasattr(orchestrator, "send_top3_to_whatsapp"):
+                orchestrator.send_top3_to_whatsapp(force=False)
+        except Exception:
+            pass
         return f"Daily 09:10 picks processed ({len(out.get('picks') or [])} picks)"
 
     if jtype == JobType.POSITION_MONITOR:

@@ -187,6 +187,8 @@ class AlertConfig:
     WHATSAPP_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("WHATSAPP_RATE_LIMIT_PER_MINUTE", "10"))
     WHATSAPP_TEMPLATE_NAME: str = os.getenv("WHATSAPP_TEMPLATE_NAME", "")
     WHATSAPP_TEMPLATE_LANG: str = os.getenv("WHATSAPP_TEMPLATE_LANG", "en_IN")
+    WHATSAPP_TOP3_ONLY: bool = os.getenv("WHATSAPP_TOP3_ONLY", "true").strip().lower() in ("1", "true", "yes")
+    WHATSAPP_TOP3_COOLDOWN_SECONDS: int = int(os.getenv("WHATSAPP_TOP3_COOLDOWN_SECONDS", "1800"))
     # Preserved fields kept inert so deprecated unofficial CallMeBot configs never activate
     WHATSAPP_PROVIDER: str = "NONE"
     WHATSAPP_PHONE: str = ""
