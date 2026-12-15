@@ -237,7 +237,7 @@ class MultiAgentOrchestrator:
             try:
                 rows = self.refresh_cash_scanner(force=True)
                 if rows:
-                    self.refresh_trending_picks(max_picks=6, deep_analyze_count=0)
+                    self.refresh_trending_picks(max_picks=6, deep_analyze_count=3)
                     self.broadcast_state()
                     logger.info(
                         f"API market-data refresh populated {len(rows)} NSE/BSE stocks; "
@@ -1029,7 +1029,8 @@ class MultiAgentOrchestrator:
         picks: List[Dict[str, Any]] = []
         for idx, s in enumerate(candidates, 1):
             sym = s["symbol"]
-            cached = self.analysis_cache.get(sym)
+            ex = str(s.get("exchange") or "NSE").upper().strip()
+            cached = self.analysis_cache.get(f"{ex}:{sym}") or self.analysis_cache.get(sym)
             dec = (cached or {}).get("decision") or {}
             ind = (cached or {}).get("indicators") or {}
             ltp = float(ind.get("ltp") or s.get("ltp") or 0.0)
@@ -1044,19 +1045,36 @@ class MultiAgentOrchestrator:
                 and not dec.get("risk_vetoes")
                 and not dec.get("strategy_disabled")
             )
+            scanner_bias = str(s.get("bias") or "").upper()
+            fallback_dir = "SHORT" if (scanner_bias == "BEARISH" or (scanner_bias != "BULLISH" and float(s.get("pct_change") or 0.0) < 0)) else "LONG"
+            cand_dir = str(dec.get("trade_decision") or dec.get("candidate_direction") or "").upper()
+            if cand_dir not in ("LONG", "SHORT"):
+                cand_dir = fallback_dir
             direction = str(dec.get("trade_decision") or dec.get("direction")).upper() if validated else "WAIT"
-            entry = float(dec.get("entry") or round(ltp, 2)) if validated else round(ltp, 2)
-            if validated and dec.get("sl"):
-                sl = float(dec["sl"])
-                t1 = float(dec.get("t1") or entry)
-                t2 = float(dec.get("t2") or t1)
-                rr = float(dec.get("rr") or 3.0)
+
+            dec_entry = float(dec.get("entry") or 0.0)
+            dec_sl = float(dec.get("sl") or 0.0)
+            dec_t1 = float(dec.get("t1") or 0.0)
+            dec_t2 = float(dec.get("t2") or dec_t1)
+            dec_geom_ok = (
+                dec_entry > 0 and dec_sl > 0 and dec_t1 > 0
+                and ((cand_dir == "LONG" and dec_sl < dec_entry < dec_t1 <= dec_t2)
+                     or (cand_dir == "SHORT" and dec_t2 <= dec_t1 < dec_entry < dec_sl))
+            )
+            if cached and dec_geom_ok:
+                entry = round(dec_entry, 2)
+                sl = round(dec_sl, 2)
+                t1 = round(dec_t1, 2)
+                t2 = round(dec_t2, 2)
+                rr = round(abs(t1 - entry) / max(0.05, abs(entry - sl)), 2)
             else:
-                r_dist = max(0.3, 0.85 * atr)
-                sl = round(max(0.5, entry - r_dist) if direction == "LONG" else entry + r_dist, 2)
+                entry = round(ltp, 2)
+                # Scale daily ATR cleanly to realistic intraday 5m/15m SL bounds (0.50%-1.25% of entry)
+                intraday_r = min(entry * 0.0125, max(0.3, entry * 0.005, 0.28 * atr))
+                sl = round(max(0.5, entry - intraday_r) if cand_dir == "LONG" else entry + intraday_r, 2)
                 actual_r = max(0.05, round(abs(entry - sl), 2))
-                t1 = round(entry + 3.0 * actual_r if direction == "LONG" else max(0.5, entry - 3.0 * actual_r), 2)
-                t2 = round(entry + 4.0 * actual_r if direction == "LONG" else max(0.5, entry - 4.0 * actual_r), 2)
+                t1 = round(entry + 3.0 * actual_r if cand_dir == "LONG" else max(0.5, entry - 3.0 * actual_r), 2)
+                t2 = round(entry + 4.0 * actual_r if cand_dir == "LONG" else max(0.5, entry - 4.0 * actual_r), 2)
                 rr = round(abs(t1 - entry) / actual_r, 2)
 
             conf = int((cached or {}).get("confidence") or min(88, max(50, int(45 + float(s.get("priority_score") or 20) * 0.45))))
@@ -1075,6 +1093,7 @@ class MultiAgentOrchestrator:
             picks.append({
                 "rank": idx,
                 "symbol": sym,
+                "exchange": ex,
                 "name": s.get("name", sym),
                 "sector": s.get("sector", "NSE"),
                 "ltp": round(ltp, 2),
@@ -1083,6 +1102,7 @@ class MultiAgentOrchestrator:
                 "atr_14": round(atr, 2),
                 "setup": s.get("setup", "TRENDING"),
                 "direction": direction,
+                "candidate_direction": cand_dir,
                 "entry": round(entry, 2),
                 "sl": round(sl, 2),
                 "t1": round(t1, 2),
@@ -1103,30 +1123,49 @@ class MultiAgentOrchestrator:
             })
         return picks
 
+    def _get_cached_analysis_entry(self, sym: str, exchange: str = "NSE") -> Optional[Dict[str, Any]]:
+        ex = str(exchange or "NSE").upper().strip()
+        return self.analysis_cache.get(f"{ex}:{sym}") or self.analysis_cache.get(sym)
+
     def refresh_trending_picks(self, max_picks: int = 6, deep_analyze_count: int = 3) -> List[Dict[str, Any]]:
         if not self.scanner_stocks:
             self.refresh_cash_scanner(force=True)
         candidates = self._score_trending_candidates(self.scanner_stocks, max_picks=max_picks)
-        # Stagger continuous deep 8-agent chart/pattern/SMC/confluence analysis on top trending candidates
+        # Prioritize non-penny Top 3 candidates first, then refresh oldest cached entries
         analyzed_now = 0
         now_ts = time.time()
-        # First fill uncached candidates, then refresh oldest cached entries
+        min_home_px = 90.0
+        indexed = list(enumerate(candidates))
         ordered = sorted(
-            candidates,
-            key=lambda s: float((self.analysis_cache.get(s["symbol"]) or {}).get("_cached_ts", 0.0)),
+            indexed,
+            key=lambda pair: (
+                0 if float(pair[1].get("ltp") or 0.0) >= min_home_px and pair[0] < 3 else 1,
+                float((self._get_cached_analysis_entry(pair[1]["symbol"], pair[1].get("exchange", "NSE")) or {}).get("_cached_ts", 0.0)),
+                pair[0],
+            ),
         )
-        for cand in ordered:
+        rec_val = bool(settings.worker.ENABLE_EMBEDDED_WORKERS)
+        for _, cand in ordered:
             if analyzed_now >= deep_analyze_count:
                 break
             sym = cand["symbol"]
-            prev_ts = float((self.analysis_cache.get(sym) or {}).get("_cached_ts", 0.0))
+            ex = str(cand.get("exchange") or "NSE").upper().strip()
+            prev_ts = float((self._get_cached_analysis_entry(sym, ex) or {}).get("_cached_ts", 0.0))
             if now_ts - prev_ts < 55.0 and prev_ts > 0:
                 continue
             try:
-                self.analyze_symbol(sym, timeframe="5m", enforce_time_rules=False, set_active=False, prefer_cache=False)
+                self.analyze_symbol(
+                    sym,
+                    timeframe="5m",
+                    enforce_time_rules=False,
+                    set_active=False,
+                    prefer_cache=False,
+                    exchange=ex,
+                    record_validation=rec_val,
+                )
                 analyzed_now += 1
             except Exception as exc:
-                logger.warning(f"Background trending analysis error for {sym}: {exc}")
+                logger.warning(f"Background trending analysis error for {ex}:{sym}: {exc}")
 
         picks = self._build_trending_picks_snapshot(max_picks=max_picks)
         with self.lock:
@@ -1142,6 +1181,7 @@ class MultiAgentOrchestrator:
         prefer_cache: bool = False,
         exchange: Optional[str] = None,
         block_stale_data: Optional[bool] = None,
+        record_validation: bool = True,
     ) -> Dict[str, Any]:
         raw_in = str(symbol or "RELIANCE").strip().upper()
         if raw_in.endswith(".BO"):
@@ -1336,7 +1376,7 @@ class MultiAgentOrchestrator:
                 "explanation": "RL shadow applies only to validated 5m/15m intraday cash bars.",
             }
             validation_res: Dict[str, Any] = {}
-            if tf in ("5m", "15m"):
+            if tf in ("5m", "15m") and record_validation:
                 try:
                     idx_df = None
                     try:
@@ -1453,7 +1493,7 @@ class MultiAgentOrchestrator:
             )
             d["multi_agent"] = multi_agent_consensus
 
-            if d.get("signal_active"):
+            if record_validation and d.get("signal_active"):
                 recent_sigs = self.storage.get_signals_journal(limit=100)
                 already = any(
                     s["symbol"] == sym

@@ -131,15 +131,16 @@ export function buildPlainEnglishWhy(pick, analysis = null) {
   const agree = pick?.agreeing_factors ?? analysis?.decision?.agreeing_factors ?? 0;
   const setupRaw = String(pick?.setup || analysis?.decision?.strategy || "intraday setup").replace(/[▲▼]/g, "").trim();
   const setup = humanizeTag(setupRaw, "Intraday Setup");
-  const dir = String(pick?.direction || analysis?.decision?.candidate_direction || "LONG").toUpperCase();
+  const rawDir = String(pick?.direction || "WAIT").toUpperCase();
+  const dir = String((rawDir !== "WAIT" ? rawDir : null) || pick?.candidate_direction || analysis?.decision?.candidate_direction || "LONG").toUpperCase();
   const rv = pick?.vol_surge ?? analysis?.indicators?.rel_volume;
   const ltp = pick?.ltp ?? analysis?.indicators?.ltp;
   const vwap = analysis?.indicators?.vwap;
   const mlProb = pick?.ml_prob ?? (analysis?.aiml?.ml_direction ? Math.max(analysis.aiml.ml_bull_prob || 50, analysis.aiml.ml_bear_prob || 50) : null);
   const parts = [];
 
-  if (agree > 0) parts.push(`${agree} of 6 factors agree (${dir})`);
-  else parts.push(`${dir} bias · ${setup}`);
+  if (agree > 0) parts.push(`${agree} of 6 factors favor ${dir}${rawDir === "WAIT" ? " (awaiting confluence)" : ""}`);
+  else parts.push(`${dir} bias${rawDir === "WAIT" ? " (watch)" : ""} · ${setup}`);
 
   if (vwap && ltp) {
     parts.push(Number(ltp) >= Number(vwap) ? "trading above VWAP" : "trading below VWAP");

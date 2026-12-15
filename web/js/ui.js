@@ -88,7 +88,10 @@ export function openSetupDetailSheet(pick, store, router) {
   const sl = Number(pick.sl || pick.stop_loss || 0);
   const t1 = Number(pick.t1 || pick.target_1 || pick.expected_high || 0);
   const t2 = Number(pick.t2 || pick.target_2 || t1);
-  const dir = String(pick.direction || (pick.bias === "BEARISH" ? "SHORT" : "LONG")).toUpperCase();
+  const rawDir = String(pick.direction || "").toUpperCase();
+  const dir = (rawDir === "LONG" || rawDir === "SHORT")
+    ? rawDir
+    : (String(pick.candidate_direction || (pick.bias === "BEARISH" ? "SHORT" : (t1 > 0 && entry > 0 && t1 < entry ? "SHORT" : "LONG"))).toUpperCase() === "SHORT" ? "SHORT" : "LONG");
   const qtySafe = computeSafeSetupQty(store.state, entry, sl);
   const chargesEst = Math.max(8, Math.round(qtySafe * entry * 0.0008));
   const analysis = store.state?.analysis?.symbol === pick.symbol ? store.state.analysis : null;
@@ -97,7 +100,7 @@ export function openSetupDetailSheet(pick, store, router) {
   body.innerHTML = `
     <div class="dx-sheet-head">
       <div>
-        <span class="dx-badge ${dir === "SHORT" ? "neg" : "pos"}">${esc(dir)} SETUP</span>
+        <span class="dx-badge ${dir === "SHORT" ? "neg" : "pos"}">${esc(dir)} ${rawDir === "WAIT" ? "WATCH" : "SETUP"}</span>
         <h2 class="dx-sheet-title">${esc(pick.symbol)} <span class="dx-mono">${fmtINR(pick.ltp || entry)}</span></h2>
         <div class="dx-muted-sm">${esc(pick.name || pick.symbol)} · ${esc(pick.sector || "NSE Cash EQ")}</div>
       </div>
