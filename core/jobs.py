@@ -653,6 +653,12 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
         from core.adaptive_calibration import check_performance_deterioration_alerts, compute_live_calibration_profile
         cal_prof = compute_live_calibration_profile(orchestrator.storage)
         check_performance_deterioration_alerts(orchestrator.storage, alerts=orchestrator.alerts)
+        try:
+            from core.rl.intelligence import run_daily_learning_intelligence_pipeline
+
+            run_daily_learning_intelligence_pipeline(orchestrator.storage)
+        except Exception as _intel_exc:
+            logger.warning("Post-market RL intelligence pipeline warning: %s", _intel_exc)
         res = orchestrator.run_planner_tracked("POST_MARKET_1535")
         journal = orchestrator.storage.get_signals_journal(limit=40)
         closed_today = [j for j in journal if j.get("status") in ("WIN_T1", "WIN_T2", "STOP_LOSS", "INVALIDATED")]
@@ -661,7 +667,7 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
                 "📊 DHANVIX — POST-MARKET SESSION REVIEW",
                 f"• Summary: {res.get('summary', '')}",
                 f"• Closed Signals: {len(closed_today)}",
-                f"• Validation Resolved: shadow={val_eod['shadow_resolved']}, paper={val_eod['paper_transitions']}",
+                f"• Validation Resolved: shadow={val_eod.get('shadow_resolved', 0)}, paper={val_eod.get('paper_transitions', 0)}",
                 f"• Calibrated Samples: {cal_prof.get('total_samples', 0)}",
             ]),
             symbol="SUMMARY",
@@ -674,6 +680,12 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
     if jtype == JobType.RL_RESEARCH_MAINTENANCE:
         pruned = JobQueueService(orchestrator.storage).prune_old_completed_jobs(older_than_days=7)
         hist_pruned = orchestrator.storage.prune_operational_history()
+        try:
+            from core.rl.intelligence import run_daily_learning_intelligence_pipeline
+
+            run_daily_learning_intelligence_pipeline(orchestrator.storage)
+        except Exception as _intel_exc:
+            logger.warning("Maintenance RL intelligence refresh warning: %s", _intel_exc)
         cal_msg = "unchanged"
         try:
             cal = getattr(orchestrator, "market_calendar", None)

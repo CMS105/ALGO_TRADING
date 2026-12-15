@@ -348,9 +348,11 @@ def test_07_position_sizing_and_insufficient_capital():
     assert sel_ok.direction == StrategyDirection.LONG.value
     stop_dist = sel_ok.risk_checks["stop_distance_inr"]
     assert stop_dist > 0
-    expected_qty = min(int(1_000.0 // stop_dist), int(100_000.0 // sel_ok.entry_price))
+    max_risk_budget = 100_000.0 * (float(settings.trading.MAX_RISK_PER_TRADE_PCT) / 100.0)
+    assert abs(sel_ok.risk_checks["max_risk_inr"] - round(max_risk_budget, 2)) <= 0.05
+    expected_qty = min(int(max_risk_budget // stop_dist), int(100_000.0 // sel_ok.entry_price))
     assert sel_ok.risk_checks["position_size_shares"] == expected_qty
-    assert sel_ok.risk_checks["risk_amount_inr"] <= 1_000.0 + 1e-6
+    assert sel_ok.risk_checks["risk_amount_inr"] <= max_risk_budget + 1e-6
 
     tiny_setup = evaluate_strategy_setup(
         df=df,

@@ -450,6 +450,16 @@ def run_cloud_rl_training_cycle(
     eff_min = int(min_experiences if min_experiences is not None else settings.worker.RL_MIN_EXPERIENCES_FOR_TRAIN)
     min_req = max(1, eff_min)
     use_dev_override = bool(settings.worker.RL_DEV_OVERRIDE if dev_override is None else dev_override)
+    try:
+        storage.migrate_repair_rl_experiences()
+    except Exception:
+        pass
+    try:
+        from core.rl.intelligence import run_daily_learning_intelligence_pipeline
+
+        run_daily_learning_intelligence_pipeline(storage)
+    except Exception:
+        pass
     rows = storage.get_rl_experiences(limit=5000, status="FINALIZED")
     prev_jobs = storage.get_rl_training_jobs(limit=5)
     last_exp_cnt = int(prev_jobs[0].get("experience_count") or 0) if prev_jobs and prev_jobs[0].get("status") == "COMPLETED" else 0
@@ -565,11 +575,80 @@ def run_cloud_rl_training_cycle(
         te_items = tuples[i_va:] or tr_items[-2:]
         oos_hash = hashlib.sha256(f"{n}:{i_va}:{te_items[0][2]:.4f}:{te_items[-1][2]:.4f}".encode()).hexdigest()[:16]
 
+        # Robust reward scale on training partition only (never peek at val/test)
+        tr_rewards = np.array([float(x[2]) for x in tr_items], dtype=np.float32)
+        tr_med = float(np.median(tr_rewards)) if len(tr_rewards) else 0.0
+        tr_mad = float(np.median(np.abs(tr_rewards - tr_med))) * 1.4826 if len(tr_rewards) >= 6 else 1.0
+        rew_scale = max(0.75, min(2.0, tr_mad))
+
+        n_win = sum(1 for x in tr_items if float(x[2]) > 0.0)
+        n_loss = max(1, len(tr_items) - n_win)
+        n_long = sum(1 for x in tr_items if int(x[1]) == int(RLAction.LONG))
+        n_short = sum(1 for x in tr_items if int(x[1]) == int(RLAction.SHORT))
+
         policy = DoubleDQNPolicy(model_version=model_version, gamma=0.95, lr=1e-3, hidden_dim=64)
+        nt_added = 0
         for st_v, act_i, rew_v in tr_items:
             done_mask = np.zeros(ACTION_COUNT, dtype=bool)
             done_mask[int(RLAction.NO_TRADE)] = True
-            policy.replay.push(st_v, act_i, rew_v, np.zeros_like(st_v), True, done_mask)
+            norm_r = float(np.clip(float(rew_v) / rew_scale, -2.5, 3.0))
+
+            # Mild capped class-balance weighting (max 2x) for minority outcomes/directions
+            is_minority_out = (n_win < max(1, int(0.35 * len(tr_items))) and float(rew_v) > 0.0) or (
+                n_loss < max(1, int(0.35 * len(tr_items))) and float(rew_v) <= 0.0
+            )
+            is_minority_dir = (act_i == int(RLAction.SHORT) and n_short < max(1, int(0.3 * max(1, n_long)))) or (
+                act_i == int(RLAction.LONG) and n_long < max(1, int(0.3 * max(1, n_short)))
+            )
+            repeats = 2 if (is_minority_out or is_minority_dir) else 1
+            for _ in range(repeats):
+                policy.replay.push(st_v, act_i, norm_r, np.zeros_like(st_v), True, done_mask)
+
+            # Counterfactual NO_TRADE calibration so Q(s, NO_TRADE) learns risk-adjusted restraint
+            if act_i in (int(RLAction.LONG), int(RLAction.SHORT)):
+                if float(rew_v) < -0.05:
+                    cf_nt = float(np.clip(0.28 * abs(float(rew_v)), 0.04, 0.42))
+                elif float(rew_v) > 0.25:
+                    cf_nt = float(-np.clip(0.14 * float(rew_v), 0.02, 0.18))
+                else:
+                    cf_nt = 0.02
+                policy.replay.push(st_v, int(RLAction.NO_TRADE), cf_nt, np.zeros_like(st_v), True, done_mask)
+                nt_added += 1
+
+        # Optional resolved SHADOW experiences restricted strictly prior to validation cutoff (zero lookahead leakage)
+        shadow_added = 0
+        try:
+            sorted_ts = sorted(
+                str(r.get("exit_timestamp") or r.get("entry_timestamp") or r.get("created_ist") or "")
+                for r in rows
+            )
+            cutoff_ts = sorted_ts[min(len(sorted_ts) - 1, i_tr)] if sorted_ts else ""
+            if cutoff_ts and hasattr(storage, "get_shadow_signals"):
+                sh_rows = storage.get_shadow_signals(
+                    limit=min(300, max(30, len(tr_items) * 3)),
+                    evaluation_status="RESOLVED",
+                )
+                for sh in sh_rows:
+                    sh_ts = str(sh.get("created_ist") or "")
+                    dec = str(sh.get("decision") or "").upper()
+                    if not sh_ts or sh_ts > cutoff_ts or dec not in ("LONG", "SHORT"):
+                        continue
+                    if sh.get("reward_final") is None:
+                        continue
+                    sh_obs = sh.get("observation")
+                    if not isinstance(sh_obs, dict) or not sh_obs:
+                        continue
+                    sh_sv = extract_state_vector(sh_obs)
+                    if float(np.abs(sh_sv).sum()) <= 1e-6:
+                        continue
+                    sh_act = int(RLAction.LONG) if dec == "LONG" else int(RLAction.SHORT)
+                    sh_rew = float(np.clip(float(sh.get("reward_final") or 0.0) * 0.5, -1.5, 1.5))
+                    done_mask = np.zeros(ACTION_COUNT, dtype=bool)
+                    done_mask[int(RLAction.NO_TRADE)] = True
+                    policy.replay.push(sh_sv, sh_act, sh_rew, np.zeros_like(sh_sv), True, done_mask)
+                    shadow_added += 1
+        except Exception:
+            pass
 
         losses: List[float] = []
         eff_batch = min(batch_size, max(2, len(tr_items)))
@@ -581,6 +660,56 @@ def run_cloud_rl_training_cycle(
         tr_metrics = _eval_transitions_offline(policy, tr_items)
         va_metrics = _eval_transitions_offline(policy, va_items)
         te_metrics = _eval_transitions_offline(policy, te_items)
+
+        # Expanding walk-forward stability check on training+validation slice (strictly pre-test)
+        wf_summary: Dict[str, Any] = {"folds": 0, "positive_folds": 0, "mean_expectancy_r": None}
+        tv_items = tr_items + va_items
+        if len(tv_items) >= 12:
+            fold_edges = [max(4, int(len(tv_items) * f)) for f in (0.45, 0.65, 0.85)]
+            wf_exps: List[float] = []
+            for f_idx, fe in enumerate(fold_edges):
+                f_tr = tv_items[:fe]
+                f_va = tv_items[fe : min(len(tv_items), fe + max(3, len(tv_items) // 5))]
+                if len(f_tr) < 4 or len(f_va) < 2:
+                    continue
+                wf_pol = DoubleDQNPolicy(model_version=f"{model_version}_wf{f_idx}", gamma=0.95, lr=1e-3, hidden_dim=64, seed=101 + f_idx)
+                for st_v, act_i, rew_v in f_tr:
+                    dm = np.zeros(ACTION_COUNT, dtype=bool)
+                    dm[int(RLAction.NO_TRADE)] = True
+                    wf_pol.replay.push(st_v, act_i, float(np.clip(rew_v / rew_scale, -2.5, 3.0)), np.zeros_like(st_v), True, dm)
+                    if act_i in (int(RLAction.LONG), int(RLAction.SHORT)) and float(rew_v) < -0.05:
+                        wf_pol.replay.push(st_v, int(RLAction.NO_TRADE), float(np.clip(0.28 * abs(float(rew_v)), 0.04, 0.42)), np.zeros_like(st_v), True, dm)
+                wf_b = min(batch_size, max(2, len(f_tr)))
+                for _ in range(max(4, min(epochs, 12))):
+                    wf_pol.optimize_step(batch_size=wf_b, target_sync_interval=3)
+                wf_eval = _eval_transitions_offline(wf_pol, f_va)
+                wf_exps.append(float(wf_eval.get("expectancy_r") or 0.0))
+            if wf_exps:
+                wf_summary = {
+                    "folds": len(wf_exps),
+                    "positive_folds": sum(1 for x in wf_exps if x > 0.0),
+                    "mean_expectancy_r": round(sum(wf_exps) / len(wf_exps), 4),
+                    "fold_expectancies_r": [round(x, 4) for x in wf_exps],
+                }
+
+        init_l = round(float(losses[0]), 6) if losses else None
+        final_l = round(float(losses[-1]), 6) if losses else None
+        loss_red_pct = (
+            round(((losses[0] - losses[-1]) / max(1e-8, losses[0])) * 100.0, 2)
+            if len(losses) >= 2 and losses[0] > 0
+            else 0.0
+        )
+        tr_metrics["learning_curve"] = {
+            "initial_loss": init_l,
+            "final_loss": final_l,
+            "mean_loss": round(sum(losses) / len(losses), 6) if losses else None,
+            "loss_reduction_pct": loss_red_pct,
+            "steps": len(losses),
+            "counterfactual_no_trade_added": nt_added,
+            "shadow_replay_added": shadow_added,
+        }
+        va_metrics["walk_forward"] = wf_summary
+        va_metrics["no_trade_baseline"] = {"expectancy_r": 0.0, "profit_factor": 1.0, "max_drawdown_pct": 0.0}
 
         # Deterministic all-take baseline & existing approved model on unseen test split
         all_take_rews = [x[2] for x in te_items]
@@ -633,19 +762,25 @@ def run_cloud_rl_training_cycle(
 
         gate_reasons: List[str] = []
         if use_dev_override and insufficient_for_prod:
-            gate_reasons.append(f"NOT ELIGIBLE FOR PROMOTION (DEV_OVERRIDE used with {len(tuples)} < {min_req} experiences).")
+            gate_reasons.append(f"INSUFFICIENT_DATA: NOT ELIGIBLE FOR PROMOTION (DEV_OVERRIDE used with {len(tuples)} < {min_req} experiences).")
         if te_metrics["trades"] < min_oos_trades:
-            gate_reasons.append(f"OOS test trades {te_metrics['trades']} < {min_oos_trades} required.")
+            gate_reasons.append(f"INSUFFICIENT_DATA: OOS test trades {te_metrics['trades']} < {min_oos_trades} required.")
         if ci_low <= 0.0:
             gate_reasons.append(f"Bootstrap 95% CI lower bound {ci_low:+.4f}R <= 0.")
         if float(te_metrics["profit_factor"]) < 1.0:
             gate_reasons.append(f"Test profit factor {te_metrics['profit_factor']} < 1.0.")
+        if float(te_metrics["expectancy_r"]) <= 0.0:
+            gate_reasons.append(f"Test expectancy {te_metrics['expectancy_r']}R <= NO_TRADE baseline (0.0R).")
         if float(te_metrics["expectancy_r"]) <= base_2x_exp:
             gate_reasons.append(f"Test expectancy {te_metrics['expectancy_r']}R <= 2x-cost baseline ({base_2x_exp}R).")
         if float(te_metrics["net_return_pct"]) <= 0.0:
             gate_reasons.append(f"Test net return {te_metrics['net_return_pct']}% <= 0.")
         if float(te_metrics["max_drawdown_pct"]) > settings.trading.MAX_BACKTEST_DRAWDOWN_PCT:
             gate_reasons.append(f"Test drawdown {te_metrics['max_drawdown_pct']}% exceeds {settings.trading.MAX_BACKTEST_DRAWDOWN_PCT}%.")
+        if len(tuples) >= min_req and wf_summary.get("folds", 0) >= 3 and int(wf_summary.get("positive_folds") or 0) < 2:
+            gate_reasons.append(
+                f"Walk-forward stability failed ({wf_summary.get('positive_folds')}/{wf_summary.get('folds')} positive folds)."
+            )
         if approved_m and float(te_metrics["expectancy_r"]) <= float(approved_m.get("expectancy_r") or 0.0):
             gate_reasons.append(
                 f"Candidate expectancy {te_metrics['expectancy_r']}R <= active approved model ({approved_m.get('expectancy_r')}R)."

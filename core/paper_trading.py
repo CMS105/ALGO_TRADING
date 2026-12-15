@@ -46,8 +46,8 @@ ACTIVE_PAPER_STATUSES = [
 @dataclass(frozen=True)
 class PaperRiskConfig:
     initial_capital_inr: float = 100_000.0
-    risk_per_trade_pct: float = 1.0
-    daily_loss_cap_pct: float = 2.5
+    risk_per_trade_pct: float = 1.25
+    daily_loss_cap_pct: float = 3.0
     max_trades_per_day: int = 3
     max_open_positions: int = 3
     max_position_pct: float = 25.0
@@ -136,10 +136,10 @@ class PaperTradingEngine:
                     "last_reset_date": cur_date,
                 },
             )
-        elif cur_date < last_d:
-            acct = self.storage.update_paper_account(self.account_id, {"last_reset_date": cur_date})
         else:
             patch: Dict[str, Any] = {}
+            if cur_date < last_d:
+                patch["last_reset_date"] = cur_date
             if int(acct.get("cooldown_active") or 0) == 1 and int(acct.get("consecutive_losses") or 0) < self.risk_config.cooldown_losses_limit:
                 patch["cooldown_active"] = 0
             cap_inr = -(float(acct.get("equity_inr") or self.risk_config.initial_capital_inr) * (self.risk_config.daily_loss_cap_pct / 100.0))
@@ -425,19 +425,19 @@ class PaperTradingEngine:
                 cost_ver=cost_ver,
             )
 
-        # Cost-aware gate: target distance >= 3x estimated round-trip cost AND net R:R after costs >= 1.5
+        # Cost-aware gate: target distance >= 4.0x estimated round-trip cost AND net R:R after costs >= 1.5
         est_cost_res = calculate_trade_costs(direction, trigger, t1, qty, cost_config=cost_cfg)
         est_rt_cost = float(est_cost_res["total_friction_inr"])
         target_dist_inr = abs(t1 - trigger) * qty
         risk_dist_inr = risk_sh * qty
         net_reward_inr = target_dist_inr - est_rt_cost
         net_rr = net_reward_inr / max(0.01, risk_dist_inr)
-        if target_dist_inr < (3.0 * est_rt_cost) or net_rr < 1.5:
+        if target_dist_inr < (4.0 * est_rt_cost) or net_rr < 1.5:
             return self._record_rejected(
                 setup={**setup, "rl_model_version": rl_model_version},
                 signal_id=signal_id,
                 veto_reason=(
-                    f"COST_AWARE_GATE_VETO: target_dist=₹{target_dist_inr:.2f} vs 3x_cost=₹{3.0 * est_rt_cost:.2f} "
+                    f"COST_AWARE_GATE_VETO: target_dist=₹{target_dist_inr:.2f} vs 4x_cost=₹{4.0 * est_rt_cost:.2f} "
                     f"(est_rt_cost=₹{est_rt_cost:.2f}), net_RR={net_rr:.2f} (min 1.50)."
                 ),
                 ref_dt=ref_dt,
@@ -462,6 +462,15 @@ class PaperTradingEngine:
             atr=eff_atr,
             entry_price=trigger,
         )
+        canonical_obs.update({
+            "strategy_id": strat_id,
+            "confidence": setup.get("confidence"),
+            "followed_rules": bool(setup.get("followed_rules", True)),
+            "entry_reason": str(setup.get("explanation") or setup.get("reasoning_summary") or "")[:300],
+            "qty_shares": qty,
+            "stop_loss": sl,
+            "target_1": t1,
+        })
         try:
             from core.predictions import PredictionService
             canonical_obs = attach_validated_forecast_context(
@@ -560,9 +569,11 @@ class PaperTradingEngine:
                 },
             )
 
+        rl_dedup = f"paper:{self.account_id}:{signal_id}" if signal_id else f"paper:{self.account_id}:{pid}"
         self.storage.record_rl_decision(
             {
                 "decision_id": rl_did,
+                "dedup_key": rl_dedup,
                 "timestamp_ist": ref_dt.isoformat(timespec="seconds"),
                 "data_timestamp": setup.get("data_timestamp"),
                 "symbol": sym,
@@ -571,6 +582,7 @@ class PaperTradingEngine:
                 "mode": "PAPER",
                 "model_version": rl_model_version,
                 "strategy_context": f"{strat_id} ({direction}) [{sig_source}]",
+                "strategy_id": strat_id,
                 "market_regime": setup.get("market_regime", "UNVERIFIED"),
                 "observation": canonical_obs,
                 "selected_action": direction,
@@ -579,6 +591,8 @@ class PaperTradingEngine:
                 "stop_loss": sl,
                 "target_1": t1,
                 "qty_shares": qty,
+                "confidence": setup.get("confidence"),
+                "followed_rules": bool(setup.get("followed_rules", True)),
                 "status": "OPEN",
             }
         )
@@ -659,6 +673,8 @@ class PaperTradingEngine:
             pending_bars = int(pos.get("pending_bars") or 0)
             raw_entry = float(pos.get("fill_entry_price") or trigger) if cur_status != PaperPositionStatus.PENDING.value else trigger
             risk_sh = max(0.05, abs(trigger - init_sl))
+            max_mae_r = float(pos.get("max_mae_r") or 0.0)
+            max_mfe_r = float(pos.get("max_mfe_r") or 0.0)
 
             birth_iso = pos.get("filled_ist") or pos.get("data_timestamp") or pos.get("opened_ist")
             try:
@@ -708,6 +724,7 @@ class PaperTradingEngine:
                                 "notes": f"SL ₹{sl:.2f} breached before entry trigger ₹{trigger:.2f} filled.",
                             },
                         )
+                        self._finalize_unfilled_rl_experience(pos, "PRE_FILL_INVALIDATED", sl, ts_iso)
                         self.storage.add_paper_position_event(
                             {
                                 "position_id": pid,
@@ -733,6 +750,7 @@ class PaperTradingEngine:
                                 "notes": f"Entry trigger ₹{trigger:.2f} untouched within {self.risk_config.max_pending_bars} bars / entry cutoff.",
                             },
                         )
+                        self._finalize_unfilled_rl_experience(pos, "PENDING_EXPIRED", cls, ts_iso)
                         self.storage.add_paper_position_event(
                             {
                                 "position_id": pid,
@@ -761,6 +779,7 @@ class PaperTradingEngine:
                                     "notes": "Free cash dropped below required notional before trigger fill.",
                                 },
                             )
+                            self._finalize_unfilled_rl_experience(pos, "CASH_INSUFFICIENT_AT_FILL", trigger, ts_iso)
                             break
                         c_open = calculate_trade_costs(direction, trigger, trigger, qty_rem, cost_config=cost_cfg)
                         raw_entry = trigger
@@ -818,6 +837,16 @@ class PaperTradingEngine:
                     self.storage.update_paper_position(pid, {"pending_bars": pending_bars, "last_mark_price": cls})
                     continue
 
+                # Track intrabar running MAE / MFE in R-units strictly after entry bar
+                if is_long:
+                    bar_mae = max(0.0, (trigger - lo) / risk_sh)
+                    bar_mfe = max(0.0, (hi - trigger) / risk_sh)
+                else:
+                    bar_mae = max(0.0, (hi - trigger) / risk_sh)
+                    bar_mfe = max(0.0, (trigger - lo) / risk_sh)
+                max_mae_r = round(max(max_mae_r, bar_mae), 4)
+                max_mfe_r = round(max(max_mfe_r, bar_mfe), 4)
+
                 # Active OPEN / PARTIALLY_CLOSED bar evaluation
                 open_dt = _to_ist(pd.Timestamp(pos.get("filled_ist") or pos.get("opened_ist")))
                 must_eod = (
@@ -830,6 +859,7 @@ class PaperTradingEngine:
                         ts_ist=ts_ist, cost_cfg=cost_cfg, gross_acc=gross_acc, charges_acc=charges_acc,
                         slip_acc=slip_acc, net_acc=net_acc, raw_entry_ref=trigger, is_final=True,
                         note="Intraday MIS mandatory session close before overnight carry.",
+                        max_mae_r=max_mae_r, max_mfe_r=max_mfe_r,
                     )
                     cur_status = PaperPositionStatus.CLOSED.value
                     transitions.append({"position_id": pid, "status": cur_status, "reason": "EOD_SQUAREOFF", "symbol": sym})
@@ -909,6 +939,7 @@ class PaperTradingEngine:
                         ts_ist=ts_ist, cost_cfg=cost_cfg, gross_acc=gross_acc, charges_acc=charges_acc,
                         slip_acc=slip_acc, net_acc=net_acc, raw_entry_ref=trigger, is_final=True,
                         note=f"CONSERVATIVE_SL_BEFORE_TARGET (same OHLCV candle touched SL ₹{sl:.2f} & Target)",
+                        max_mae_r=max_mae_r, max_mfe_r=max_mfe_r,
                     )
                     cur_status = PaperPositionStatus.CLOSED.value
                     transitions.append({"position_id": pid, "status": cur_status, "reason": reason, "symbol": sym})
@@ -933,6 +964,7 @@ class PaperTradingEngine:
                         ts_ist=ts_ist, cost_cfg=cost_cfg, gross_acc=gross_acc, charges_acc=charges_acc,
                         slip_acc=slip_acc, net_acc=net_acc, raw_entry_ref=trigger, is_final=True,
                         note=f"Stop-loss hit @ ₹{sl:.2f}.",
+                        max_mae_r=max_mae_r, max_mfe_r=max_mfe_r,
                     )
                     cur_status = PaperPositionStatus.CLOSED.value
                     transitions.append({"position_id": pid, "status": cur_status, "reason": reason, "symbol": sym})
@@ -997,6 +1029,7 @@ class PaperTradingEngine:
                         ts_ist=ts_ist, cost_cfg=cost_cfg, gross_acc=gross_acc, charges_acc=charges_acc,
                         slip_acc=slip_acc, net_acc=net_acc, raw_entry_ref=trigger, is_final=True,
                         note=f"Target 1 hit @ ₹{t1:.2f}.",
+                        max_mae_r=max_mae_r, max_mfe_r=max_mfe_r,
                     )
                     cur_status = PaperPositionStatus.CLOSED.value
                     transitions.append({"position_id": pid, "status": cur_status, "reason": "TARGET_1", "symbol": sym})
@@ -1020,6 +1053,7 @@ class PaperTradingEngine:
                         ts_ist=ts_ist, cost_cfg=cost_cfg, gross_acc=gross_acc, charges_acc=charges_acc,
                         slip_acc=slip_acc, net_acc=net_acc, raw_entry_ref=trigger, is_final=True,
                         note=f"Target 2 hit @ ₹{t2:.2f}.",
+                        max_mae_r=max_mae_r, max_mfe_r=max_mfe_r,
                     )
                     cur_status = PaperPositionStatus.CLOSED.value
                     transitions.append({"position_id": pid, "status": cur_status, "reason": "TARGET_2", "symbol": sym})
@@ -1037,11 +1071,16 @@ class PaperTradingEngine:
                     })
                     break
 
-                # Mark unrealized P&L at latest bar
+                # Mark unrealized P&L at latest bar along with running MAE/MFE
                 unr = ((cls - trigger) if is_long else (trigger - cls)) * qty_rem
                 self.storage.update_paper_position(
                     pid,
-                    {"last_mark_price": cls, "unrealized_pnl_inr": round(unr, 2)},
+                    {
+                        "last_mark_price": cls,
+                        "unrealized_pnl_inr": round(unr, 2),
+                        "max_mae_r": max_mae_r,
+                        "max_mfe_r": max_mfe_r,
+                    },
                 )
 
         # Check if daily loss lock was just triggered on latest closes
@@ -1062,6 +1101,39 @@ class PaperTradingEngine:
 
         return {"transitions": transitions, "notifications": notifications, "account": eq_state}
 
+    def _finalize_unfilled_rl_experience(
+        self,
+        pos: Dict[str, Any],
+        reason: str,
+        ref_price: float,
+        ts_iso: str,
+    ) -> None:
+        """Close unfilled PENDING paper RL experiences as INVALID so they never stay orphaned as OPEN."""
+        rl_did = str(pos.get("rl_decision_id") or "").strip()
+        if not rl_did:
+            return
+        try:
+            self.storage.finalize_rl_experience(
+                decision_id=rl_did,
+                outcome_status=reason,
+                exit_price=float(ref_price or 0.0),
+                exit_timestamp=ts_iso,
+                gross_pnl_inr=0.0,
+                net_pnl_inr=0.0,
+                transaction_costs_inr=0.0,
+                mae_r=0.0,
+                mfe_r=0.0,
+                reward_components={"no_trade_component": 0.0, "unfilled_order": True},
+                final_reward=0.0,
+                r_multiple=0.0,
+                validity_status="INVALID",
+                validity_reason=f"ORDER_NOT_FILLED_{reason}",
+                exit_reason=reason,
+                followed_rules=True,
+            )
+        except Exception:
+            pass
+
     def _close_leg_and_finalize(
         self,
         *,
@@ -1078,6 +1150,8 @@ class PaperTradingEngine:
         raw_entry_ref: float,
         is_final: bool,
         note: str,
+        max_mae_r: float = 0.0,
+        max_mfe_r: float = 0.0,
     ) -> Tuple[float, float, float, float]:
         pid = pos["position_id"]
         direction = pos["direction"]
@@ -1115,6 +1189,8 @@ class PaperTradingEngine:
         init_risk_inr = risk_sh * int(pos["qty_initial"] or 1)
         realized_r = round(n_tot / max(0.01, init_risk_inr), 4)
 
+        eff_mae_r = round(max(float(max_mae_r or 0.0), float(pos.get("max_mae_r") or 0.0), max(0.0, -realized_r)), 4)
+        eff_mfe_r = round(max(float(max_mfe_r or 0.0), float(pos.get("max_mfe_r") or 0.0), max(0.0, realized_r)), 4)
         pos_updates: Dict[str, Any] = {
             "gross_pnl_inr": g_tot,
             "charges_inr": ch_tot,
@@ -1122,6 +1198,8 @@ class PaperTradingEngine:
             "net_pnl_inr": n_tot,
             "realized_r": realized_r,
             "r_multiple": realized_r,
+            "max_mae_r": eff_mae_r,
+            "max_mfe_r": eff_mfe_r,
             "last_mark_price": raw_exit,
             "notes": note,
         }
@@ -1150,6 +1228,8 @@ class PaperTradingEngine:
                     gross_pnl_inr=g_tot,
                     initial_risk_inr=init_risk_inr,
                     transaction_costs_inr=round(ch_tot + sl_tot, 2),
+                    mae_r=eff_mae_r,
+                    mfe_r=eff_mfe_r,
                     is_hypothetical_simulation=True,
                     config=self.reward_config,
                 )
@@ -1162,11 +1242,15 @@ class PaperTradingEngine:
                         gross_pnl_inr=g_tot,
                         net_pnl_inr=n_tot,
                         transaction_costs_inr=round(ch_tot + sl_tot, 2),
-                        mae_r=max(0.0, -realized_r),
-                        mfe_r=max(0.0, realized_r),
+                        charges_inr=ch_tot,
+                        slippage_inr=sl_tot,
+                        mae_r=eff_mae_r,
+                        mfe_r=eff_mfe_r,
                         reward_components=r_obj.to_dict(),
                         final_reward=r_obj.final_reward,
                         r_multiple=realized_r,
+                        exit_reason=exit_reason,
+                        followed_rules=True,
                     )
                 except Exception:
                     pass

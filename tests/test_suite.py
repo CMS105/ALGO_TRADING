@@ -255,7 +255,7 @@ def test_agent6_risk_veto_rules(tmp_storage):
     assert any("ANTI-CHASING" in v for v in r_chase.data["veto_reasons"])
 
     # 6. Daily loss cap & Max 3 trades/day
-    r_cap = risk.evaluate_trade("RELIANCE", "LONG", 1000.0, 990.0, 1022.0, atr=6.0, daily_pnl_inr=-2600.0, now_ist=ok_dt)
+    r_cap = risk.evaluate_trade("RELIANCE", "LONG", 1000.0, 990.0, 1022.0, atr=6.0, daily_pnl_inr=-3050.0, now_ist=ok_dt)
     assert r_cap.data["daily_locked"] is True and r_cap.data["approved"] is False
 
     r_3 = risk.evaluate_trade("RELIANCE", "LONG", 1000.0, 990.0, 1022.0, atr=6.0, trades_today=3, now_ist=ok_dt)
@@ -325,11 +325,13 @@ def test_gap_verification_and_manual_qty_veto(tmp_storage):
     pending = planner.verify_gap_validity(sample, {"BEL": {"day_open": 100.5, "prev_close": 100.0}}, now_ist=dt_pre)
     assert pending[0]["gap_status"] == "PENDING_0915"
 
+    from config import settings
     risk = RiskAgent(tmp_storage)
     ok_dt = datetime.datetime(2026, 12, 2, 10, 30, tzinfo=IST)
     r_excess = risk.evaluate_trade("BEL", "LONG", 100.0, 95.0, 112.0, atr=3.0, requested_qty=500, now_ist=ok_dt)
     assert r_excess.data["approved"] is False
-    assert any("1% RISK CAP VETO" in v for v in r_excess.data["veto_reasons"])
+    expected_pct = min(2.0, max(0.1, float(settings.trading.MAX_RISK_PER_TRADE_PCT)))
+    assert any(f"{expected_pct:g}% RISK CAP VETO" in v for v in r_excess.data["veto_reasons"])
 
 
 def test_fastapi_endpoints(tmp_storage):
@@ -863,3 +865,97 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
     reply_sold = orch._handle_telegram_query("Sold TATASTEEL")
     assert "Exited & stopped live monitoring for TATASTEEL" in reply_sold
     assert len(tmp_storage.get_active_user_positions()) == 0
+
+
+def test_risk_evaluate_aligns_user_capital_and_configured_risk_pct(tmp_storage, monkeypatch):
+    import math
+    import web_server as fastapi_app
+    from config import settings
+    from fastapi.testclient import TestClient
+    from engine.orchestrator import MultiAgentOrchestrator
+
+    assert settings.trading.ALLOW_LIVE_ORDERS is False
+    assert settings.trading.AUTO_EXECUTE is False
+    assert settings.trading.TRADING_MODE == "DECISION_SUPPORT"
+
+    orig_orch = fastapi_app.ORCH
+    orch = MultiAgentOrchestrator(storage=tmp_storage)
+    orch.running = False
+    fastapi_app.ORCH = orch
+    try:
+        client = TestClient(fastapi_app.app)
+
+        # Case 1: Custom ₹80,000 capital + 1.0% risk cap -> ₹800 budget; exact Check Setup qty passes cleanly
+        monkeypatch.setattr(settings.trading, "MAX_RISK_PER_TRADE_PCT", 1.0)
+        orch.scanner_stocks = [{
+            "symbol": "TEST800",
+            "name": "Test Stock",
+            "sector": "IT",
+            "ltp": 146.56,
+            "pct_change": 1.8,
+            "vol_surge": 2.4,
+            "upside_pct": 2.8,
+            "is_upcoming": True,
+            "atr_14": 23.46,
+            "bias": "BULLISH",
+            "setup": "TRENDING",
+            "priority_score": 82.0,
+        }]
+        orch.set_user_capital_profile(capital_inr=80_000.0, leverage_x=5.0)
+        picks_80k = orch._build_trending_picks_snapshot(max_picks=3)
+        daily_80k = orch._compute_real_daily_risk()
+        assert daily_80k["capital_inr"] == 80_000.0
+        assert daily_80k["max_risk_per_trade_pct"] == 1.0
+        assert daily_80k["risk_budget_per_trade_inr"] == 800.0
+
+        p80 = picks_80k[0]
+        # Mirror frontend computeSafeSetupQty(state, entry, sl)
+        risk_per_sh = max(0.05, abs(float(p80["entry"]) - float(p80["sl"])))
+        ui_qty_80k = max(1, min(math.floor(80_000.0 / max(1.0, p80["entry"])), math.floor(800.0 / risk_per_sh)))
+        assert p80["qty_shares"] == ui_qty_80k
+
+        ok_80k = client.post("/api/risk/evaluate", json={
+            "symbol": "TEST800",
+            "side": "LONG",
+            "entry_price": 146.56,
+            "stop_loss": 126.62,
+            "target_1": 189.43,
+            "atr": 23.46,
+            "qty": 40,
+        }).json()
+        assert ok_80k["ok"] is True
+        assert ok_80k["qty"] == 40
+
+        veto_50 = client.post("/api/risk/evaluate", json={
+            "symbol": "TEST800",
+            "side": "LONG",
+            "entry_price": 146.56,
+            "stop_loss": 126.62,
+            "target_1": 189.43,
+            "atr": 23.46,
+            "qty": 50,
+        }).json()
+        assert veto_50["ok"] is False
+        assert "1% RISK CAP VETO" in veto_50["error"]
+        assert "max allowed = 40 sh" in veto_50["error"]
+
+        # Case 2: Configured 1.25% risk cap on ₹1,00,000 capital -> ₹1,250 budget -> 62 sh passes
+        monkeypatch.setattr(settings.trading, "MAX_RISK_PER_TRADE_PCT", 1.25)
+        orch.set_user_capital_profile(capital_inr=100_000.0, leverage_x=1.0)
+        daily_100k = orch._compute_real_daily_risk()
+        assert daily_100k["max_risk_per_trade_pct"] == 1.25
+        assert daily_100k["risk_budget_per_trade_inr"] == 1250.0
+
+        ok_125 = client.post("/api/risk/evaluate", json={
+            "symbol": "TEST800",
+            "side": "LONG",
+            "entry_price": 146.56,
+            "stop_loss": 126.62,
+            "target_1": 189.43,
+            "atr": 23.46,
+            "qty": 62,
+        }).json()
+        assert ok_125["ok"] is True
+        assert ok_125["qty"] == 62
+    finally:
+        fastapi_app.ORCH = orig_orch

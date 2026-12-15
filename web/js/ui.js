@@ -49,22 +49,48 @@ export function initTooltips() {
   });
 }
 
+/** Resolve live Risk Agent capital, configured risk %, and INR risk budget from backend state. */
+export function getRiskSizingProfile(state) {
+  const dr = state?.daily_risk || {};
+  const cap = Math.max(1000, Number(dr.capital_inr || 100000));
+  const rawPct = Number(dr.max_risk_per_trade_pct ?? 1.25);
+  const maxRiskPct = Math.min(2.0, Math.max(0.1, Number.isFinite(rawPct) ? rawPct : 1.25));
+  const rawBudget = dr.risk_budget_per_trade_inr != null
+    ? Number(dr.risk_budget_per_trade_inr)
+    : cap * (maxRiskPct / 100);
+  const riskBudget = Math.max(1, Number.isFinite(rawBudget) ? rawBudget : cap * (maxRiskPct / 100));
+  return { cap, maxRiskPct, riskBudget };
+}
+
+/** Compute 1X Cash & Risk-Budget capped safe share quantity matching RiskAgent.evaluate_trade. */
+export function computeSafeSetupQty(state, entry, sl) {
+  const { cap, riskBudget } = getRiskSizingProfile(state);
+  const ePx = Number(entry || 0);
+  const slPx = Number(sl || 0);
+  const riskPerShare = Math.max(0.05, Math.abs(ePx - slPx));
+  return Math.max(
+    1,
+    Math.min(
+      Math.floor(cap / Math.max(1, ePx)),
+      Math.floor(riskBudget / riskPerShare)
+    )
+  );
+}
+
 /** Slide-up / Side Sheet inspecting a Top Setup with plain-English "Why?" & actions */
 export function openSetupDetailSheet(pick, store, router) {
   const overlay = document.getElementById("dx-detail-overlay");
   const body = document.getElementById("dx-detail-body");
   if (!overlay || !body || !pick) return;
 
-  const cap = Number(store.state?.daily_risk?.capital_inr || 100000);
-  const riskBudget = cap * 0.01;
+  const { cap, maxRiskPct, riskBudget } = getRiskSizingProfile(store.state);
   const entry = Number(pick.entry || pick.ltp || 0);
   const sl = Number(pick.sl || pick.stop_loss || 0);
   const t1 = Number(pick.t1 || pick.target_1 || pick.expected_high || 0);
   const t2 = Number(pick.t2 || pick.target_2 || t1);
   const dir = String(pick.direction || (pick.bias === "BEARISH" ? "SHORT" : "LONG")).toUpperCase();
-  const riskPerShare = Math.max(0.05, Math.abs(entry - sl));
-  const qty1Pct = Math.max(1, Math.min(Math.floor(cap / Math.max(1, entry)), Math.floor(riskBudget / riskPerShare)));
-  const chargesEst = Math.max(8, Math.round(qty1Pct * entry * 0.0008));
+  const qtySafe = computeSafeSetupQty(store.state, entry, sl);
+  const chargesEst = Math.max(8, Math.round(qtySafe * entry * 0.0008));
   const analysis = store.state?.analysis?.symbol === pick.symbol ? store.state.analysis : null;
   const whyText = buildPlainEnglishWhy(pick, analysis);
 
@@ -88,14 +114,14 @@ export function openSetupDetailSheet(pick, store, router) {
       <div class="dx-stat"><span class="dx-k">Stop Loss</span><strong class="dx-v neg">${fmtINR(sl)}</strong></div>
       <div class="dx-stat"><span class="dx-k">Target 1</span><strong class="dx-v pos">${fmtINR(t1)}</strong></div>
       <div class="dx-stat"><span class="dx-k">Target 2</span><strong class="dx-v pos">${fmtINR(t2)}</strong></div>
-      <div class="dx-stat"><span class="dx-k">1% Risk Qty (1X Cash)</span><strong class="dx-v gold">${qty1Pct} shares</strong></div>
+      <div class="dx-stat"><span class="dx-k">${maxRiskPct}% Risk Qty (1X Cash)</span><strong class="dx-v gold">${qtySafe} shares</strong></div>
       <div class="dx-stat"><span class="dx-k">Risk : Reward</span><strong class="dx-v">1:${pick.rr || "2.0"}</strong></div>
       <div class="dx-stat"><span class="dx-k">Agreement Confidence</span><strong class="dx-v">${pick.confidence || 65}%</strong></div>
       <div class="dx-stat"><span class="dx-k">Est. Charges (STT/Brok)</span><strong class="dx-v">${fmtCompactINR(chargesEst)}</strong></div>
     </div>
 
     <div class="dx-muted-sm">
-      Note: 1% max risk budget is ${fmtCompactINR(riskBudget)} on ${fmtCompactINR(cap)} capital. Decision-support only — verify chart before placing manual cash order.
+      Note: ${maxRiskPct}% max risk budget is ${fmtCompactINR(riskBudget)} on ${fmtCompactINR(cap)} capital. Decision-support only — verify chart before placing manual cash order.
     </div>
 
     <div class="dx-sheet-actions">
@@ -118,7 +144,7 @@ export function openSetupDetailSheet(pick, store, router) {
       stop_loss: sl,
       target_1: t1,
       target_2: t2,
-      qty: qty1Pct,
+      qty: qtySafe,
     });
     const el = document.getElementById("dx-sheet-result");
     if (out.ok) {

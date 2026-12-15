@@ -642,7 +642,42 @@ class AssistantStorage:
                     implementation_date TEXT DEFAULT '',
                     validation_status TEXT DEFAULT 'PENDING',
                     performance_after TEXT DEFAULT '',
-                    updated_ist TEXT NOT NULL
+                    updated_ist TEXT NOT NULL,
+                    market_regime TEXT DEFAULT '',
+                    strategy_id TEXT DEFAULT '',
+                    sample_size INTEGER DEFAULT 0,
+                    confidence_level TEXT DEFAULT 'PRELIMINARY',
+                    historical_metrics_json TEXT DEFAULT '{}',
+                    validation_metrics_json TEXT DEFAULT '{}',
+                    audit_history_json TEXT DEFAULT '[]',
+                    supporting_experience_ids_json TEXT DEFAULT '[]',
+                    version INTEGER NOT NULL DEFAULT 1
+                );
+
+                CREATE TABLE IF NOT EXISTS trade_mistake_analyses (
+                    decision_id TEXT PRIMARY KEY,
+                    symbol TEXT NOT NULL,
+                    exchange TEXT NOT NULL DEFAULT 'NSE',
+                    timeframe TEXT NOT NULL DEFAULT '5m',
+                    strategy_id TEXT DEFAULT '',
+                    direction TEXT DEFAULT '',
+                    market_regime TEXT DEFAULT 'UNVERIFIED',
+                    outcome_status TEXT DEFAULT '',
+                    mistake_category TEXT NOT NULL,
+                    mistake_severity TEXT NOT NULL DEFAULT 'INFO',
+                    attribution_source TEXT NOT NULL DEFAULT 'NEUTRAL',
+                    entry_timing_assessment TEXT DEFAULT '',
+                    regime_verified INTEGER DEFAULT 1,
+                    stop_appropriate INTEGER DEFAULT 1,
+                    friction_eroded_edge INTEGER DEFAULT 0,
+                    followed_rules INTEGER DEFAULT 1,
+                    mae_r REAL DEFAULT 0.0,
+                    mfe_r REAL DEFAULT 0.0,
+                    net_pnl_inr REAL DEFAULT 0.0,
+                    r_multiple REAL DEFAULT 0.0,
+                    details_json TEXT DEFAULT '{}',
+                    analyzed_ist TEXT NOT NULL,
+                    created_epoch REAL NOT NULL DEFAULT 0.0
                 );
 
                 CREATE TABLE IF NOT EXISTS forecast_model_versions (
@@ -798,6 +833,8 @@ class AssistantStorage:
                 ("experience_recorded", "INTEGER DEFAULT 0"),
                 ("r_multiple", "REAL DEFAULT 0.0"),
                 ("same_bar_exit", "INTEGER DEFAULT 0"),
+                ("max_mae_r", "REAL DEFAULT 0.0"),
+                ("max_mfe_r", "REAL DEFAULT 0.0"),
             ):
                 if col_name not in cols_ppos:
                     self.conn.execute(f"ALTER TABLE paper_positions ADD COLUMN {col_name} {ddl_suffix}")
@@ -806,9 +843,33 @@ class AssistantStorage:
                 ("r_multiple", "REAL DEFAULT 0.0"),
                 ("validity_status", "TEXT DEFAULT 'TRAINABLE'"),
                 ("validity_reason", "TEXT DEFAULT ''"),
+                ("strategy_id", "TEXT DEFAULT ''"),
+                ("dedup_key", "TEXT DEFAULT ''"),
+                ("exit_reason", "TEXT DEFAULT ''"),
+                ("charges_inr", "REAL DEFAULT 0.0"),
+                ("slippage_inr", "REAL DEFAULT 0.0"),
+                ("profitable", "INTEGER DEFAULT 0"),
+                ("followed_rules", "INTEGER DEFAULT 1"),
+                ("confidence", "REAL"),
+                ("mistake_tags_json", "TEXT DEFAULT '[]'"),
+                ("post_trade_analysis_json", "TEXT DEFAULT '{}'"),
             ):
                 if col_name not in cols_rlexp:
                     self.conn.execute(f"ALTER TABLE rl_experiences ADD COLUMN {col_name} {ddl_suffix}")
+            cols_learn = self.conn.table_columns("ai_learnings")
+            for col_name, ddl_suffix in (
+                ("market_regime", "TEXT DEFAULT ''"),
+                ("strategy_id", "TEXT DEFAULT ''"),
+                ("sample_size", "INTEGER DEFAULT 0"),
+                ("confidence_level", "TEXT DEFAULT 'PRELIMINARY'"),
+                ("historical_metrics_json", "TEXT DEFAULT '{}'"),
+                ("validation_metrics_json", "TEXT DEFAULT '{}'"),
+                ("audit_history_json", "TEXT DEFAULT '[]'"),
+                ("supporting_experience_ids_json", "TEXT DEFAULT '[]'"),
+                ("version", "INTEGER DEFAULT 1"),
+            ):
+                if col_name not in cols_learn:
+                    self.conn.execute(f"ALTER TABLE ai_learnings ADD COLUMN {col_name} {ddl_suffix}")
             cols_shd = self.conn.table_columns("shadow_signals")
             for col_name, ddl_suffix in (
                 ("dedup_key", "TEXT DEFAULT ''"),
@@ -859,6 +920,7 @@ class AssistantStorage:
                 "2026_12_p4_cloud_paper_rl_telegram",
                 "2026_12_p5_r_multiple_and_validity",
                 "2026_12_p6_predictive_chart_and_evidence",
+                "2026_12_p7_ai_continuous_learning_v2",
             ):
                 self.conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations (version, applied_ist) VALUES (?, ?)",
@@ -872,6 +934,10 @@ class AssistantStorage:
                 "CREATE INDEX IF NOT EXISTS idx_candles_cache_lookup ON candles_cache(symbol, timeframe, ts_epoch)",
                 "CREATE INDEX IF NOT EXISTS idx_background_jobs_claim ON background_jobs(status, available_after_epoch, job_type)",
                 "CREATE INDEX IF NOT EXISTS idx_rl_exp_status_sym ON rl_experiences(status, symbol, decision_id)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_rl_exp_dedup ON rl_experiences(dedup_key) WHERE dedup_key IS NOT NULL AND dedup_key != ''",
+                "CREATE INDEX IF NOT EXISTS idx_rl_exp_strat_reg ON rl_experiences(strategy_id, market_regime, status)",
+                "CREATE INDEX IF NOT EXISTS idx_mistake_cat_reg ON trade_mistake_analyses(mistake_category, market_regime, strategy_id)",
+                "CREATE INDEX IF NOT EXISTS idx_ai_learnings_status_reg ON ai_learnings(status, market_regime, strategy_id)",
                 "CREATE INDEX IF NOT EXISTS idx_shadow_signals_sym_created ON shadow_signals(symbol, exchange, created_ist DESC)",
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_shadow_signals_dedup ON shadow_signals(dedup_key) WHERE dedup_key IS NOT NULL AND dedup_key != ''",
                 "CREATE INDEX IF NOT EXISTS idx_shadow_outcomes_eval ON shadow_outcomes(evaluation_status, signal_id)",
@@ -1824,14 +1890,48 @@ class AssistantStorage:
         if not lid:
             raise ValueError("learning_id is required")
         now_s = now_ist_str()
+        hist_m = item.get("historical_metrics")
+        val_m = item.get("validation_metrics")
+        aud_h = item.get("audit_history")
+        exp_ids = item.get("supporting_experience_ids")
+        hist_json = hist_m if isinstance(hist_m, str) else json.dumps(hist_m or {})
+        val_json = val_m if isinstance(val_m, str) else json.dumps(val_m or {})
+        exp_json = exp_ids if isinstance(exp_ids, str) else json.dumps(exp_ids or [])
+
         with self.lock:
+            existing = self.conn.execute(
+                "SELECT status, audit_history_json, version FROM ai_learnings WHERE learning_id = ?",
+                (lid,),
+            ).fetchone()
+            new_status = str(item.get("status") or "DISCOVERED").upper()
+            new_ver = int(item.get("version") or (int(existing["version"] or 1) + 1 if existing and existing["status"] != new_status else (existing["version"] if existing else 1)))
+            if isinstance(aud_h, list):
+                trail = list(aud_h)
+            else:
+                try:
+                    trail = json.loads((existing["audit_history_json"] if existing else "[]") or "[]")
+                except Exception:
+                    trail = []
+            if not existing or existing["status"] != new_status:
+                trail.append({
+                    "timestamp_ist": now_s,
+                    "from_status": existing["status"] if existing else None,
+                    "to_status": new_status,
+                    "validation_status": str(item.get("validation_status") or "PENDING").upper(),
+                    "sample_size": int(item.get("sample_size") or 0),
+                })
+                trail = trail[-25:]
+
             self.conn.execute(
                 """
                 INSERT INTO ai_learnings (
                     learning_id, discovery_date, title, description, supporting_evidence,
                     proposed_improvement, status, related_module, implementation_date,
-                    validation_status, performance_after, updated_ist
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    validation_status, performance_after, updated_ist,
+                    market_regime, strategy_id, sample_size, confidence_level,
+                    historical_metrics_json, validation_metrics_json, audit_history_json,
+                    supporting_experience_ids_json, version
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(learning_id) DO UPDATE SET
                     title = excluded.title,
                     description = excluded.description,
@@ -1842,7 +1942,16 @@ class AssistantStorage:
                     implementation_date = excluded.implementation_date,
                     validation_status = excluded.validation_status,
                     performance_after = excluded.performance_after,
-                    updated_ist = excluded.updated_ist
+                    updated_ist = excluded.updated_ist,
+                    market_regime = excluded.market_regime,
+                    strategy_id = excluded.strategy_id,
+                    sample_size = excluded.sample_size,
+                    confidence_level = excluded.confidence_level,
+                    historical_metrics_json = excluded.historical_metrics_json,
+                    validation_metrics_json = excluded.validation_metrics_json,
+                    audit_history_json = excluded.audit_history_json,
+                    supporting_experience_ids_json = excluded.supporting_experience_ids_json,
+                    version = excluded.version
                 """,
                 (
                     lid,
@@ -1851,17 +1960,41 @@ class AssistantStorage:
                     str(item.get("description") or ""),
                     str(item.get("supporting_evidence") or ""),
                     str(item.get("proposed_improvement") or ""),
-                    str(item.get("status") or "DISCOVERED").upper(),
+                    new_status,
                     str(item.get("related_module") or ""),
                     str(item.get("implementation_date") or ""),
                     str(item.get("validation_status") or "PENDING").upper(),
                     str(item.get("performance_after") or ""),
                     now_s,
+                    str(item.get("market_regime") or ""),
+                    str(item.get("strategy_id") or ""),
+                    int(item.get("sample_size") or 0),
+                    str(item.get("confidence_level") or "PRELIMINARY").upper(),
+                    hist_json,
+                    val_json,
+                    json.dumps(trail),
+                    exp_json,
+                    new_ver,
                 ),
             )
             self.conn.commit()
             row = self.conn.execute("SELECT * FROM ai_learnings WHERE learning_id = ?", (lid,)).fetchone()
-        return dict(row) if row else {}
+        return self._hydrate_ai_learning(dict(row)) if row else {}
+
+    @staticmethod
+    def _hydrate_ai_learning(d: Dict[str, Any]) -> Dict[str, Any]:
+        for jk, dk in (
+            ("historical_metrics_json", "historical_metrics"),
+            ("validation_metrics_json", "validation_metrics"),
+            ("audit_history_json", "audit_history"),
+            ("supporting_experience_ids_json", "supporting_experience_ids"),
+        ):
+            raw = d.get(jk)
+            try:
+                d[dk] = json.loads(raw) if raw else ({} if "metrics" in dk else [])
+            except Exception:
+                d[dk] = {} if "metrics" in dk else []
+        return d
 
     def list_ai_learnings(self, status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
         if status:
@@ -1876,7 +2009,96 @@ class AssistantStorage:
                     "SELECT * FROM ai_learnings ORDER BY discovery_date DESC, updated_ist DESC LIMIT ?",
                     (max(1, min(int(limit), 500)),),
                 ).fetchall()
-        return [dict(r) for r in rows]
+        return [self._hydrate_ai_learning(dict(r)) for r in rows]
+
+    def upsert_trade_mistake_analysis(self, item: Dict[str, Any]) -> Dict[str, Any]:
+        did = str(item.get("decision_id") or "").strip()
+        if not did:
+            raise ValueError("decision_id is required")
+        now_s = now_ist_str()
+        details_j = item.get("details")
+        details_str = details_j if isinstance(details_j, str) else json.dumps(details_j or {}, default=str)
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT INTO trade_mistake_analyses (
+                    decision_id, symbol, exchange, timeframe, strategy_id, direction,
+                    market_regime, outcome_status, mistake_category, mistake_severity,
+                    attribution_source, entry_timing_assessment, regime_verified,
+                    stop_appropriate, friction_eroded_edge, followed_rules,
+                    mae_r, mfe_r, net_pnl_inr, r_multiple, details_json, analyzed_ist, created_epoch
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(decision_id) DO UPDATE SET
+                    strategy_id = excluded.strategy_id,
+                    market_regime = excluded.market_regime,
+                    outcome_status = excluded.outcome_status,
+                    mistake_category = excluded.mistake_category,
+                    mistake_severity = excluded.mistake_severity,
+                    attribution_source = excluded.attribution_source,
+                    entry_timing_assessment = excluded.entry_timing_assessment,
+                    regime_verified = excluded.regime_verified,
+                    stop_appropriate = excluded.stop_appropriate,
+                    friction_eroded_edge = excluded.friction_eroded_edge,
+                    followed_rules = excluded.followed_rules,
+                    mae_r = excluded.mae_r,
+                    mfe_r = excluded.mfe_r,
+                    net_pnl_inr = excluded.net_pnl_inr,
+                    r_multiple = excluded.r_multiple,
+                    details_json = excluded.details_json,
+                    analyzed_ist = excluded.analyzed_ist
+                """,
+                (
+                    did,
+                    str(item.get("symbol") or "").upper(),
+                    str(item.get("exchange") or "NSE").upper(),
+                    str(item.get("timeframe") or "5m").lower(),
+                    str(item.get("strategy_id") or ""),
+                    str(item.get("direction") or ""),
+                    str(item.get("market_regime") or "UNVERIFIED"),
+                    str(item.get("outcome_status") or ""),
+                    str(item.get("mistake_category") or "UNCLASSIFIED"),
+                    str(item.get("mistake_severity") or "INFO"),
+                    str(item.get("attribution_source") or "NEUTRAL"),
+                    str(item.get("entry_timing_assessment") or "TIMELY"),
+                    1 if item.get("regime_verified", True) else 0,
+                    1 if item.get("stop_appropriate", True) else 0,
+                    1 if item.get("friction_eroded_edge", False) else 0,
+                    1 if item.get("followed_rules", True) else 0,
+                    round(float(item.get("mae_r") or 0.0), 4),
+                    round(float(item.get("mfe_r") or 0.0), 4),
+                    round(float(item.get("net_pnl_inr") or 0.0), 2),
+                    round(float(item.get("r_multiple") or 0.0), 4),
+                    details_str,
+                    str(item.get("analyzed_ist") or now_s),
+                    float(item.get("created_epoch") or time.time()),
+                ),
+            )
+            self.conn.commit()
+            row = self.conn.execute("SELECT * FROM trade_mistake_analyses WHERE decision_id = ?", (did,)).fetchone()
+        if not row:
+            return {}
+        out = dict(row)
+        out["details"] = json.loads(out.pop("details_json", "{}") or "{}")
+        return out
+
+    def list_trade_mistake_analyses(self, limit: int = 200, mistake_category: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self.lock:
+            if mistake_category:
+                rows = self.conn.execute(
+                    "SELECT * FROM trade_mistake_analyses WHERE mistake_category = ? ORDER BY created_epoch DESC LIMIT ?",
+                    (str(mistake_category).upper(), max(1, min(int(limit), 1000))),
+                ).fetchall()
+            else:
+                rows = self.conn.execute(
+                    "SELECT * FROM trade_mistake_analyses ORDER BY created_epoch DESC LIMIT ?",
+                    (max(1, min(int(limit), 1000)),),
+                ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["details"] = json.loads(d.pop("details_json", "{}") or "{}")
+            out.append(d)
+        return out
 
     def update_paper_trade_sl(self, trade_id: int, new_sl: float, breakeven_moved: bool, trail_active: bool):
         with self.lock:
@@ -2159,35 +2381,73 @@ class AssistantStorage:
 
     # ── Reinforcement Learning Immutable Experiences & Model Governance ──────────────────────────
     def record_rl_decision(self, record: Dict[str, Any]) -> str:
-        """Persist an immutable-intent RL decision (never overwrites existing decision_id)."""
+        """Persist an immutable-intent RL decision (prevents duplicate decision_id or dedup_key)."""
         import uuid
 
         dec_id = str(record.get("decision_id") or f"rl_{record.get('symbol', 'SYM')}_{uuid.uuid4().hex[:10]}")
         ts_ist = str(record.get("timestamp_ist") or now_ist_str())
-        obs_json = json.dumps(record.get("observation") or {})
-        reward_json = json.dumps(record.get("reward_components") or {})
+        dedup_key = str(record.get("dedup_key") or "").strip()
+        sym = str(record.get("symbol") or "").upper()
+        ex = str(record.get("exchange") or "NSE").upper()
+        reg = str(record.get("market_regime") or "UNVERIFIED")
+        raw_obs = record.get("observation") or {}
+        if isinstance(raw_obs, dict):
+            try:
+                from core.rl.experience_adapter import normalize_observation_payload
+                raw_obs = normalize_observation_payload(
+                    raw_obs,
+                    symbol=sym,
+                    exchange=ex,
+                    market_regime=reg,
+                    entry_price=float(record.get("entry_price") or 0.0),
+                )
+            except Exception:
+                pass
+        strat_ctx = str(record.get("strategy_context") or "")
+        strat_id = str(record.get("strategy_id") or (strat_ctx.split(" (")[0].strip() if strat_ctx else "") or (raw_obs.get("strategy_id") if isinstance(raw_obs, dict) else "") or "")
+        obs_json = json.dumps(raw_obs, default=str)
+        reward_json = json.dumps(record.get("reward_components") or {}, default=str)
+        m_tags_json = json.dumps(record.get("mistake_tags") or [])
+        pta_json = json.dumps(record.get("post_trade_analysis") or {}, default=str)
+        conf_val = record.get("confidence")
         with self.lock:
+            if dedup_key:
+                dup = self.conn.execute(
+                    "SELECT decision_id FROM rl_experiences WHERE dedup_key = ?",
+                    (dedup_key,),
+                ).fetchone()
+                if dup:
+                    return str(dup["decision_id"])
+            dup_id = self.conn.execute(
+                "SELECT decision_id FROM rl_experiences WHERE decision_id = ?",
+                (dec_id,),
+            ).fetchone()
+            if dup_id:
+                return str(dup_id["decision_id"])
             self.conn.execute(
                 """
                 INSERT INTO rl_experiences
                 (decision_id, timestamp_ist, data_timestamp, symbol, exchange, timeframe, mode, model_version,
-                 strategy_context, market_regime, observation_json, selected_action, decision_explanation,
+                 strategy_context, strategy_id, market_regime, observation_json, selected_action, decision_explanation,
                  entry_price, stop_loss, target_1, qty_shares, status, outcome_status, exit_price,
-                 exit_timestamp, gross_pnl_inr, net_pnl_inr, transaction_costs_inr, mae_r, mfe_r,
-                 reward_components_json, final_reward, finalized_ist)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 exit_timestamp, gross_pnl_inr, net_pnl_inr, transaction_costs_inr, charges_inr, slippage_inr,
+                 mae_r, mfe_r, reward_components_json, final_reward, finalized_ist, dedup_key, exit_reason,
+                 profitable, followed_rules, confidence, mistake_tags_json, post_trade_analysis_json,
+                 validity_status, validity_reason)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     dec_id,
                     ts_ist,
                     record.get("data_timestamp"),
-                    str(record.get("symbol") or "").upper(),
-                    str(record.get("exchange") or "NSE").upper(),
+                    sym,
+                    ex,
                     str(record.get("timeframe") or "5m").lower(),
                     str(record.get("mode") or "SHADOW").upper(),
                     str(record.get("model_version") or "UNVERIFIED"),
-                    str(record.get("strategy_context") or ""),
-                    str(record.get("market_regime") or "UNVERIFIED"),
+                    strat_ctx,
+                    strat_id,
+                    reg,
                     obs_json,
                     str(record.get("selected_action") or "NO_TRADE").upper(),
                     str(record.get("decision_explanation") or ""),
@@ -2202,11 +2462,22 @@ class AssistantStorage:
                     float(record.get("gross_pnl_inr") or 0.0),
                     float(record.get("net_pnl_inr") or 0.0),
                     float(record.get("transaction_costs_inr") or 0.0),
+                    float(record.get("charges_inr") or 0.0),
+                    float(record.get("slippage_inr") or 0.0),
                     float(record.get("mae_r") or 0.0),
                     float(record.get("mfe_r") or 0.0),
                     reward_json,
                     record.get("final_reward"),
                     record.get("finalized_ist"),
+                    dedup_key,
+                    str(record.get("exit_reason") or record.get("outcome_status") or ""),
+                    1 if float(record.get("net_pnl_inr") or 0.0) > 0.0 else 0,
+                    1 if record.get("followed_rules", True) else 0,
+                    float(conf_val) if conf_val is not None else None,
+                    m_tags_json,
+                    pta_json,
+                    str(record.get("validity_status") or "TRAINABLE"),
+                    str(record.get("validity_reason") or ""),
                 ),
             )
             self.conn.commit()
@@ -2267,6 +2538,12 @@ class AssistantStorage:
         r_multiple: Optional[float] = None,
         validity_status: str = "TRAINABLE",
         validity_reason: str = "",
+        charges_inr: float = 0.0,
+        slippage_inr: float = 0.0,
+        exit_reason: str = "",
+        followed_rules: Optional[bool] = None,
+        mistake_tags: Optional[List[str]] = None,
+        post_trade_analysis: Optional[Dict[str, Any]] = None,
     ) -> bool:
         """
         Finalize an OPEN RL experience with realized outcome and reward components.
@@ -2275,7 +2552,7 @@ class AssistantStorage:
         now_s = now_ist_str()
         with self.lock:
             existing = self.conn.execute(
-                "SELECT status, selected_action, observation_json, entry_price, stop_loss, qty_shares FROM rl_experiences WHERE decision_id = ?",
+                "SELECT status, selected_action, observation_json, entry_price, stop_loss, qty_shares, followed_rules FROM rl_experiences WHERE decision_id = ?",
                 (str(decision_id),),
             ).fetchone()
             if not existing:
@@ -2311,6 +2588,10 @@ class AssistantStorage:
                     }
                 )
 
+            eff_followed = int(existing["followed_rules"] if existing["followed_rules"] is not None else 1) if followed_rules is None else (1 if followed_rules else 0)
+            eff_profitable = 1 if float(net_pnl_inr) > 0.0 else 0
+            eff_exit_reason = str(exit_reason or outcome_status or "")
+
             cur = self.conn.execute(
                 """
                 UPDATE rl_experiences
@@ -2321,6 +2602,8 @@ class AssistantStorage:
                     gross_pnl_inr = ?,
                     net_pnl_inr = ?,
                     transaction_costs_inr = ?,
+                    charges_inr = ?,
+                    slippage_inr = ?,
                     mae_r = ?,
                     mfe_r = ?,
                     r_multiple = ?,
@@ -2328,6 +2611,11 @@ class AssistantStorage:
                     final_reward = ?,
                     validity_status = ?,
                     validity_reason = ?,
+                    exit_reason = ?,
+                    profitable = ?,
+                    followed_rules = ?,
+                    mistake_tags_json = ?,
+                    post_trade_analysis_json = ?,
                     finalized_ist = ?
                 WHERE decision_id = ? AND status = 'OPEN'
                 """,
@@ -2338,19 +2626,102 @@ class AssistantStorage:
                     round(float(gross_pnl_inr), 2),
                     round(float(net_pnl_inr), 2),
                     round(float(transaction_costs_inr), 2),
+                    round(float(charges_inr), 2),
+                    round(float(slippage_inr), 2),
                     round(float(mae_r), 4),
                     round(float(mfe_r), 4),
                     eff_r,
-                    json.dumps(reward_components or {}),
+                    json.dumps(reward_components or {}, default=str),
                     round(float(final_reward), 4),
                     str(validity_status or "TRAINABLE"),
                     str(validity_reason or ""),
+                    eff_exit_reason,
+                    eff_profitable,
+                    eff_followed,
+                    json.dumps(mistake_tags or []),
+                    json.dumps(post_trade_analysis or {}, default=str),
                     now_s,
                     str(decision_id),
                 ),
             )
             self.conn.commit()
             return cur.rowcount == 1
+
+    def migrate_repair_rl_experiences(self) -> Dict[str, int]:
+        """
+        Non-destructively repair legacy rl_experiences:
+          1. Backfill zeroed feature vectors using intact `indicators` + `market_regime`.
+          2. Populate strategy_id, profitable, exit_reason where blank.
+          3. Close orphaned OPEN PAPER rl_experiences whose paper_position is EXPIRED/INVALIDATED/CANCELLED/REJECTED
+             as INVALID ('ORDER_NOT_FILLED') so they never block OPEN queues or pollute trading rewards.
+        Never deletes or mutates finalized rewards.
+        """
+        from core.rl.experience_adapter import repair_observation_from_indicators
+
+        repaired_obs = 0
+        reconciled_orphans = 0
+        now_s = now_ist_str()
+        with self.lock:
+            rows = self.conn.execute("SELECT * FROM rl_experiences").fetchall()
+            for r in rows:
+                d = dict(r)
+                obs = json.loads(d.get("observation_json") or "{}")
+                rep_obs, changed = repair_observation_from_indicators(
+                    obs,
+                    market_regime=str(d.get("market_regime") or "UNVERIFIED"),
+                    entry_price=float(d.get("entry_price") or 0.0),
+                )
+                strat_id = str(d.get("strategy_id") or "")
+                if not strat_id and d.get("strategy_context"):
+                    strat_id = str(d["strategy_context"]).split(" (")[0].strip()
+                prof = 1 if float(d.get("net_pnl_inr") or 0.0) > 0.0 else 0
+                ex_reason = str(d.get("exit_reason") or d.get("outcome_status") or "")
+                if changed or (strat_id and strat_id != d.get("strategy_id")) or (ex_reason != (d.get("exit_reason") or "")) or prof != int(d.get("profitable") or 0):
+                    self.conn.execute(
+                        """
+                        UPDATE rl_experiences
+                        SET observation_json = ?, strategy_id = ?, profitable = ?, exit_reason = ?
+                        WHERE decision_id = ?
+                        """,
+                        (json.dumps(rep_obs, default=str), strat_id, prof, ex_reason, d["decision_id"]),
+                    )
+                    if changed:
+                        repaired_obs += 1
+
+            # Close OPEN RL rows whose linked paper_position is already non-active unfilled
+            orphans = self.conn.execute(
+                """
+                SELECT e.decision_id, p.status AS pp_status, p.exit_reason AS pp_exit_reason, p.closed_ist AS pp_closed_ist
+                FROM rl_experiences e
+                JOIN paper_positions p ON p.rl_decision_id = e.decision_id
+                WHERE e.status = 'OPEN' AND p.status IN ('EXPIRED', 'INVALIDATED', 'CANCELLED', 'REJECTED')
+                """
+            ).fetchall()
+            for orph in orphans:
+                pp_st = str(orph["pp_status"] or "EXPIRED")
+                pp_er = str(orph["pp_exit_reason"] or pp_st)
+                self.conn.execute(
+                    """
+                    UPDATE rl_experiences
+                    SET status = 'FINALIZED',
+                        outcome_status = ?,
+                        exit_reason = ?,
+                        exit_timestamp = ?,
+                        gross_pnl_inr = 0.0,
+                        net_pnl_inr = 0.0,
+                        transaction_costs_inr = 0.0,
+                        final_reward = 0.0,
+                        validity_status = 'INVALID',
+                        validity_reason = ?,
+                        finalized_ist = ?
+                    WHERE decision_id = ? AND status = 'OPEN'
+                    """,
+                    (pp_er, pp_er, str(orph["pp_closed_ist"] or now_s), f"ORDER_NOT_FILLED_{pp_st}", now_s, orph["decision_id"]),
+                )
+                reconciled_orphans += 1
+            if repaired_obs or reconciled_orphans:
+                self.conn.commit()
+        return {"repaired_observations": repaired_obs, "reconciled_orphans": reconciled_orphans}
 
     def get_rl_experiences(
         self,
@@ -2359,6 +2730,9 @@ class AssistantStorage:
         status: Optional[str] = None,
         symbol: Optional[str] = None,
         exchange: Optional[str] = None,
+        validity_status: Optional[str] = None,
+        strategy_id: Optional[str] = None,
+        market_regime: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         clauses: List[str] = []
         params: List[Any] = []
@@ -2374,6 +2748,15 @@ class AssistantStorage:
         if exchange:
             clauses.append("exchange = ?")
             params.append(exchange.upper())
+        if validity_status:
+            clauses.append("validity_status = ?")
+            params.append(validity_status.upper())
+        if strategy_id:
+            clauses.append("strategy_id = ?")
+            params.append(strategy_id)
+        if market_regime:
+            clauses.append("market_regime = ?")
+            params.append(market_regime.upper())
         where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         params.append(int(limit))
         with self.lock:
@@ -2386,6 +2769,10 @@ class AssistantStorage:
             d = dict(r)
             d["observation"] = json.loads(d.pop("observation_json", "{}") or "{}")
             d["reward_components"] = json.loads(d.pop("reward_components_json", "{}") or "{}")
+            d["mistake_tags"] = json.loads(d.pop("mistake_tags_json", "[]") or "[]")
+            d["post_trade_analysis"] = json.loads(d.pop("post_trade_analysis_json", "{}") or "{}")
+            if not d.get("strategy_id") and d.get("strategy_context"):
+                d["strategy_id"] = str(d["strategy_context"]).split(" (")[0].strip()
             out.append(d)
         return out
 
@@ -2431,327 +2818,6 @@ class AssistantStorage:
                 (int(limit),),
             ).fetchall()
         return [dict(r) for r in rows]
-
-    @staticmethod
-    def _broker_fernet():
-        import base64
-        import hashlib
-        from cryptography.fernet import Fernet
-        raw_key = (
-            os.getenv("DHANVIX_CREDENTIAL_KEY")
-            or os.getenv("DHANVIX_API_TOKEN")
-            or os.getenv("DATABASE_URL")
-            or "dhanvix-local-dev-key"
-        )
-        digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
-        return Fernet(base64.urlsafe_b64encode(digest))
-
-    @classmethod
-    def _encrypt_val(cls, plain: str) -> str:
-        txt = str(plain or "")
-        if not txt:
-            return ""
-        return cls._broker_fernet().encrypt(txt.encode("utf-8")).decode("utf-8")
-
-    @classmethod
-    def _decrypt_val(cls, token_str: str) -> str:
-        txt = str(token_str or "")
-        if not txt:
-            return ""
-        try:
-            return cls._broker_fernet().decrypt(txt.encode("utf-8")).decode("utf-8")
-        except Exception:
-            return ""
-
-    @staticmethod
-    def mask_api_key(api_key: str) -> str:
-        k = str(api_key or "").strip()
-        if len(k) <= 6:
-            return "****"
-        return f"{k[:4]}****{k[-4:]}"
-
-    def record_broker_audit(self, broker_name: str, event_type: str, status: str, detail: str = "") -> None:
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO broker_audit_logs (broker_name, event_type, status, detail, created_ist, created_epoch)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (str(broker_name).upper(), str(event_type).upper(), str(status).upper(), str(detail)[:400], now_ist_str(), time.time()),
-            )
-            self.conn.commit()
-
-    def get_broker_audit_logs(self, broker_name: str = "GROWW", limit: int = 30) -> List[Dict[str, Any]]:
-        with self.lock:
-            rows = self.conn.execute(
-                "SELECT id, broker_name, event_type, status, detail, created_ist FROM broker_audit_logs WHERE broker_name = ? ORDER BY id DESC LIMIT ?",
-                (str(broker_name).upper(), max(1, min(int(limit), 100))),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def save_broker_connection(
-        self,
-        broker_name: str,
-        api_key: str,
-        api_secret: str,
-        access_token: str,
-        status: str = "CONNECTED",
-        subscription_type: str = "READ_ONLY",
-        permissions: Optional[List[str]] = None,
-        account_profile: Optional[Dict[str, Any]] = None,
-        snapshot: Optional[Dict[str, Any]] = None,
-        last_error: str = "",
-    ) -> Dict[str, Any]:
-        bname = str(broker_name).upper()
-        now_s = now_ist_str()
-        masked = self.mask_api_key(api_key)
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO broker_connections (
-                    broker_name, api_key_enc, api_secret_enc, access_token_enc, key_masked,
-                    status, subscription_type, permissions_json, account_profile_json,
-                    snapshot_json, last_error, last_sync_ist, updated_ist
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(broker_name) DO UPDATE SET
-                    api_key_enc = excluded.api_key_enc,
-                    api_secret_enc = excluded.api_secret_enc,
-                    access_token_enc = excluded.access_token_enc,
-                    key_masked = excluded.key_masked,
-                    status = excluded.status,
-                    subscription_type = excluded.subscription_type,
-                    permissions_json = excluded.permissions_json,
-                    account_profile_json = excluded.account_profile_json,
-                    snapshot_json = excluded.snapshot_json,
-                    last_error = excluded.last_error,
-                    last_sync_ist = excluded.last_sync_ist,
-                    updated_ist = excluded.updated_ist
-                """,
-                (
-                    bname,
-                    self._encrypt_val(api_key),
-                    self._encrypt_val(api_secret),
-                    self._encrypt_val(access_token),
-                    masked,
-                    status,
-                    subscription_type,
-                    json.dumps(permissions or ["READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS", "READ_ONLY_MARGIN"]),
-                    json.dumps(account_profile or {}),
-                    json.dumps(snapshot or {}),
-                    str(last_error or "")[:300],
-                    now_s if status == "CONNECTED" else "",
-                    now_s,
-                ),
-            )
-            self.conn.commit()
-        return self.get_broker_connection(bname, include_secrets=False) or {}
-
-    def get_broker_connection(self, broker_name: str = "GROWW", include_secrets: bool = False) -> Optional[Dict[str, Any]]:
-        bname = str(broker_name).upper()
-        with self.lock:
-            row = self.conn.execute("SELECT * FROM broker_connections WHERE broker_name = ?", (bname,)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        out: Dict[str, Any] = {
-            "broker_name": d.get("broker_name"),
-            "key_masked": d.get("key_masked") or "",
-            "status": d.get("status") or "DISCONNECTED",
-            "subscription_type": d.get("subscription_type") or "READ_ONLY",
-            "permissions": json.loads(d.get("permissions_json") or "[]"),
-            "account_profile": json.loads(d.get("account_profile_json") or "{}"),
-            "snapshot": json.loads(d.get("snapshot_json") or "{}"),
-            "last_error": d.get("last_error") or "",
-            "last_sync_ist": d.get("last_sync_ist") or "",
-            "updated_ist": d.get("updated_ist") or "",
-        }
-        if include_secrets:
-            out["api_key"] = self._decrypt_val(d.get("api_key_enc") or "")
-            out["api_secret"] = self._decrypt_val(d.get("api_secret_enc") or "")
-            out["access_token"] = self._decrypt_val(d.get("access_token_enc") or "")
-        return out
-
-    def disconnect_broker(self, broker_name: str = "GROWW") -> None:
-        bname = str(broker_name).upper()
-        with self.lock:
-            self.conn.execute("DELETE FROM broker_connections WHERE broker_name = ?", (bname,))
-            self.conn.commit()
-
-    def upsert_daily_ai_report(
-        self,
-        report_id: str,
-        report_date: str,
-        status: str,
-        trigger_mode: str,
-        paper_net_pnl_inr: float,
-        rl_training_status: str,
-        rl_training_steps: int,
-        rl_experiences_used: int,
-        model_version: str,
-        model_improvement_status: str,
-        patterns_count: int,
-        strategies_evaluated: int,
-        pdf_path: str,
-        pdf_bytes: bytes,
-        snapshot: Dict[str, Any],
-        error_text: str = "",
-    ) -> Dict[str, Any]:
-        now_s = now_ist_str()
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO daily_ai_reports (
-                    report_id, report_date, status, trigger_mode, paper_net_pnl_inr,
-                    rl_training_status, rl_training_steps, rl_experiences_used, model_version,
-                    model_improvement_status, patterns_count, strategies_evaluated,
-                    pdf_path, pdf_bytes, snapshot_json, error_text, generated_ist, created_epoch
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(report_date) DO UPDATE SET
-                    report_id = excluded.report_id,
-                    status = excluded.status,
-                    trigger_mode = excluded.trigger_mode,
-                    paper_net_pnl_inr = excluded.paper_net_pnl_inr,
-                    rl_training_status = excluded.rl_training_status,
-                    rl_training_steps = excluded.rl_training_steps,
-                    rl_experiences_used = excluded.rl_experiences_used,
-                    model_version = excluded.model_version,
-                    model_improvement_status = excluded.model_improvement_status,
-                    patterns_count = excluded.patterns_count,
-                    strategies_evaluated = excluded.strategies_evaluated,
-                    pdf_path = excluded.pdf_path,
-                    pdf_bytes = excluded.pdf_bytes,
-                    snapshot_json = excluded.snapshot_json,
-                    error_text = excluded.error_text,
-                    generated_ist = excluded.generated_ist,
-                    created_epoch = excluded.created_epoch
-                """,
-                (
-                    str(report_id),
-                    str(report_date),
-                    str(status),
-                    str(trigger_mode),
-                    float(paper_net_pnl_inr or 0.0),
-                    str(rl_training_status),
-                    int(rl_training_steps or 0),
-                    int(rl_experiences_used or 0),
-                    str(model_version or ""),
-                    str(model_improvement_status),
-                    int(patterns_count or 0),
-                    int(strategies_evaluated or 0),
-                    str(pdf_path or ""),
-                    bytes(pdf_bytes or b""),
-                    json.dumps(snapshot or {}, default=str),
-                    str(error_text or "")[:400],
-                    now_s,
-                    time.time(),
-                ),
-            )
-            self.conn.commit()
-        return self.get_daily_ai_report(report_date, include_pdf=False) or {}
-
-    def get_daily_ai_report(self, report_date: str, include_pdf: bool = False) -> Optional[Dict[str, Any]]:
-        cols = (
-            "report_id, report_date, status, trigger_mode, paper_net_pnl_inr, "
-            "rl_training_status, rl_training_steps, rl_experiences_used, model_version, "
-            "model_improvement_status, patterns_count, strategies_evaluated, pdf_path, "
-            "snapshot_json, error_text, generated_ist, created_epoch"
-        )
-        if include_pdf:
-            cols += ", pdf_bytes"
-        with self.lock:
-            row = self.conn.execute(f"SELECT {cols} FROM daily_ai_reports WHERE report_date = ?", (str(report_date),)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        d["snapshot"] = json.loads(d.pop("snapshot_json", "{}") or "{}")
-        return d
-
-    def list_daily_ai_reports(self, limit: int = 60, date_filter: Optional[str] = None, search: Optional[str] = None) -> List[Dict[str, Any]]:
-        clauses: List[str] = []
-        params: List[Any] = []
-        if date_filter:
-            clauses.append("report_date = ?")
-            params.append(str(date_filter).strip())
-        if search:
-            q = f"%{str(search).strip()}%"
-            clauses.append("(report_date LIKE ? OR rl_training_status LIKE ? OR model_version LIKE ? OR model_improvement_status LIKE ?)")
-            params.extend([q, q, q, q])
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.append(max(1, min(int(limit), 365)))
-        with self.lock:
-            rows = self.conn.execute(
-                f"""
-                SELECT report_id, report_date, status, trigger_mode, paper_net_pnl_inr,
-                       rl_training_status, rl_training_steps, rl_experiences_used, model_version,
-                       model_improvement_status, patterns_count, strategies_evaluated, pdf_path,
-                       error_text, generated_ist, created_epoch
-                FROM daily_ai_reports {where}
-                ORDER BY report_date DESC, created_epoch DESC
-                LIMIT ?
-                """,
-                tuple(params),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def upsert_ai_learning(self, item: Dict[str, Any]) -> Dict[str, Any]:
-        lid = str(item.get("learning_id") or "").strip()
-        if not lid:
-            raise ValueError("learning_id is required")
-        now_s = now_ist_str()
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO ai_learnings (
-                    learning_id, discovery_date, title, description, supporting_evidence,
-                    proposed_improvement, status, related_module, implementation_date,
-                    validation_status, performance_after, updated_ist
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(learning_id) DO UPDATE SET
-                    title = excluded.title,
-                    description = excluded.description,
-                    supporting_evidence = excluded.supporting_evidence,
-                    proposed_improvement = excluded.proposed_improvement,
-                    status = excluded.status,
-                    related_module = excluded.related_module,
-                    implementation_date = excluded.implementation_date,
-                    validation_status = excluded.validation_status,
-                    performance_after = excluded.performance_after,
-                    updated_ist = excluded.updated_ist
-                """,
-                (
-                    lid,
-                    str(item.get("discovery_date") or datetime.datetime.now(IST).strftime("%Y-%m-%d")),
-                    str(item.get("title") or ""),
-                    str(item.get("description") or ""),
-                    str(item.get("supporting_evidence") or ""),
-                    str(item.get("proposed_improvement") or ""),
-                    str(item.get("status") or "DISCOVERED").upper(),
-                    str(item.get("related_module") or ""),
-                    str(item.get("implementation_date") or ""),
-                    str(item.get("validation_status") or "PENDING").upper(),
-                    str(item.get("performance_after") or ""),
-                    now_s,
-                ),
-            )
-            self.conn.commit()
-            row = self.conn.execute("SELECT * FROM ai_learnings WHERE learning_id = ?", (lid,)).fetchone()
-        return dict(row) if row else {}
-
-    def list_ai_learnings(self, status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
-        if status:
-            with self.lock:
-                rows = self.conn.execute(
-                    "SELECT * FROM ai_learnings WHERE status = ? ORDER BY discovery_date DESC, updated_ist DESC LIMIT ?",
-                    (str(status).upper(), max(1, min(int(limit), 500))),
-                ).fetchall()
-        else:
-            with self.lock:
-                rows = self.conn.execute(
-                    "SELECT * FROM ai_learnings ORDER BY discovery_date DESC, updated_ist DESC LIMIT ?",
-                    (max(1, min(int(limit), 500)),),
-                ).fetchall()
-        return [dict(r) for r in rows]
-
     def get_rl_data_quality_summary(self) -> Dict[str, Any]:
         with self.lock:
             rows = self.conn.execute(
@@ -2789,7 +2855,12 @@ class AssistantStorage:
         """Register a trained RL model version without ever auto-promoting it to APPROVED."""
         ver = str(model_info["model_version"])
         gate_passed = 1 if model_info.get("gate_passed") else 0
-        init_status = "CANDIDATE" if gate_passed else "REJECTED"
+        explicit_status = str(model_info.get("status") or "").strip().upper()
+        notes_upper = str(model_info.get("promotion_notes") or "").upper()
+        if not gate_passed and (explicit_status == "INSUFFICIENT_DATA" or "INSUFFICIENT_DATA" in notes_upper):
+            init_status = "INSUFFICIENT_DATA"
+        else:
+            init_status = "CANDIDATE" if gate_passed else "REJECTED"
         with self.lock:
             self.conn.execute(
                 """
@@ -2923,6 +2994,8 @@ class AssistantStorage:
 
         sid = str(sig.get("signal_id") or f"shd_{sig.get('symbol', 'SYM')}_{uuid.uuid4().hex[:10]}")
         created = str(sig.get("created_ist") or now_ist_str())
+        dedup_key = str(sig.get("dedup_key") or "").strip()
+        src_agent = str(sig.get("source_agent") or "shadow_validation")
         with self.lock:
             existing = self.conn.execute(
                 "SELECT signal_id FROM shadow_signals WHERE signal_id = ?",
@@ -2930,14 +3003,22 @@ class AssistantStorage:
             ).fetchone()
             if existing:
                 raise ValueError(f"Shadow signal '{sid}' already exists and is immutable.")
+            if dedup_key:
+                dup = self.conn.execute(
+                    "SELECT signal_id FROM shadow_signals WHERE dedup_key = ?",
+                    (dedup_key,),
+                ).fetchone()
+                if dup:
+                    return str(dup["signal_id"])
             self.conn.execute(
                 """
                 INSERT INTO shadow_signals
                 (signal_id, created_ist, exchange, symbol, timeframe, strategy_id, strategy_version,
                  rl_model_version, market_regime, session_bucket, decision, entry_trigger, stop_loss,
                  target_1, target_2, invalidation_conditions_json, observation_json, data_provider,
-                 data_timestamp, data_freshness, decision_explanation, validation_status, rl_decision_id, is_shadow)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                 data_timestamp, data_freshness, decision_explanation, validation_status, rl_decision_id,
+                 dedup_key, source_agent, is_shadow)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
                     sid,
@@ -2963,6 +3044,8 @@ class AssistantStorage:
                     str(sig.get("decision_explanation") or ""),
                     str(sig.get("validation_status") or "RECORDED"),
                     str(sig.get("rl_decision_id") or ""),
+                    dedup_key,
+                    src_agent,
                 ),
             )
             eval_status = "RESOLVED" if str(sig.get("decision") or "NO_TRADE").upper() == "NO_TRADE" else "PENDING"
@@ -3316,7 +3399,7 @@ class AssistantStorage:
             "status", "fill_entry_price", "qty_remaining", "current_sl", "partial_1r_taken",
             "breakeven_moved", "trail_active", "simulated_fill_assumption", "gross_pnl_inr",
             "charges_inr", "slippage_inr", "net_pnl_inr", "realized_r", "r_multiple",
-            "same_bar_exit", "unrealized_pnl_inr",
+            "same_bar_exit", "unrealized_pnl_inr", "max_mae_r", "max_mfe_r",
             "last_mark_price", "pending_bars", "filled_ist", "closed_ist", "exit_reason",
             "rl_decision_id", "notes", "source_agent", "signal_source", "confluence_signal_id",
             "reasoning_summary", "experience_recorded",
@@ -3420,327 +3503,6 @@ class AssistantStorage:
                     (int(limit),),
                 ).fetchall()
         return [dict(r) for r in rows]
-
-    @staticmethod
-    def _broker_fernet():
-        import base64
-        import hashlib
-        from cryptography.fernet import Fernet
-        raw_key = (
-            os.getenv("DHANVIX_CREDENTIAL_KEY")
-            or os.getenv("DHANVIX_API_TOKEN")
-            or os.getenv("DATABASE_URL")
-            or "dhanvix-local-dev-key"
-        )
-        digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
-        return Fernet(base64.urlsafe_b64encode(digest))
-
-    @classmethod
-    def _encrypt_val(cls, plain: str) -> str:
-        txt = str(plain or "")
-        if not txt:
-            return ""
-        return cls._broker_fernet().encrypt(txt.encode("utf-8")).decode("utf-8")
-
-    @classmethod
-    def _decrypt_val(cls, token_str: str) -> str:
-        txt = str(token_str or "")
-        if not txt:
-            return ""
-        try:
-            return cls._broker_fernet().decrypt(txt.encode("utf-8")).decode("utf-8")
-        except Exception:
-            return ""
-
-    @staticmethod
-    def mask_api_key(api_key: str) -> str:
-        k = str(api_key or "").strip()
-        if len(k) <= 6:
-            return "****"
-        return f"{k[:4]}****{k[-4:]}"
-
-    def record_broker_audit(self, broker_name: str, event_type: str, status: str, detail: str = "") -> None:
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO broker_audit_logs (broker_name, event_type, status, detail, created_ist, created_epoch)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (str(broker_name).upper(), str(event_type).upper(), str(status).upper(), str(detail)[:400], now_ist_str(), time.time()),
-            )
-            self.conn.commit()
-
-    def get_broker_audit_logs(self, broker_name: str = "GROWW", limit: int = 30) -> List[Dict[str, Any]]:
-        with self.lock:
-            rows = self.conn.execute(
-                "SELECT id, broker_name, event_type, status, detail, created_ist FROM broker_audit_logs WHERE broker_name = ? ORDER BY id DESC LIMIT ?",
-                (str(broker_name).upper(), max(1, min(int(limit), 100))),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def save_broker_connection(
-        self,
-        broker_name: str,
-        api_key: str,
-        api_secret: str,
-        access_token: str,
-        status: str = "CONNECTED",
-        subscription_type: str = "READ_ONLY",
-        permissions: Optional[List[str]] = None,
-        account_profile: Optional[Dict[str, Any]] = None,
-        snapshot: Optional[Dict[str, Any]] = None,
-        last_error: str = "",
-    ) -> Dict[str, Any]:
-        bname = str(broker_name).upper()
-        now_s = now_ist_str()
-        masked = self.mask_api_key(api_key)
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO broker_connections (
-                    broker_name, api_key_enc, api_secret_enc, access_token_enc, key_masked,
-                    status, subscription_type, permissions_json, account_profile_json,
-                    snapshot_json, last_error, last_sync_ist, updated_ist
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(broker_name) DO UPDATE SET
-                    api_key_enc = excluded.api_key_enc,
-                    api_secret_enc = excluded.api_secret_enc,
-                    access_token_enc = excluded.access_token_enc,
-                    key_masked = excluded.key_masked,
-                    status = excluded.status,
-                    subscription_type = excluded.subscription_type,
-                    permissions_json = excluded.permissions_json,
-                    account_profile_json = excluded.account_profile_json,
-                    snapshot_json = excluded.snapshot_json,
-                    last_error = excluded.last_error,
-                    last_sync_ist = excluded.last_sync_ist,
-                    updated_ist = excluded.updated_ist
-                """,
-                (
-                    bname,
-                    self._encrypt_val(api_key),
-                    self._encrypt_val(api_secret),
-                    self._encrypt_val(access_token),
-                    masked,
-                    status,
-                    subscription_type,
-                    json.dumps(permissions or ["READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS", "READ_ONLY_MARGIN"]),
-                    json.dumps(account_profile or {}),
-                    json.dumps(snapshot or {}),
-                    str(last_error or "")[:300],
-                    now_s if status == "CONNECTED" else "",
-                    now_s,
-                ),
-            )
-            self.conn.commit()
-        return self.get_broker_connection(bname, include_secrets=False) or {}
-
-    def get_broker_connection(self, broker_name: str = "GROWW", include_secrets: bool = False) -> Optional[Dict[str, Any]]:
-        bname = str(broker_name).upper()
-        with self.lock:
-            row = self.conn.execute("SELECT * FROM broker_connections WHERE broker_name = ?", (bname,)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        out: Dict[str, Any] = {
-            "broker_name": d.get("broker_name"),
-            "key_masked": d.get("key_masked") or "",
-            "status": d.get("status") or "DISCONNECTED",
-            "subscription_type": d.get("subscription_type") or "READ_ONLY",
-            "permissions": json.loads(d.get("permissions_json") or "[]"),
-            "account_profile": json.loads(d.get("account_profile_json") or "{}"),
-            "snapshot": json.loads(d.get("snapshot_json") or "{}"),
-            "last_error": d.get("last_error") or "",
-            "last_sync_ist": d.get("last_sync_ist") or "",
-            "updated_ist": d.get("updated_ist") or "",
-        }
-        if include_secrets:
-            out["api_key"] = self._decrypt_val(d.get("api_key_enc") or "")
-            out["api_secret"] = self._decrypt_val(d.get("api_secret_enc") or "")
-            out["access_token"] = self._decrypt_val(d.get("access_token_enc") or "")
-        return out
-
-    def disconnect_broker(self, broker_name: str = "GROWW") -> None:
-        bname = str(broker_name).upper()
-        with self.lock:
-            self.conn.execute("DELETE FROM broker_connections WHERE broker_name = ?", (bname,))
-            self.conn.commit()
-
-    def upsert_daily_ai_report(
-        self,
-        report_id: str,
-        report_date: str,
-        status: str,
-        trigger_mode: str,
-        paper_net_pnl_inr: float,
-        rl_training_status: str,
-        rl_training_steps: int,
-        rl_experiences_used: int,
-        model_version: str,
-        model_improvement_status: str,
-        patterns_count: int,
-        strategies_evaluated: int,
-        pdf_path: str,
-        pdf_bytes: bytes,
-        snapshot: Dict[str, Any],
-        error_text: str = "",
-    ) -> Dict[str, Any]:
-        now_s = now_ist_str()
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO daily_ai_reports (
-                    report_id, report_date, status, trigger_mode, paper_net_pnl_inr,
-                    rl_training_status, rl_training_steps, rl_experiences_used, model_version,
-                    model_improvement_status, patterns_count, strategies_evaluated,
-                    pdf_path, pdf_bytes, snapshot_json, error_text, generated_ist, created_epoch
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(report_date) DO UPDATE SET
-                    report_id = excluded.report_id,
-                    status = excluded.status,
-                    trigger_mode = excluded.trigger_mode,
-                    paper_net_pnl_inr = excluded.paper_net_pnl_inr,
-                    rl_training_status = excluded.rl_training_status,
-                    rl_training_steps = excluded.rl_training_steps,
-                    rl_experiences_used = excluded.rl_experiences_used,
-                    model_version = excluded.model_version,
-                    model_improvement_status = excluded.model_improvement_status,
-                    patterns_count = excluded.patterns_count,
-                    strategies_evaluated = excluded.strategies_evaluated,
-                    pdf_path = excluded.pdf_path,
-                    pdf_bytes = excluded.pdf_bytes,
-                    snapshot_json = excluded.snapshot_json,
-                    error_text = excluded.error_text,
-                    generated_ist = excluded.generated_ist,
-                    created_epoch = excluded.created_epoch
-                """,
-                (
-                    str(report_id),
-                    str(report_date),
-                    str(status),
-                    str(trigger_mode),
-                    float(paper_net_pnl_inr or 0.0),
-                    str(rl_training_status),
-                    int(rl_training_steps or 0),
-                    int(rl_experiences_used or 0),
-                    str(model_version or ""),
-                    str(model_improvement_status),
-                    int(patterns_count or 0),
-                    int(strategies_evaluated or 0),
-                    str(pdf_path or ""),
-                    bytes(pdf_bytes or b""),
-                    json.dumps(snapshot or {}, default=str),
-                    str(error_text or "")[:400],
-                    now_s,
-                    time.time(),
-                ),
-            )
-            self.conn.commit()
-        return self.get_daily_ai_report(report_date, include_pdf=False) or {}
-
-    def get_daily_ai_report(self, report_date: str, include_pdf: bool = False) -> Optional[Dict[str, Any]]:
-        cols = (
-            "report_id, report_date, status, trigger_mode, paper_net_pnl_inr, "
-            "rl_training_status, rl_training_steps, rl_experiences_used, model_version, "
-            "model_improvement_status, patterns_count, strategies_evaluated, pdf_path, "
-            "snapshot_json, error_text, generated_ist, created_epoch"
-        )
-        if include_pdf:
-            cols += ", pdf_bytes"
-        with self.lock:
-            row = self.conn.execute(f"SELECT {cols} FROM daily_ai_reports WHERE report_date = ?", (str(report_date),)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        d["snapshot"] = json.loads(d.pop("snapshot_json", "{}") or "{}")
-        return d
-
-    def list_daily_ai_reports(self, limit: int = 60, date_filter: Optional[str] = None, search: Optional[str] = None) -> List[Dict[str, Any]]:
-        clauses: List[str] = []
-        params: List[Any] = []
-        if date_filter:
-            clauses.append("report_date = ?")
-            params.append(str(date_filter).strip())
-        if search:
-            q = f"%{str(search).strip()}%"
-            clauses.append("(report_date LIKE ? OR rl_training_status LIKE ? OR model_version LIKE ? OR model_improvement_status LIKE ?)")
-            params.extend([q, q, q, q])
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.append(max(1, min(int(limit), 365)))
-        with self.lock:
-            rows = self.conn.execute(
-                f"""
-                SELECT report_id, report_date, status, trigger_mode, paper_net_pnl_inr,
-                       rl_training_status, rl_training_steps, rl_experiences_used, model_version,
-                       model_improvement_status, patterns_count, strategies_evaluated, pdf_path,
-                       error_text, generated_ist, created_epoch
-                FROM daily_ai_reports {where}
-                ORDER BY report_date DESC, created_epoch DESC
-                LIMIT ?
-                """,
-                tuple(params),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def upsert_ai_learning(self, item: Dict[str, Any]) -> Dict[str, Any]:
-        lid = str(item.get("learning_id") or "").strip()
-        if not lid:
-            raise ValueError("learning_id is required")
-        now_s = now_ist_str()
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO ai_learnings (
-                    learning_id, discovery_date, title, description, supporting_evidence,
-                    proposed_improvement, status, related_module, implementation_date,
-                    validation_status, performance_after, updated_ist
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(learning_id) DO UPDATE SET
-                    title = excluded.title,
-                    description = excluded.description,
-                    supporting_evidence = excluded.supporting_evidence,
-                    proposed_improvement = excluded.proposed_improvement,
-                    status = excluded.status,
-                    related_module = excluded.related_module,
-                    implementation_date = excluded.implementation_date,
-                    validation_status = excluded.validation_status,
-                    performance_after = excluded.performance_after,
-                    updated_ist = excluded.updated_ist
-                """,
-                (
-                    lid,
-                    str(item.get("discovery_date") or datetime.datetime.now(IST).strftime("%Y-%m-%d")),
-                    str(item.get("title") or ""),
-                    str(item.get("description") or ""),
-                    str(item.get("supporting_evidence") or ""),
-                    str(item.get("proposed_improvement") or ""),
-                    str(item.get("status") or "DISCOVERED").upper(),
-                    str(item.get("related_module") or ""),
-                    str(item.get("implementation_date") or ""),
-                    str(item.get("validation_status") or "PENDING").upper(),
-                    str(item.get("performance_after") or ""),
-                    now_s,
-                ),
-            )
-            self.conn.commit()
-            row = self.conn.execute("SELECT * FROM ai_learnings WHERE learning_id = ?", (lid,)).fetchone()
-        return dict(row) if row else {}
-
-    def list_ai_learnings(self, status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
-        if status:
-            with self.lock:
-                rows = self.conn.execute(
-                    "SELECT * FROM ai_learnings WHERE status = ? ORDER BY discovery_date DESC, updated_ist DESC LIMIT ?",
-                    (str(status).upper(), max(1, min(int(limit), 500))),
-                ).fetchall()
-        else:
-            with self.lock:
-                rows = self.conn.execute(
-                    "SELECT * FROM ai_learnings ORDER BY discovery_date DESC, updated_ist DESC LIMIT ?",
-                    (max(1, min(int(limit), 500)),),
-                ).fetchall()
-        return [dict(r) for r in rows]
-
     def append_paper_equity_point(self, point: Dict[str, Any]) -> str:
         import uuid
 
@@ -3776,327 +3538,6 @@ class AssistantStorage:
                 (account_id, int(limit)),
             ).fetchall()
         return [dict(r) for r in rows]
-
-    @staticmethod
-    def _broker_fernet():
-        import base64
-        import hashlib
-        from cryptography.fernet import Fernet
-        raw_key = (
-            os.getenv("DHANVIX_CREDENTIAL_KEY")
-            or os.getenv("DHANVIX_API_TOKEN")
-            or os.getenv("DATABASE_URL")
-            or "dhanvix-local-dev-key"
-        )
-        digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
-        return Fernet(base64.urlsafe_b64encode(digest))
-
-    @classmethod
-    def _encrypt_val(cls, plain: str) -> str:
-        txt = str(plain or "")
-        if not txt:
-            return ""
-        return cls._broker_fernet().encrypt(txt.encode("utf-8")).decode("utf-8")
-
-    @classmethod
-    def _decrypt_val(cls, token_str: str) -> str:
-        txt = str(token_str or "")
-        if not txt:
-            return ""
-        try:
-            return cls._broker_fernet().decrypt(txt.encode("utf-8")).decode("utf-8")
-        except Exception:
-            return ""
-
-    @staticmethod
-    def mask_api_key(api_key: str) -> str:
-        k = str(api_key or "").strip()
-        if len(k) <= 6:
-            return "****"
-        return f"{k[:4]}****{k[-4:]}"
-
-    def record_broker_audit(self, broker_name: str, event_type: str, status: str, detail: str = "") -> None:
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO broker_audit_logs (broker_name, event_type, status, detail, created_ist, created_epoch)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (str(broker_name).upper(), str(event_type).upper(), str(status).upper(), str(detail)[:400], now_ist_str(), time.time()),
-            )
-            self.conn.commit()
-
-    def get_broker_audit_logs(self, broker_name: str = "GROWW", limit: int = 30) -> List[Dict[str, Any]]:
-        with self.lock:
-            rows = self.conn.execute(
-                "SELECT id, broker_name, event_type, status, detail, created_ist FROM broker_audit_logs WHERE broker_name = ? ORDER BY id DESC LIMIT ?",
-                (str(broker_name).upper(), max(1, min(int(limit), 100))),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def save_broker_connection(
-        self,
-        broker_name: str,
-        api_key: str,
-        api_secret: str,
-        access_token: str,
-        status: str = "CONNECTED",
-        subscription_type: str = "READ_ONLY",
-        permissions: Optional[List[str]] = None,
-        account_profile: Optional[Dict[str, Any]] = None,
-        snapshot: Optional[Dict[str, Any]] = None,
-        last_error: str = "",
-    ) -> Dict[str, Any]:
-        bname = str(broker_name).upper()
-        now_s = now_ist_str()
-        masked = self.mask_api_key(api_key)
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO broker_connections (
-                    broker_name, api_key_enc, api_secret_enc, access_token_enc, key_masked,
-                    status, subscription_type, permissions_json, account_profile_json,
-                    snapshot_json, last_error, last_sync_ist, updated_ist
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(broker_name) DO UPDATE SET
-                    api_key_enc = excluded.api_key_enc,
-                    api_secret_enc = excluded.api_secret_enc,
-                    access_token_enc = excluded.access_token_enc,
-                    key_masked = excluded.key_masked,
-                    status = excluded.status,
-                    subscription_type = excluded.subscription_type,
-                    permissions_json = excluded.permissions_json,
-                    account_profile_json = excluded.account_profile_json,
-                    snapshot_json = excluded.snapshot_json,
-                    last_error = excluded.last_error,
-                    last_sync_ist = excluded.last_sync_ist,
-                    updated_ist = excluded.updated_ist
-                """,
-                (
-                    bname,
-                    self._encrypt_val(api_key),
-                    self._encrypt_val(api_secret),
-                    self._encrypt_val(access_token),
-                    masked,
-                    status,
-                    subscription_type,
-                    json.dumps(permissions or ["READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS", "READ_ONLY_MARGIN"]),
-                    json.dumps(account_profile or {}),
-                    json.dumps(snapshot or {}),
-                    str(last_error or "")[:300],
-                    now_s if status == "CONNECTED" else "",
-                    now_s,
-                ),
-            )
-            self.conn.commit()
-        return self.get_broker_connection(bname, include_secrets=False) or {}
-
-    def get_broker_connection(self, broker_name: str = "GROWW", include_secrets: bool = False) -> Optional[Dict[str, Any]]:
-        bname = str(broker_name).upper()
-        with self.lock:
-            row = self.conn.execute("SELECT * FROM broker_connections WHERE broker_name = ?", (bname,)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        out: Dict[str, Any] = {
-            "broker_name": d.get("broker_name"),
-            "key_masked": d.get("key_masked") or "",
-            "status": d.get("status") or "DISCONNECTED",
-            "subscription_type": d.get("subscription_type") or "READ_ONLY",
-            "permissions": json.loads(d.get("permissions_json") or "[]"),
-            "account_profile": json.loads(d.get("account_profile_json") or "{}"),
-            "snapshot": json.loads(d.get("snapshot_json") or "{}"),
-            "last_error": d.get("last_error") or "",
-            "last_sync_ist": d.get("last_sync_ist") or "",
-            "updated_ist": d.get("updated_ist") or "",
-        }
-        if include_secrets:
-            out["api_key"] = self._decrypt_val(d.get("api_key_enc") or "")
-            out["api_secret"] = self._decrypt_val(d.get("api_secret_enc") or "")
-            out["access_token"] = self._decrypt_val(d.get("access_token_enc") or "")
-        return out
-
-    def disconnect_broker(self, broker_name: str = "GROWW") -> None:
-        bname = str(broker_name).upper()
-        with self.lock:
-            self.conn.execute("DELETE FROM broker_connections WHERE broker_name = ?", (bname,))
-            self.conn.commit()
-
-    def upsert_daily_ai_report(
-        self,
-        report_id: str,
-        report_date: str,
-        status: str,
-        trigger_mode: str,
-        paper_net_pnl_inr: float,
-        rl_training_status: str,
-        rl_training_steps: int,
-        rl_experiences_used: int,
-        model_version: str,
-        model_improvement_status: str,
-        patterns_count: int,
-        strategies_evaluated: int,
-        pdf_path: str,
-        pdf_bytes: bytes,
-        snapshot: Dict[str, Any],
-        error_text: str = "",
-    ) -> Dict[str, Any]:
-        now_s = now_ist_str()
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO daily_ai_reports (
-                    report_id, report_date, status, trigger_mode, paper_net_pnl_inr,
-                    rl_training_status, rl_training_steps, rl_experiences_used, model_version,
-                    model_improvement_status, patterns_count, strategies_evaluated,
-                    pdf_path, pdf_bytes, snapshot_json, error_text, generated_ist, created_epoch
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(report_date) DO UPDATE SET
-                    report_id = excluded.report_id,
-                    status = excluded.status,
-                    trigger_mode = excluded.trigger_mode,
-                    paper_net_pnl_inr = excluded.paper_net_pnl_inr,
-                    rl_training_status = excluded.rl_training_status,
-                    rl_training_steps = excluded.rl_training_steps,
-                    rl_experiences_used = excluded.rl_experiences_used,
-                    model_version = excluded.model_version,
-                    model_improvement_status = excluded.model_improvement_status,
-                    patterns_count = excluded.patterns_count,
-                    strategies_evaluated = excluded.strategies_evaluated,
-                    pdf_path = excluded.pdf_path,
-                    pdf_bytes = excluded.pdf_bytes,
-                    snapshot_json = excluded.snapshot_json,
-                    error_text = excluded.error_text,
-                    generated_ist = excluded.generated_ist,
-                    created_epoch = excluded.created_epoch
-                """,
-                (
-                    str(report_id),
-                    str(report_date),
-                    str(status),
-                    str(trigger_mode),
-                    float(paper_net_pnl_inr or 0.0),
-                    str(rl_training_status),
-                    int(rl_training_steps or 0),
-                    int(rl_experiences_used or 0),
-                    str(model_version or ""),
-                    str(model_improvement_status),
-                    int(patterns_count or 0),
-                    int(strategies_evaluated or 0),
-                    str(pdf_path or ""),
-                    bytes(pdf_bytes or b""),
-                    json.dumps(snapshot or {}, default=str),
-                    str(error_text or "")[:400],
-                    now_s,
-                    time.time(),
-                ),
-            )
-            self.conn.commit()
-        return self.get_daily_ai_report(report_date, include_pdf=False) or {}
-
-    def get_daily_ai_report(self, report_date: str, include_pdf: bool = False) -> Optional[Dict[str, Any]]:
-        cols = (
-            "report_id, report_date, status, trigger_mode, paper_net_pnl_inr, "
-            "rl_training_status, rl_training_steps, rl_experiences_used, model_version, "
-            "model_improvement_status, patterns_count, strategies_evaluated, pdf_path, "
-            "snapshot_json, error_text, generated_ist, created_epoch"
-        )
-        if include_pdf:
-            cols += ", pdf_bytes"
-        with self.lock:
-            row = self.conn.execute(f"SELECT {cols} FROM daily_ai_reports WHERE report_date = ?", (str(report_date),)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        d["snapshot"] = json.loads(d.pop("snapshot_json", "{}") or "{}")
-        return d
-
-    def list_daily_ai_reports(self, limit: int = 60, date_filter: Optional[str] = None, search: Optional[str] = None) -> List[Dict[str, Any]]:
-        clauses: List[str] = []
-        params: List[Any] = []
-        if date_filter:
-            clauses.append("report_date = ?")
-            params.append(str(date_filter).strip())
-        if search:
-            q = f"%{str(search).strip()}%"
-            clauses.append("(report_date LIKE ? OR rl_training_status LIKE ? OR model_version LIKE ? OR model_improvement_status LIKE ?)")
-            params.extend([q, q, q, q])
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.append(max(1, min(int(limit), 365)))
-        with self.lock:
-            rows = self.conn.execute(
-                f"""
-                SELECT report_id, report_date, status, trigger_mode, paper_net_pnl_inr,
-                       rl_training_status, rl_training_steps, rl_experiences_used, model_version,
-                       model_improvement_status, patterns_count, strategies_evaluated, pdf_path,
-                       error_text, generated_ist, created_epoch
-                FROM daily_ai_reports {where}
-                ORDER BY report_date DESC, created_epoch DESC
-                LIMIT ?
-                """,
-                tuple(params),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def upsert_ai_learning(self, item: Dict[str, Any]) -> Dict[str, Any]:
-        lid = str(item.get("learning_id") or "").strip()
-        if not lid:
-            raise ValueError("learning_id is required")
-        now_s = now_ist_str()
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO ai_learnings (
-                    learning_id, discovery_date, title, description, supporting_evidence,
-                    proposed_improvement, status, related_module, implementation_date,
-                    validation_status, performance_after, updated_ist
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(learning_id) DO UPDATE SET
-                    title = excluded.title,
-                    description = excluded.description,
-                    supporting_evidence = excluded.supporting_evidence,
-                    proposed_improvement = excluded.proposed_improvement,
-                    status = excluded.status,
-                    related_module = excluded.related_module,
-                    implementation_date = excluded.implementation_date,
-                    validation_status = excluded.validation_status,
-                    performance_after = excluded.performance_after,
-                    updated_ist = excluded.updated_ist
-                """,
-                (
-                    lid,
-                    str(item.get("discovery_date") or datetime.datetime.now(IST).strftime("%Y-%m-%d")),
-                    str(item.get("title") or ""),
-                    str(item.get("description") or ""),
-                    str(item.get("supporting_evidence") or ""),
-                    str(item.get("proposed_improvement") or ""),
-                    str(item.get("status") or "DISCOVERED").upper(),
-                    str(item.get("related_module") or ""),
-                    str(item.get("implementation_date") or ""),
-                    str(item.get("validation_status") or "PENDING").upper(),
-                    str(item.get("performance_after") or ""),
-                    now_s,
-                ),
-            )
-            self.conn.commit()
-            row = self.conn.execute("SELECT * FROM ai_learnings WHERE learning_id = ?", (lid,)).fetchone()
-        return dict(row) if row else {}
-
-    def list_ai_learnings(self, status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
-        if status:
-            with self.lock:
-                rows = self.conn.execute(
-                    "SELECT * FROM ai_learnings WHERE status = ? ORDER BY discovery_date DESC, updated_ist DESC LIMIT ?",
-                    (str(status).upper(), max(1, min(int(limit), 500))),
-                ).fetchall()
-        else:
-            with self.lock:
-                rows = self.conn.execute(
-                    "SELECT * FROM ai_learnings ORDER BY discovery_date DESC, updated_ist DESC LIMIT ?",
-                    (max(1, min(int(limit), 500)),),
-                ).fetchall()
-        return [dict(r) for r in rows]
-
     def purge_legacy_strategy_stats(self) -> int:
         """Remove pre-Work-02 mixed-timeframe ('Hybrid 1h+5m') rows from strategy_stats."""
         with self.lock:
@@ -4409,327 +3850,6 @@ class AssistantStorage:
                     (sym, *statuses),
                 ).fetchall()
         return [dict(r) for r in rows]
-
-    @staticmethod
-    def _broker_fernet():
-        import base64
-        import hashlib
-        from cryptography.fernet import Fernet
-        raw_key = (
-            os.getenv("DHANVIX_CREDENTIAL_KEY")
-            or os.getenv("DHANVIX_API_TOKEN")
-            or os.getenv("DATABASE_URL")
-            or "dhanvix-local-dev-key"
-        )
-        digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
-        return Fernet(base64.urlsafe_b64encode(digest))
-
-    @classmethod
-    def _encrypt_val(cls, plain: str) -> str:
-        txt = str(plain or "")
-        if not txt:
-            return ""
-        return cls._broker_fernet().encrypt(txt.encode("utf-8")).decode("utf-8")
-
-    @classmethod
-    def _decrypt_val(cls, token_str: str) -> str:
-        txt = str(token_str or "")
-        if not txt:
-            return ""
-        try:
-            return cls._broker_fernet().decrypt(txt.encode("utf-8")).decode("utf-8")
-        except Exception:
-            return ""
-
-    @staticmethod
-    def mask_api_key(api_key: str) -> str:
-        k = str(api_key or "").strip()
-        if len(k) <= 6:
-            return "****"
-        return f"{k[:4]}****{k[-4:]}"
-
-    def record_broker_audit(self, broker_name: str, event_type: str, status: str, detail: str = "") -> None:
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO broker_audit_logs (broker_name, event_type, status, detail, created_ist, created_epoch)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (str(broker_name).upper(), str(event_type).upper(), str(status).upper(), str(detail)[:400], now_ist_str(), time.time()),
-            )
-            self.conn.commit()
-
-    def get_broker_audit_logs(self, broker_name: str = "GROWW", limit: int = 30) -> List[Dict[str, Any]]:
-        with self.lock:
-            rows = self.conn.execute(
-                "SELECT id, broker_name, event_type, status, detail, created_ist FROM broker_audit_logs WHERE broker_name = ? ORDER BY id DESC LIMIT ?",
-                (str(broker_name).upper(), max(1, min(int(limit), 100))),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def save_broker_connection(
-        self,
-        broker_name: str,
-        api_key: str,
-        api_secret: str,
-        access_token: str,
-        status: str = "CONNECTED",
-        subscription_type: str = "READ_ONLY",
-        permissions: Optional[List[str]] = None,
-        account_profile: Optional[Dict[str, Any]] = None,
-        snapshot: Optional[Dict[str, Any]] = None,
-        last_error: str = "",
-    ) -> Dict[str, Any]:
-        bname = str(broker_name).upper()
-        now_s = now_ist_str()
-        masked = self.mask_api_key(api_key)
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO broker_connections (
-                    broker_name, api_key_enc, api_secret_enc, access_token_enc, key_masked,
-                    status, subscription_type, permissions_json, account_profile_json,
-                    snapshot_json, last_error, last_sync_ist, updated_ist
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(broker_name) DO UPDATE SET
-                    api_key_enc = excluded.api_key_enc,
-                    api_secret_enc = excluded.api_secret_enc,
-                    access_token_enc = excluded.access_token_enc,
-                    key_masked = excluded.key_masked,
-                    status = excluded.status,
-                    subscription_type = excluded.subscription_type,
-                    permissions_json = excluded.permissions_json,
-                    account_profile_json = excluded.account_profile_json,
-                    snapshot_json = excluded.snapshot_json,
-                    last_error = excluded.last_error,
-                    last_sync_ist = excluded.last_sync_ist,
-                    updated_ist = excluded.updated_ist
-                """,
-                (
-                    bname,
-                    self._encrypt_val(api_key),
-                    self._encrypt_val(api_secret),
-                    self._encrypt_val(access_token),
-                    masked,
-                    status,
-                    subscription_type,
-                    json.dumps(permissions or ["READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS", "READ_ONLY_MARGIN"]),
-                    json.dumps(account_profile or {}),
-                    json.dumps(snapshot or {}),
-                    str(last_error or "")[:300],
-                    now_s if status == "CONNECTED" else "",
-                    now_s,
-                ),
-            )
-            self.conn.commit()
-        return self.get_broker_connection(bname, include_secrets=False) or {}
-
-    def get_broker_connection(self, broker_name: str = "GROWW", include_secrets: bool = False) -> Optional[Dict[str, Any]]:
-        bname = str(broker_name).upper()
-        with self.lock:
-            row = self.conn.execute("SELECT * FROM broker_connections WHERE broker_name = ?", (bname,)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        out: Dict[str, Any] = {
-            "broker_name": d.get("broker_name"),
-            "key_masked": d.get("key_masked") or "",
-            "status": d.get("status") or "DISCONNECTED",
-            "subscription_type": d.get("subscription_type") or "READ_ONLY",
-            "permissions": json.loads(d.get("permissions_json") or "[]"),
-            "account_profile": json.loads(d.get("account_profile_json") or "{}"),
-            "snapshot": json.loads(d.get("snapshot_json") or "{}"),
-            "last_error": d.get("last_error") or "",
-            "last_sync_ist": d.get("last_sync_ist") or "",
-            "updated_ist": d.get("updated_ist") or "",
-        }
-        if include_secrets:
-            out["api_key"] = self._decrypt_val(d.get("api_key_enc") or "")
-            out["api_secret"] = self._decrypt_val(d.get("api_secret_enc") or "")
-            out["access_token"] = self._decrypt_val(d.get("access_token_enc") or "")
-        return out
-
-    def disconnect_broker(self, broker_name: str = "GROWW") -> None:
-        bname = str(broker_name).upper()
-        with self.lock:
-            self.conn.execute("DELETE FROM broker_connections WHERE broker_name = ?", (bname,))
-            self.conn.commit()
-
-    def upsert_daily_ai_report(
-        self,
-        report_id: str,
-        report_date: str,
-        status: str,
-        trigger_mode: str,
-        paper_net_pnl_inr: float,
-        rl_training_status: str,
-        rl_training_steps: int,
-        rl_experiences_used: int,
-        model_version: str,
-        model_improvement_status: str,
-        patterns_count: int,
-        strategies_evaluated: int,
-        pdf_path: str,
-        pdf_bytes: bytes,
-        snapshot: Dict[str, Any],
-        error_text: str = "",
-    ) -> Dict[str, Any]:
-        now_s = now_ist_str()
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO daily_ai_reports (
-                    report_id, report_date, status, trigger_mode, paper_net_pnl_inr,
-                    rl_training_status, rl_training_steps, rl_experiences_used, model_version,
-                    model_improvement_status, patterns_count, strategies_evaluated,
-                    pdf_path, pdf_bytes, snapshot_json, error_text, generated_ist, created_epoch
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(report_date) DO UPDATE SET
-                    report_id = excluded.report_id,
-                    status = excluded.status,
-                    trigger_mode = excluded.trigger_mode,
-                    paper_net_pnl_inr = excluded.paper_net_pnl_inr,
-                    rl_training_status = excluded.rl_training_status,
-                    rl_training_steps = excluded.rl_training_steps,
-                    rl_experiences_used = excluded.rl_experiences_used,
-                    model_version = excluded.model_version,
-                    model_improvement_status = excluded.model_improvement_status,
-                    patterns_count = excluded.patterns_count,
-                    strategies_evaluated = excluded.strategies_evaluated,
-                    pdf_path = excluded.pdf_path,
-                    pdf_bytes = excluded.pdf_bytes,
-                    snapshot_json = excluded.snapshot_json,
-                    error_text = excluded.error_text,
-                    generated_ist = excluded.generated_ist,
-                    created_epoch = excluded.created_epoch
-                """,
-                (
-                    str(report_id),
-                    str(report_date),
-                    str(status),
-                    str(trigger_mode),
-                    float(paper_net_pnl_inr or 0.0),
-                    str(rl_training_status),
-                    int(rl_training_steps or 0),
-                    int(rl_experiences_used or 0),
-                    str(model_version or ""),
-                    str(model_improvement_status),
-                    int(patterns_count or 0),
-                    int(strategies_evaluated or 0),
-                    str(pdf_path or ""),
-                    bytes(pdf_bytes or b""),
-                    json.dumps(snapshot or {}, default=str),
-                    str(error_text or "")[:400],
-                    now_s,
-                    time.time(),
-                ),
-            )
-            self.conn.commit()
-        return self.get_daily_ai_report(report_date, include_pdf=False) or {}
-
-    def get_daily_ai_report(self, report_date: str, include_pdf: bool = False) -> Optional[Dict[str, Any]]:
-        cols = (
-            "report_id, report_date, status, trigger_mode, paper_net_pnl_inr, "
-            "rl_training_status, rl_training_steps, rl_experiences_used, model_version, "
-            "model_improvement_status, patterns_count, strategies_evaluated, pdf_path, "
-            "snapshot_json, error_text, generated_ist, created_epoch"
-        )
-        if include_pdf:
-            cols += ", pdf_bytes"
-        with self.lock:
-            row = self.conn.execute(f"SELECT {cols} FROM daily_ai_reports WHERE report_date = ?", (str(report_date),)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        d["snapshot"] = json.loads(d.pop("snapshot_json", "{}") or "{}")
-        return d
-
-    def list_daily_ai_reports(self, limit: int = 60, date_filter: Optional[str] = None, search: Optional[str] = None) -> List[Dict[str, Any]]:
-        clauses: List[str] = []
-        params: List[Any] = []
-        if date_filter:
-            clauses.append("report_date = ?")
-            params.append(str(date_filter).strip())
-        if search:
-            q = f"%{str(search).strip()}%"
-            clauses.append("(report_date LIKE ? OR rl_training_status LIKE ? OR model_version LIKE ? OR model_improvement_status LIKE ?)")
-            params.extend([q, q, q, q])
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.append(max(1, min(int(limit), 365)))
-        with self.lock:
-            rows = self.conn.execute(
-                f"""
-                SELECT report_id, report_date, status, trigger_mode, paper_net_pnl_inr,
-                       rl_training_status, rl_training_steps, rl_experiences_used, model_version,
-                       model_improvement_status, patterns_count, strategies_evaluated, pdf_path,
-                       error_text, generated_ist, created_epoch
-                FROM daily_ai_reports {where}
-                ORDER BY report_date DESC, created_epoch DESC
-                LIMIT ?
-                """,
-                tuple(params),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def upsert_ai_learning(self, item: Dict[str, Any]) -> Dict[str, Any]:
-        lid = str(item.get("learning_id") or "").strip()
-        if not lid:
-            raise ValueError("learning_id is required")
-        now_s = now_ist_str()
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO ai_learnings (
-                    learning_id, discovery_date, title, description, supporting_evidence,
-                    proposed_improvement, status, related_module, implementation_date,
-                    validation_status, performance_after, updated_ist
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(learning_id) DO UPDATE SET
-                    title = excluded.title,
-                    description = excluded.description,
-                    supporting_evidence = excluded.supporting_evidence,
-                    proposed_improvement = excluded.proposed_improvement,
-                    status = excluded.status,
-                    related_module = excluded.related_module,
-                    implementation_date = excluded.implementation_date,
-                    validation_status = excluded.validation_status,
-                    performance_after = excluded.performance_after,
-                    updated_ist = excluded.updated_ist
-                """,
-                (
-                    lid,
-                    str(item.get("discovery_date") or datetime.datetime.now(IST).strftime("%Y-%m-%d")),
-                    str(item.get("title") or ""),
-                    str(item.get("description") or ""),
-                    str(item.get("supporting_evidence") or ""),
-                    str(item.get("proposed_improvement") or ""),
-                    str(item.get("status") or "DISCOVERED").upper(),
-                    str(item.get("related_module") or ""),
-                    str(item.get("implementation_date") or ""),
-                    str(item.get("validation_status") or "PENDING").upper(),
-                    str(item.get("performance_after") or ""),
-                    now_s,
-                ),
-            )
-            self.conn.commit()
-            row = self.conn.execute("SELECT * FROM ai_learnings WHERE learning_id = ?", (lid,)).fetchone()
-        return dict(row) if row else {}
-
-    def list_ai_learnings(self, status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
-        if status:
-            with self.lock:
-                rows = self.conn.execute(
-                    "SELECT * FROM ai_learnings WHERE status = ? ORDER BY discovery_date DESC, updated_ist DESC LIMIT ?",
-                    (str(status).upper(), max(1, min(int(limit), 500))),
-                ).fetchall()
-        else:
-            with self.lock:
-                rows = self.conn.execute(
-                    "SELECT * FROM ai_learnings ORDER BY discovery_date DESC, updated_ist DESC LIMIT ?",
-                    (max(1, min(int(limit), 500)),),
-                ).fetchall()
-        return [dict(r) for r in rows]
-
     def update_user_position_fields(self, pos_id: int, updates: Dict[str, Any]) -> None:
         if not updates:
             return
@@ -5098,324 +4218,4 @@ class AssistantStorage:
                 f"SELECT * FROM ema_crossover_events {where} ORDER BY created_epoch DESC, id DESC LIMIT ?",
                 tuple(params),
             ).fetchall()
-        return [dict(r) for r in rows]
-
-    @staticmethod
-    def _broker_fernet():
-        import base64
-        import hashlib
-        from cryptography.fernet import Fernet
-        raw_key = (
-            os.getenv("DHANVIX_CREDENTIAL_KEY")
-            or os.getenv("DHANVIX_API_TOKEN")
-            or os.getenv("DATABASE_URL")
-            or "dhanvix-local-dev-key"
-        )
-        digest = hashlib.sha256(raw_key.encode("utf-8")).digest()
-        return Fernet(base64.urlsafe_b64encode(digest))
-
-    @classmethod
-    def _encrypt_val(cls, plain: str) -> str:
-        txt = str(plain or "")
-        if not txt:
-            return ""
-        return cls._broker_fernet().encrypt(txt.encode("utf-8")).decode("utf-8")
-
-    @classmethod
-    def _decrypt_val(cls, token_str: str) -> str:
-        txt = str(token_str or "")
-        if not txt:
-            return ""
-        try:
-            return cls._broker_fernet().decrypt(txt.encode("utf-8")).decode("utf-8")
-        except Exception:
-            return ""
-
-    @staticmethod
-    def mask_api_key(api_key: str) -> str:
-        k = str(api_key or "").strip()
-        if len(k) <= 6:
-            return "****"
-        return f"{k[:4]}****{k[-4:]}"
-
-    def record_broker_audit(self, broker_name: str, event_type: str, status: str, detail: str = "") -> None:
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO broker_audit_logs (broker_name, event_type, status, detail, created_ist, created_epoch)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (str(broker_name).upper(), str(event_type).upper(), str(status).upper(), str(detail)[:400], now_ist_str(), time.time()),
-            )
-            self.conn.commit()
-
-    def get_broker_audit_logs(self, broker_name: str = "GROWW", limit: int = 30) -> List[Dict[str, Any]]:
-        with self.lock:
-            rows = self.conn.execute(
-                "SELECT id, broker_name, event_type, status, detail, created_ist FROM broker_audit_logs WHERE broker_name = ? ORDER BY id DESC LIMIT ?",
-                (str(broker_name).upper(), max(1, min(int(limit), 100))),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def save_broker_connection(
-        self,
-        broker_name: str,
-        api_key: str,
-        api_secret: str,
-        access_token: str,
-        status: str = "CONNECTED",
-        subscription_type: str = "READ_ONLY",
-        permissions: Optional[List[str]] = None,
-        account_profile: Optional[Dict[str, Any]] = None,
-        snapshot: Optional[Dict[str, Any]] = None,
-        last_error: str = "",
-    ) -> Dict[str, Any]:
-        bname = str(broker_name).upper()
-        now_s = now_ist_str()
-        masked = self.mask_api_key(api_key)
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO broker_connections (
-                    broker_name, api_key_enc, api_secret_enc, access_token_enc, key_masked,
-                    status, subscription_type, permissions_json, account_profile_json,
-                    snapshot_json, last_error, last_sync_ist, updated_ist
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(broker_name) DO UPDATE SET
-                    api_key_enc = excluded.api_key_enc,
-                    api_secret_enc = excluded.api_secret_enc,
-                    access_token_enc = excluded.access_token_enc,
-                    key_masked = excluded.key_masked,
-                    status = excluded.status,
-                    subscription_type = excluded.subscription_type,
-                    permissions_json = excluded.permissions_json,
-                    account_profile_json = excluded.account_profile_json,
-                    snapshot_json = excluded.snapshot_json,
-                    last_error = excluded.last_error,
-                    last_sync_ist = excluded.last_sync_ist,
-                    updated_ist = excluded.updated_ist
-                """,
-                (
-                    bname,
-                    self._encrypt_val(api_key),
-                    self._encrypt_val(api_secret),
-                    self._encrypt_val(access_token),
-                    masked,
-                    status,
-                    subscription_type,
-                    json.dumps(permissions or ["READ_ONLY_HOLDINGS", "READ_ONLY_POSITIONS", "READ_ONLY_MARGIN"]),
-                    json.dumps(account_profile or {}),
-                    json.dumps(snapshot or {}),
-                    str(last_error or "")[:300],
-                    now_s if status == "CONNECTED" else "",
-                    now_s,
-                ),
-            )
-            self.conn.commit()
-        return self.get_broker_connection(bname, include_secrets=False) or {}
-
-    def get_broker_connection(self, broker_name: str = "GROWW", include_secrets: bool = False) -> Optional[Dict[str, Any]]:
-        bname = str(broker_name).upper()
-        with self.lock:
-            row = self.conn.execute("SELECT * FROM broker_connections WHERE broker_name = ?", (bname,)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        out: Dict[str, Any] = {
-            "broker_name": d.get("broker_name"),
-            "key_masked": d.get("key_masked") or "",
-            "status": d.get("status") or "DISCONNECTED",
-            "subscription_type": d.get("subscription_type") or "READ_ONLY",
-            "permissions": json.loads(d.get("permissions_json") or "[]"),
-            "account_profile": json.loads(d.get("account_profile_json") or "{}"),
-            "snapshot": json.loads(d.get("snapshot_json") or "{}"),
-            "last_error": d.get("last_error") or "",
-            "last_sync_ist": d.get("last_sync_ist") or "",
-            "updated_ist": d.get("updated_ist") or "",
-        }
-        if include_secrets:
-            out["api_key"] = self._decrypt_val(d.get("api_key_enc") or "")
-            out["api_secret"] = self._decrypt_val(d.get("api_secret_enc") or "")
-            out["access_token"] = self._decrypt_val(d.get("access_token_enc") or "")
-        return out
-
-    def disconnect_broker(self, broker_name: str = "GROWW") -> None:
-        bname = str(broker_name).upper()
-        with self.lock:
-            self.conn.execute("DELETE FROM broker_connections WHERE broker_name = ?", (bname,))
-            self.conn.commit()
-
-    def upsert_daily_ai_report(
-        self,
-        report_id: str,
-        report_date: str,
-        status: str,
-        trigger_mode: str,
-        paper_net_pnl_inr: float,
-        rl_training_status: str,
-        rl_training_steps: int,
-        rl_experiences_used: int,
-        model_version: str,
-        model_improvement_status: str,
-        patterns_count: int,
-        strategies_evaluated: int,
-        pdf_path: str,
-        pdf_bytes: bytes,
-        snapshot: Dict[str, Any],
-        error_text: str = "",
-    ) -> Dict[str, Any]:
-        now_s = now_ist_str()
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO daily_ai_reports (
-                    report_id, report_date, status, trigger_mode, paper_net_pnl_inr,
-                    rl_training_status, rl_training_steps, rl_experiences_used, model_version,
-                    model_improvement_status, patterns_count, strategies_evaluated,
-                    pdf_path, pdf_bytes, snapshot_json, error_text, generated_ist, created_epoch
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(report_date) DO UPDATE SET
-                    report_id = excluded.report_id,
-                    status = excluded.status,
-                    trigger_mode = excluded.trigger_mode,
-                    paper_net_pnl_inr = excluded.paper_net_pnl_inr,
-                    rl_training_status = excluded.rl_training_status,
-                    rl_training_steps = excluded.rl_training_steps,
-                    rl_experiences_used = excluded.rl_experiences_used,
-                    model_version = excluded.model_version,
-                    model_improvement_status = excluded.model_improvement_status,
-                    patterns_count = excluded.patterns_count,
-                    strategies_evaluated = excluded.strategies_evaluated,
-                    pdf_path = excluded.pdf_path,
-                    pdf_bytes = excluded.pdf_bytes,
-                    snapshot_json = excluded.snapshot_json,
-                    error_text = excluded.error_text,
-                    generated_ist = excluded.generated_ist,
-                    created_epoch = excluded.created_epoch
-                """,
-                (
-                    str(report_id),
-                    str(report_date),
-                    str(status),
-                    str(trigger_mode),
-                    float(paper_net_pnl_inr or 0.0),
-                    str(rl_training_status),
-                    int(rl_training_steps or 0),
-                    int(rl_experiences_used or 0),
-                    str(model_version or ""),
-                    str(model_improvement_status),
-                    int(patterns_count or 0),
-                    int(strategies_evaluated or 0),
-                    str(pdf_path or ""),
-                    bytes(pdf_bytes or b""),
-                    json.dumps(snapshot or {}, default=str),
-                    str(error_text or "")[:400],
-                    now_s,
-                    time.time(),
-                ),
-            )
-            self.conn.commit()
-        return self.get_daily_ai_report(report_date, include_pdf=False) or {}
-
-    def get_daily_ai_report(self, report_date: str, include_pdf: bool = False) -> Optional[Dict[str, Any]]:
-        cols = (
-            "report_id, report_date, status, trigger_mode, paper_net_pnl_inr, "
-            "rl_training_status, rl_training_steps, rl_experiences_used, model_version, "
-            "model_improvement_status, patterns_count, strategies_evaluated, pdf_path, "
-            "snapshot_json, error_text, generated_ist, created_epoch"
-        )
-        if include_pdf:
-            cols += ", pdf_bytes"
-        with self.lock:
-            row = self.conn.execute(f"SELECT {cols} FROM daily_ai_reports WHERE report_date = ?", (str(report_date),)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        d["snapshot"] = json.loads(d.pop("snapshot_json", "{}") or "{}")
-        return d
-
-    def list_daily_ai_reports(self, limit: int = 60, date_filter: Optional[str] = None, search: Optional[str] = None) -> List[Dict[str, Any]]:
-        clauses: List[str] = []
-        params: List[Any] = []
-        if date_filter:
-            clauses.append("report_date = ?")
-            params.append(str(date_filter).strip())
-        if search:
-            q = f"%{str(search).strip()}%"
-            clauses.append("(report_date LIKE ? OR rl_training_status LIKE ? OR model_version LIKE ? OR model_improvement_status LIKE ?)")
-            params.extend([q, q, q, q])
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        params.append(max(1, min(int(limit), 365)))
-        with self.lock:
-            rows = self.conn.execute(
-                f"""
-                SELECT report_id, report_date, status, trigger_mode, paper_net_pnl_inr,
-                       rl_training_status, rl_training_steps, rl_experiences_used, model_version,
-                       model_improvement_status, patterns_count, strategies_evaluated, pdf_path,
-                       error_text, generated_ist, created_epoch
-                FROM daily_ai_reports {where}
-                ORDER BY report_date DESC, created_epoch DESC
-                LIMIT ?
-                """,
-                tuple(params),
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def upsert_ai_learning(self, item: Dict[str, Any]) -> Dict[str, Any]:
-        lid = str(item.get("learning_id") or "").strip()
-        if not lid:
-            raise ValueError("learning_id is required")
-        now_s = now_ist_str()
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO ai_learnings (
-                    learning_id, discovery_date, title, description, supporting_evidence,
-                    proposed_improvement, status, related_module, implementation_date,
-                    validation_status, performance_after, updated_ist
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(learning_id) DO UPDATE SET
-                    title = excluded.title,
-                    description = excluded.description,
-                    supporting_evidence = excluded.supporting_evidence,
-                    proposed_improvement = excluded.proposed_improvement,
-                    status = excluded.status,
-                    related_module = excluded.related_module,
-                    implementation_date = excluded.implementation_date,
-                    validation_status = excluded.validation_status,
-                    performance_after = excluded.performance_after,
-                    updated_ist = excluded.updated_ist
-                """,
-                (
-                    lid,
-                    str(item.get("discovery_date") or datetime.datetime.now(IST).strftime("%Y-%m-%d")),
-                    str(item.get("title") or ""),
-                    str(item.get("description") or ""),
-                    str(item.get("supporting_evidence") or ""),
-                    str(item.get("proposed_improvement") or ""),
-                    str(item.get("status") or "DISCOVERED").upper(),
-                    str(item.get("related_module") or ""),
-                    str(item.get("implementation_date") or ""),
-                    str(item.get("validation_status") or "PENDING").upper(),
-                    str(item.get("performance_after") or ""),
-                    now_s,
-                ),
-            )
-            self.conn.commit()
-            row = self.conn.execute("SELECT * FROM ai_learnings WHERE learning_id = ?", (lid,)).fetchone()
-        return dict(row) if row else {}
-
-    def list_ai_learnings(self, status: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
-        if status:
-            with self.lock:
-                rows = self.conn.execute(
-                    "SELECT * FROM ai_learnings WHERE status = ? ORDER BY discovery_date DESC, updated_ist DESC LIMIT ?",
-                    (str(status).upper(), max(1, min(int(limit), 500))),
-                ).fetchall()
-        else:
-            with self.lock:
-                rows = self.conn.execute(
-                    "SELECT * FROM ai_learnings ORDER BY discovery_date DESC, updated_ist DESC LIMIT ?",
-                    (max(1, min(int(limit), 500)),),
-                ).fetchall()
         return [dict(r) for r in rows]

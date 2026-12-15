@@ -48,7 +48,7 @@ def collect_daily_report_snapshot(
     # 1. Paper Trading Performance (strictly separated from RL rewards)
     accts = _query_all(storage, "SELECT * FROM paper_accounts LIMIT 1")
     acct = accts[0] if accts else {}
-    all_pp = _query_all(storage, "SELECT * FROM paper_positions ORDER BY id DESC LIMIT 500")
+    all_pp = _query_all(storage, "SELECT * FROM paper_positions ORDER BY opened_ist DESC LIMIT 1000")
     day_pp = [p for p in all_pp if str(p.get("opened_ist") or p.get("created_ist") or p.get("closed_ist") or "").startswith(rdate)]
     closed_day = [p for p in day_pp if str(p.get("status") or "").upper() == "CLOSED"]
     open_now = [p for p in all_pp if str(p.get("status") or "").upper() in ("OPEN", "PENDING", "PARTIALLY_CLOSED")]
@@ -62,7 +62,7 @@ def collect_daily_report_snapshot(
 
     daily_realized = round(sum(float(p.get("net_pnl_inr") or 0.0) for p in closed_day), 2)
     daily_unrealized = round(float(acct.get("unrealized_pnl_inr") or 0.0), 2)
-    daily_charges = round(sum(float(p.get("transaction_costs_inr") or 0.0) for p in closed_day), 2)
+    daily_charges = round(sum(float(p.get("charges_inr") or 0.0) + float(p.get("slippage_inr") or 0.0) for p in closed_day), 2)
     gross_win = sum(float(p.get("net_pnl_inr") or 0.0) for p in wins_day)
     gross_loss = abs(sum(float(p.get("net_pnl_inr") or 0.0) for p in losses_day))
     pf = round(gross_win / gross_loss, 2) if gross_loss > 0 else (2.0 if gross_win > 0 else 0.0)
@@ -102,9 +102,13 @@ def collect_daily_report_snapshot(
             {
                 "symbol": str(p.get("symbol") or ""),
                 "direction": str(p.get("direction") or ""),
-                "entry": round(float(p.get("entry_price") or 0.0), 2),
-                "exit": round(float(p.get("exit_price") or 0.0), 2) if p.get("exit_price") is not None else None,
-                "qty": int(p.get("qty") or 0),
+                "entry": round(float(p.get("fill_entry_price") or p.get("trigger_price") or p.get("entry_price") or 0.0), 2),
+                "exit": (
+                    round(float(p.get("exit_price") if p.get("exit_price") is not None else (p.get("last_mark_price") or 0.0)), 2)
+                    if (p.get("exit_price") is not None or str(p.get("status") or "").upper() == "CLOSED")
+                    else None
+                ),
+                "qty": int(p.get("qty_initial") or p.get("qty") or 0),
                 "pnl": round(float(p.get("net_pnl_inr") or 0.0), 2),
                 "outcome": str(p.get("status") or ""),
                 "strategy": str(p.get("strategy_id") or p.get("strategy") or "CORE"),
@@ -119,8 +123,8 @@ def collect_daily_report_snapshot(
     rl_exps = _query_all(storage, "SELECT status, validity_status, market_regime, selected_action, final_reward, symbol FROM rl_experiences")
     finalized_exps = [e for e in rl_exps if str(e.get("status") or "").upper() == "FINALIZED"]
     open_exps = [e for e in rl_exps if str(e.get("status") or "").upper() != "FINALIZED"]
-    rl_models = _query_all(storage, "SELECT * FROM rl_models ORDER BY id DESC LIMIT 10")
-    rl_oos = _query_all(storage, "SELECT * FROM rl_oos_evaluations ORDER BY id DESC LIMIT 10")
+    rl_models = _query_all(storage, "SELECT * FROM rl_models ORDER BY created_ist DESC LIMIT 10")
+    rl_oos = _query_all(storage, "SELECT * FROM rl_oos_evaluations ORDER BY eval_ist DESC LIMIT 10")
 
     completed_day = [j for j in day_rl_jobs if str(j.get("status") or "").upper() == "COMPLETED" and int(j.get("train_steps") or 0) > 0]
     skipped_day = [j for j in day_rl_jobs if "SKIPPED" in str(j.get("status") or "").upper()]
@@ -188,11 +192,28 @@ def collect_daily_report_snapshot(
     day_ema = [x for x in ema_crosses if str(x.get("detected_ist") or "").startswith(rdate)]
 
     # 4. Previous Learnings Implemented Today
-    learnings = storage.list_ai_learnings(limit=100)
-    implemented_today = [l for l in learnings if l.get("status") == "IMPLEMENTED" and str(l.get("implementation_date") or "").startswith(rdate)]
-    under_impl = [l for l in learnings if l.get("status") in ("DISCOVERED", "UNDER_RESEARCH", "APPROVED", "TESTING")]
-    validated_l = [l for l in learnings if l.get("status") == "VALIDATED"]
+    learnings = storage.list_ai_learnings(limit=150)
+    implemented_today = [
+        l for l in learnings
+        if l.get("status") in ("IMPLEMENTED", "APPROVED")
+        and (
+            str(l.get("implementation_date") or "").startswith(rdate)
+            or (l.get("status") == "APPROVED" and str(l.get("updated_ist") or "").startswith(rdate))
+        )
+    ]
+    under_impl = [
+        l for l in learnings
+        if l.get("status") in ("DISCOVERED", "UNDER_REVIEW", "UNDER_RESEARCH", "BACKTESTED", "APPROVED", "TESTING")
+    ]
+    validated_l = [l for l in learnings if l.get("status") in ("VALIDATED", "SHADOW_VALIDATED", "APPROVED")]
     rejected_l = [l for l in learnings if l.get("status") in ("REJECTED", "ROLLED_BACK")]
+
+    try:
+        from core.rl.intelligence import build_what_dhanvix_learned_today
+
+        what_learned_today = build_what_dhanvix_learned_today(storage, report_date=rdate)
+    except Exception:
+        what_learned_today = {}
 
     # 5. Model Performance Comparison ("IS THE AI GETTING BETTER?")
     if len(rl_oos) >= 2:
@@ -206,8 +227,8 @@ def collect_daily_report_snapshot(
         comp_msg = "INSUFFICIENT EVIDENCE TO CONFIRM MODEL IMPROVEMENT."
 
     # 6. Top 3 Stock Research Summary & Daily Issues
-    picks_rows = _query_all(storage, "SELECT * FROM monitored_picks WHERE trade_date = ? ORDER BY rank ASC LIMIT 3", (rdate,))
-    failed_jobs = _query_all(storage, "SELECT job_type, status, error_text, updated_ist FROM background_jobs WHERE status IN ('FAILED', 'DEAD_LETTER') ORDER BY id DESC LIMIT 10")
+    picks_rows = _query_all(storage, "SELECT * FROM monitored_picks WHERE trade_date = ? ORDER BY id ASC LIMIT 3", (rdate,))
+    failed_jobs = _query_all(storage, "SELECT job_id, job_type, status, last_error AS error_text, updated_ist FROM background_jobs WHERE status IN ('FAILED', 'DEAD_LETTER') ORDER BY updated_ist DESC LIMIT 10")
 
     # 7. Predictive Chart Engine Metrics (strictly separated from Paper P&L and RL rewards)
     from core.predictions.repository import PredictionRepository
@@ -243,6 +264,7 @@ def collect_daily_report_snapshot(
             "validated": validated_l,
             "rejected_or_rolled_back": rejected_l,
         },
+        "what_dhanvix_learned_today": what_learned_today,
         "model_comparison": {
             "status": imp_status,
             "statement": comp_msg,
@@ -400,12 +422,36 @@ def render_daily_report_pdf(snapshot: Dict[str, Any], out_path: Path) -> bytes:
     section("6. TOP 3 STOCK RESEARCH SUMMARY & TOMORROW'S PLAN")
     picks = snapshot["top_3_picks"]
     if picks:
-        for p in picks:
-            kv(f"#{p.get('rank')} {p.get('symbol')}", f"{p.get('direction')} Entry={p.get('entry')} SL={p.get('sl')} T1={p.get('t1')} ({p.get('setup')})")
+        for idx, p in enumerate(picks, 1):
+            rk = p.get("rank") or idx
+            ent = p.get("entry") if p.get("entry") is not None else p.get("entry_price")
+            sl_v = p.get("sl") if p.get("sl") is not None else p.get("stop_loss")
+            t1_v = p.get("t1") if p.get("t1") is not None else p.get("target_1")
+            meta_s = p.get("setup") or f"RR={p.get('risk_reward', 'N/A')} Status={p.get('status', 'MONITORED')}"
+            kv(f"#{rk} {p.get('symbol')}", f"{p.get('direction')} Entry={ent} SL={sl_v} T1={t1_v} ({meta_s})")
     else:
         kv("Top 3 Picks", "No monitored picks recorded for this date.")
     for idx, step in enumerate(snapshot["tomorrows_plan"], 1):
         kv(f"Next Plan #{idx}", step)
+
+    wl = snapshot.get("what_dhanvix_learned_today") or {}
+    if wl:
+        section("8. WHAT DID DHANVIX LEARN TODAY? (OBSERVED -> DISCOVERED -> VALIDATED -> IMPLEMENTED)")
+        w_cnt = wl.get("counts") or {}
+        kv(
+            "Experiences / Mistakes",
+            f"Finalized={w_cnt.get('finalized_experiences', 0)} (Today +{w_cnt.get('today_newly_learned', 0)}, Pending={w_cnt.get('awaiting_outcomes', 0)}) | Mistakes={w_cnt.get('total_mistakes_analyzed', 0)}",
+        )
+        tiers = wl.get("knowledge_tiers") or {}
+        for tname in ("OBSERVED", "DISCOVERED", "VALIDATED", "REJECTED", "IMPLEMENTED"):
+            items_t = tiers.get(tname) or []
+            kv(tname, "; ".join(str(x) for x in items_t[:3]) if items_t else "None yet")
+        for m_item in (wl.get("common_mistakes") or [])[:4]:
+            kv(f"Mistake: {m_item.get('mistake_category')}", f"count={m_item.get('count')} ({m_item.get('attribution')})")
+        ts_st = wl.get("training_status") or {}
+        kv("Model Verdict", ts_st.get("model_verdict") or "NO_VALIDATED_IMPROVEMENT")
+        for u_item in (wl.get("uncertainties") or [])[:3]:
+            kv("Uncertainty", str(u_item))
 
     pa = snapshot.get("predictive_analytics") or {}
     section("7. PREDICTIVE CHART ENGINE ACCURACY & DRIFT (SEPARATE FROM P&L)")

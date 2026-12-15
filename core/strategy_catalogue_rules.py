@@ -283,9 +283,10 @@ def evaluate_catalogue_strategy_at_bar(
                 inval_conds = [f"Close back above session low ₹{sess_lo:.2f}", f"Break above SL ₹{sl:.2f}"]
                 reason = f"Day Low breach SHORT below ₹{sess_lo:.2f} with index agreement."
 
-    # STRAT 03 — 5 EMA Alert-Candle Strategy (Subasish Pani community summary; 1:3 min research target)
+    # STRAT 03 — 5 EMA Alert-Candle Strategy (Subasish Pani community summary; 1:3 min research target + +1R partial BE)
     elif strategy_id == "STRAT_03_5EMA_ALERT":
         rr_mult = 3.0
+        exit_variant = ExitVariant.VARIANT_B_PARTIAL_1R_BE.value
         for k in range(bar_idx - 1, max(4, bar_idx - 6), -1):
             e5_k = float(ema5.iloc[k])
             hi_k = float(df["High"].iloc[k])
@@ -296,11 +297,11 @@ def evaluate_catalogue_strategy_at_bar(
                 invalidated_early = any(float(df["High"].iloc[m]) > hi_k for m in range(k + 1, bar_idx))
                 if not triggered_early and not invalidated_early and lo < lo_k and hi <= hi_k:
                     direction = "SHORT"
-                    sl = round(max(hi_k, cls + 0.25 * a), 2)
+                    sl = round(max(hi_k + 0.15 * a, cls + 0.65 * a), 2)
                     entry_conds = [f"Alert bar {k} formed strictly above EMA5 (low ₹{lo_k:.2f} > EMA5 ₹{e5_k:.2f})"]
                     confirm_conds = [f"Break below alert-candle low ₹{lo_k:.2f} (carry-forward valid)"]
-                    exit_conds = ["Research target reference 1:3 R:R; mandatory MIS exit < 15:10 IST"]
-                    inval_conds = [f"Move above alert-candle high ₹{sl:.2f}"]
+                    exit_conds = ["Book 50% at +1R & trail SL; final T1 1:3 R:R; mandatory MIS exit < 15:10 IST"]
+                    inval_conds = [f"Move above alert-candle stop ₹{sl:.2f}"]
                     reason = f"5 EMA Alert-Candle SHORT (alert low ₹{lo_k:.2f} broken, 1:3 R:R)."
                     break
             # Long alert candle: entire candle strictly below EMA5
@@ -309,16 +310,17 @@ def evaluate_catalogue_strategy_at_bar(
                 invalidated_early = any(float(df["Low"].iloc[m]) < lo_k for m in range(k + 1, bar_idx))
                 if not triggered_early and not invalidated_early and hi > hi_k and lo >= lo_k:
                     direction = "LONG"
-                    sl = round(min(lo_k, cls - 0.25 * a), 2)
+                    sl = round(min(lo_k - 0.15 * a, cls - 0.65 * a), 2)
                     entry_conds = [f"Alert bar {k} formed strictly below EMA5 (high ₹{hi_k:.2f} < EMA5 ₹{e5_k:.2f})"]
                     confirm_conds = [f"Break above alert-candle high ₹{hi_k:.2f} (carry-forward valid)"]
-                    exit_conds = ["Research target reference 1:3 R:R; exit < 15:10 IST"]
-                    inval_conds = [f"Drop below alert-candle low ₹{sl:.2f}"]
+                    exit_conds = ["Book 50% at +1R & trail SL; final T1 1:3 R:R; exit < 15:10 IST"]
+                    inval_conds = [f"Drop below alert-candle stop ₹{sl:.2f}"]
                     reason = f"5 EMA Alert-Candle LONG (alert high ₹{hi_k:.2f} broken, 1:3 R:R)."
                     break
 
     # STRAT 04 — Inside-Candle Breakout
     elif strategy_id == "STRAT_04_INSIDE_CANDLE":
+        exit_variant = ExitVariant.VARIANT_B_PARTIAL_1R_BE.value
         m_hi, m_lo = float(df["High"].iloc[bar_idx - 2]), float(df["Low"].iloc[bar_idx - 2])
         i_hi, i_lo = float(df["High"].iloc[bar_idx - 1]), float(df["Low"].iloc[bar_idx - 1])
         is_inside = (i_hi < m_hi) and (i_lo > m_lo)
@@ -327,7 +329,7 @@ def evaluate_catalogue_strategy_at_bar(
             mother_ok = True
             if cls > i_hi and rel_v >= 1.0:
                 direction = "LONG"
-                sl = round(min(i_lo, cls - 0.3 * a), 2)
+                sl = round(min(i_lo - 0.15 * a, cls - 0.65 * a), 2)
                 mother_brk = cls > m_hi
                 entry_conds = [f"Inside bar [{i_lo:.2f}–{i_hi:.2f}] broken upward @ ₹{cls:.2f}"]
                 confirm_conds = [
@@ -339,7 +341,7 @@ def evaluate_catalogue_strategy_at_bar(
                 reason = f"Inside-Candle breakout LONG above ₹{i_hi:.2f}."
             elif cls < i_lo and rel_v >= 1.0:
                 direction = "SHORT"
-                sl = round(max(i_hi, cls + 0.3 * a), 2)
+                sl = round(max(i_hi + 0.15 * a, cls + 0.65 * a), 2)
                 mother_brk = cls < m_lo
                 entry_conds = [f"Inside bar [{i_lo:.2f}–{i_hi:.2f}] broken downward @ ₹{cls:.2f}"]
                 confirm_conds = [
@@ -481,6 +483,7 @@ def evaluate_catalogue_strategy_at_bar(
 
     # STRAT 11 — Trap / Stop-Hunt Reversal (Objective prior false breakout + reverse close)
     elif strategy_id == "STRAT_11_TRAP_REVERSAL":
+        exit_variant = ExitVariant.VARIANT_B_PARTIAL_1R_BE.value
         if bar_idx >= 24:
             ref_hi = float(df["High"].iloc[bar_idx - 22 : bar_idx - 4].max())
             ref_lo = float(df["Low"].iloc[bar_idx - 22 : bar_idx - 4].min())
@@ -488,7 +491,7 @@ def evaluate_catalogue_strategy_at_bar(
             recent_lo = float(df["Low"].iloc[bar_idx - 4 : bar_idx].min())
             if recent_hi > ref_hi and cls < ref_hi and cls < opn and rel_v >= 1.1:
                 direction = "SHORT"
-                sl = round(max(recent_hi, cls + 0.35 * a), 2)
+                sl = round(max(recent_hi + 0.15 * a, cls + 0.65 * a), 2)
                 entry_conds = [f"Bull trap above ₹{ref_hi:.2f} (wick high ₹{recent_hi:.2f}) failed back inside @ ₹{cls:.2f}"]
                 confirm_conds = [f"Bearish reversal close on {rel_v:.2f}x volume"]
                 exit_conds = ["Target return toward prior range / 2R; MIS exit <= 15:10 IST"]
@@ -496,7 +499,7 @@ def evaluate_catalogue_strategy_at_bar(
                 reason = f"Bull-Trap Stop-Hunt reversal SHORT below ₹{ref_hi:.2f}."
             elif recent_lo < ref_lo and cls > ref_lo and cls > opn and rel_v >= 1.1:
                 direction = "LONG"
-                sl = round(min(recent_lo, cls - 0.35 * a), 2)
+                sl = round(min(recent_lo - 0.15 * a, cls - 0.65 * a), 2)
                 entry_conds = [f"Bear trap below ₹{ref_lo:.2f} (wick low ₹{recent_lo:.2f}) failed back inside @ ₹{cls:.2f}"]
                 confirm_conds = [f"Bullish reversal close on {rel_v:.2f}x volume"]
                 exit_conds = ["Target return toward prior range / 2R; exit <= 15:10 IST"]

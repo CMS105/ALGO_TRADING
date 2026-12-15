@@ -5,7 +5,7 @@
  */
 
 import { esc, fmtINR, fmtCompactINR, fmtPct, infoTip, humanizeTag, getMarketFreshnessSummary } from "/js/branding.js";
-import { openSetupDetailSheet, showToast, safeRenderWidget } from "/js/ui.js";
+import { openSetupDetailSheet, showToast, safeRenderWidget, getRiskSizingProfile } from "/js/ui.js";
 
 /* ═══════════════ ROUTE 7: NEXT-DAY PLANNER ═══════════════ */
 export function mountPlanner(mountEl, store, router) {
@@ -363,11 +363,10 @@ export function mountHeatmap(mountEl, store, router) {
 export function mountRiskDesk(mountEl, store) {
   const render = () => safeRenderWidget(mountEl, () => {
     const st = store.state;
-    const dr = st?.daily_risk || {};
     const a = st?.analysis || {};
     const sym = a.symbol || st?.active_symbol || "RELIANCE";
     const ind = a.indicators || {};
-    const cap = Number(dr.capital_inr || 100000);
+    const { cap, maxRiskPct } = getRiskSizingProfile(st);
     const lev = store.getActiveLeverage();
     const buyingPower = cap * lev;
 
@@ -375,7 +374,7 @@ export function mountRiskDesk(mountEl, store) {
       <div class="dx-page-head">
         <div>
           <h1 class="dx-h1">Risk Desk &amp; Margin Budget</h1>
-          <p class="dx-sub">Verify position sizing, brokerage + STT charges, and strict 1% max risk per trade.</p>
+          <p class="dx-sub">Verify position sizing, brokerage + STT charges, and strict ${maxRiskPct}% max risk per trade.</p>
         </div>
       </div>
 
@@ -413,7 +412,7 @@ export function mountRiskDesk(mountEl, store) {
             <label class="dx-field"><span>Requested Qty</span><input type="number" id="rd-qty" min="1" value="${a.decision?.qty_shares || 10}"/></label>
             <button type="submit" class="dx-btn-gold dx-col-span">Validate Setup With Risk Agent</button>
           </form>
-          <div id="rd-val-out" class="dx-why-box" style="margin-top:12px;">Enter prices above and click Validate to compute brokerage, STT, and 1% veto checks.</div>
+          <div id="rd-val-out" class="dx-why-box" style="margin-top:12px;">Enter prices above and click Validate to compute brokerage, STT, and ${maxRiskPct}% veto checks.</div>
           <div id="rd-forecast-risk" class="dx-muted-sm" style="margin-top:8px;">Loading validated forecast context for ${esc(sym)}...</div>
         </section>
       </div>

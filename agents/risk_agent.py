@@ -78,8 +78,8 @@ class RiskAgent(BaseAgent):
         exchange: str = "NSE",
     ) -> AgentResult:
         ex = "BSE" if str(exchange or "NSE").strip().upper() == "BSE" else "NSE"
-        cap = capital_inr or settings.trading.CAPITAL_INR
-        max_risk_pct = min(1.0, settings.trading.MAX_RISK_PER_TRADE_PCT)
+        cap = capital_inr or getattr(self, "capital_inr", None) or settings.trading.CAPITAL_INR
+        max_risk_pct = min(2.0, max(0.1, float(settings.trading.MAX_RISK_PER_TRADE_PCT)))
         loss_cap_pct = settings.trading.DAILY_LOSS_CAP_PCT
         max_trades = settings.trading.MAX_TRADES_PER_DAY
         dt_now = now_ist or datetime.datetime.now(IST)
@@ -132,7 +132,7 @@ class RiskAgent(BaseAgent):
         # 5. Stop Distance & Cash Share Position Sizing (1% risk limit)
         risk_per_share = abs(entry_price - stop_loss)
         reward_per_share = abs(target_1 - entry_price)
-        risk_budget = cap * (max_risk_pct / 100.0)
+        risk_budget = round(cap * (max_risk_pct / 100.0), 2)
 
         if risk_per_share <= 0.05 or reward_per_share <= 0.05:
             vetoes.append("Invalid Entry/SL/Target geometry (risk or reward too small).")
@@ -145,14 +145,14 @@ class RiskAgent(BaseAgent):
                 if requested_qty > max_safe_qty:
                     req_risk = round(requested_qty * risk_per_share, 2)
                     vetoes.append(
-                        f"1% RISK CAP VETO: Requested {requested_qty} sh risks ₹{req_risk:,.2f} (> ₹{risk_budget:,.0f} cap); max allowed = {max_safe_qty} sh."
+                        f"{max_risk_pct:g}% RISK CAP VETO: Requested {requested_qty} sh risks ₹{req_risk:,.2f} (> ₹{risk_budget:,.0f} cap); max allowed = {max_safe_qty} sh."
                     )
                 qty = int(requested_qty)
             else:
                 qty = max_safe_qty
             if max_safe_qty < 1 or qty < 1:
                 vetoes.append(
-                    f"1% risk budget ₹{risk_budget:.0f} insufficient for ₹{risk_per_share:.2f}/share SL distance."
+                    f"{max_risk_pct:g}% risk budget ₹{risk_budget:.0f} insufficient for ₹{risk_per_share:.2f}/share SL distance."
                 )
 
         # 6. Transaction Costs Check (Brokerage + Taxes must be <= 10% of expected profit)
@@ -195,7 +195,7 @@ class RiskAgent(BaseAgent):
         )
 
         reasons = vetoes if vetoes else [
-            f"Risk APPROVED: Qty={qty} shares, Max Risk ₹{verdict.risk_amount_inr:.2f} (<=1% cap), Charges ₹{charges:.2f} ({cost_pct:.1f}% of target profit).",
+            f"Risk APPROVED: Qty={qty} shares, Max Risk ₹{verdict.risk_amount_inr:.2f} (<={max_risk_pct:g}% cap), Charges ₹{charges:.2f} ({cost_pct:.1f}% of target profit).",
             *warnings,
         ]
 

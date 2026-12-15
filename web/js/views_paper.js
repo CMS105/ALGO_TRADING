@@ -535,6 +535,15 @@ export function renderRlGovernanceCard(gov) {
   const dq = g.data_quality || {};
   const pt = g.promotion_thresholds || {};
   const invReasons = Object.entries(dq.invalid_reasons || {});
+  const intel = g.what_dhanvix_learned_today || {};
+  const intelCounts = intel.counts || {};
+  const intelTiers = intel.knowledge_tiers || {};
+  const topMistakes = intel.common_mistakes || [];
+  const stratMatrix = ((g.strategy_regime_matrix || {}).strategy_regime_matrix) || [];
+  const noTradeRecs = ((g.strategy_regime_matrix || {}).recommended_no_trade_conditions) || [];
+  const intelVerdict = (intel.training_status || {}).model_verdict || "NO_VALIDATED_IMPROVEMENT";
+  const intelUncertainties = intel.uncertainties || [];
+  const intelTomorrow = intel.tomorrow_plan || [];
 
   return `
     <section class="dx-card" id="dx-rl-gov-card" style="margin-bottom:14px;">
@@ -542,6 +551,7 @@ export function renderRlGovernanceCard(gov) {
         <h2>RL Training &amp; Governance (Manual Approval Only)</h2>
         <div class="dx-row-gap">
           <button type="button" class="dx-btn-outline dx-btn-sm" id="rl-gov-refresh">Refresh Models</button>
+          <button type="button" class="dx-btn-outline dx-btn-sm" id="rl-gov-intel-refresh">Refresh AI Intelligence</button>
           <button type="button" class="dx-btn-gold dx-btn-sm" id="rl-gov-train">Queue RL Training Job</button>
         </div>
       </div>
@@ -613,12 +623,75 @@ export function renderRlGovernanceCard(gov) {
         <ul class="dx-clean-list">
           ${jobs.slice(0, 5).map((j) => `<li><span class="dx-muted-sm">${esc(j.started_ist)}</span> · <strong>${esc(j.status)}</strong> (${esc(j.trigger_mode)}) · exp=${j.experience_count} · ${esc(j.model_version || j.error || "done")}</li>`).join("")}
         </ul>` : ""}
+
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.08);">
+        <div class="dx-card-head" style="margin-bottom:8px;">
+          <div>
+            <div class="dx-label-sm">WHAT DID DHANVIX LEARN TODAY? (${esc(intel.date || "IST")})</div>
+            <p class="dx-muted-sm" style="margin:2px 0 0;">Observed vs Discovered vs Validated vs Rejected knowledge — strictly never promotes unvalidated observations.</p>
+          </div>
+          <span class="dx-badge ${intelVerdict === "IMPROVED_CANDIDATE_AWAITING_APPROVAL" ? "pos" : "gold"}">${esc(intelVerdict)}</span>
+        </div>
+        <div class="dx-kpi-grid" style="margin-bottom:10px;">
+          <div class="dx-kpi"><span>Total Experiences</span><strong>${intelCounts.total_experiences ?? exp.total_finalized ?? 0}</strong></div>
+          <div class="dx-kpi"><span>Finalized</span><strong>${intelCounts.finalized_experiences ?? exp.total_finalized ?? 0}</strong></div>
+          <div class="dx-kpi"><span>Awaiting Outcomes</span><strong>${intelCounts.awaiting_outcomes ?? exp.awaiting_outcomes ?? 0}</strong></div>
+          <div class="dx-kpi"><span>Learned Today</span><strong>+${intelCounts.today_newly_learned ?? exp.today_newly_learned ?? 0}</strong></div>
+          <div class="dx-kpi"><span>Mistakes Analyzed</span><strong>${intelCounts.total_mistakes_analyzed ?? 0}</strong></div>
+        </div>
+        <div class="dx-kv-strip" style="flex-direction:column;align-items:flex-start;gap:4px;">
+          ${["OBSERVED", "DISCOVERED", "VALIDATED", "REJECTED", "IMPLEMENTED"].map((tier) => {
+            const arr = intelTiers[tier] || [];
+            return `<div><strong>${tier}:</strong> <span class="dx-muted-sm">${arr.length ? esc(arr.slice(0, 3).join(" | ")) : "None recorded yet"}</span></div>`;
+          }).join("")}
+        </div>
+        ${topMistakes.length ? `
+          <div class="dx-label-sm" style="margin-top:10px;">MOST COMMON TRADING MISTAKES (${topMistakes.length})</div>
+          <div class="dx-table-scroll" style="margin-top:4px;">
+            <table class="dx-table">
+              <thead><tr><th>Category</th><th class="num">Count</th><th>Attribution</th><th class="num">Mean R</th></tr></thead>
+              <tbody>
+                ${topMistakes.slice(0, 6).map((m) => `<tr><td><strong>${esc(m.mistake_category)}</strong></td><td class="num">${m.count ?? 0}</td><td>${esc(m.attribution || "—")}</td><td class="num ${(Number(m.avg_r_multiple) >= 0) ? "pos" : "neg"}">${m.avg_r_multiple ?? 0}R</td></tr>`).join("")}
+              </tbody>
+            </table>
+          </div>` : ""}
+        ${stratMatrix.length ? `
+          <div class="dx-label-sm" style="margin-top:10px;">STRATEGY × REGIME WIN RATE &amp; EXPECTANCY</div>
+          <div class="dx-table-scroll" style="margin-top:4px;">
+            <table class="dx-table">
+              <thead><tr><th>Strategy</th><th>Regime</th><th class="num">N</th><th class="num">WR</th><th class="num">PF</th><th class="num">Exp R</th></tr></thead>
+              <tbody>
+                ${stratMatrix.slice(0, 10).map((r) => `<tr><td><strong>${esc(r.strategy_id)}</strong></td><td>${esc(r.market_regime)}</td><td class="num">${r.sample_size ?? 0}</td><td class="num">${r.win_rate_pct ?? 0}%</td><td class="num">${r.profit_factor ?? 0}</td><td class="num ${(Number(r.expectancy_r) >= 0) ? "pos" : "neg"}">${r.expectancy_r ?? 0}R</td></tr>`).join("")}
+              </tbody>
+            </table>
+          </div>` : ""}
+        ${noTradeRecs.length ? `
+          <div class="dx-label-sm" style="margin-top:10px;">FLAGGED ADVERSE NO_TRADE HYPOTHESES (${noTradeRecs.length})</div>
+          <ul class="dx-clean-list">
+            ${noTradeRecs.slice(0, 4).map((nt) => `<li><strong>${esc(nt.strategy_id)}</strong> × ${esc(nt.market_regime)} (n=${nt.sample_size}, ${esc(nt.status)}): ${esc(nt.reason)}</li>`).join("")}
+          </ul>` : ""}
+        ${intelUncertainties.length ? `
+          <div class="dx-label-sm" style="margin-top:10px;">WHAT REMAINS UNCERTAIN</div>
+          <ul class="dx-clean-list">${intelUncertainties.slice(0, 4).map((u) => `<li>${esc(u)}</li>`).join("")}</ul>` : ""}
+        ${intelTomorrow.length ? `
+          <div class="dx-label-sm" style="margin-top:10px;">TOMORROW'S INVESTIGATION PLAN</div>
+          <ul class="dx-clean-list">${intelTomorrow.slice(0, 4).map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+      </div>
     </section>
   `;
 }
 
 export function bindRlGovernanceEvents(mountEl, store, onUpdated) {
   mountEl.querySelector("#rl-gov-refresh")?.addEventListener("click", onUpdated);
+  mountEl.querySelector("#rl-gov-intel-refresh")?.addEventListener("click", async () => {
+    try {
+      const res = await store._apiJson("/api/ai-learnings/refresh", { method: "POST" });
+      showToast(`AI Intelligence refreshed (${res.learnings_updated ?? 0} learnings, ${res.mistakes_analyzed ?? 0} mistakes analyzed)`, "pos");
+      onUpdated();
+    } catch (e) {
+      showToast(`Intelligence refresh error: ${e.message}`, "neg");
+    }
+  });
   mountEl.querySelector("#rl-gov-train")?.addEventListener("click", async () => {
     try {
       const res = await store.triggerRlTraining({ force: true });

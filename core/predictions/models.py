@@ -78,14 +78,31 @@ def _ridge_fit(X: np.ndarray, y: np.ndarray, l2: float = 4.0) -> Tuple[np.ndarra
     return w, 0.0  # packed scaler below via helper
 
 
-def _fit_ridge_model(X: np.ndarray, y: np.ndarray, l2: float = 6.0) -> Dict[str, Any]:
+def _recency_weights(n: int) -> np.ndarray:
+    """Exponential decay weights prioritizing recent regime dynamics without touching future bars."""
+    if n <= 1:
+        return np.ones(max(1, n), dtype=float)
+    half_life = max(18.0, 0.45 * n)
+    ages = (n - 1) - np.arange(n, dtype=float)
+    w = np.exp(-np.log(2.0) * ages / half_life)
+    return w / np.mean(w)
+
+
+def _fit_ridge_model(
+    X: np.ndarray,
+    y: np.ndarray,
+    l2: float = 10.0,
+    sample_weight: Optional[np.ndarray] = None,
+) -> Dict[str, Any]:
     mean_x = np.mean(X, axis=0)
     std_x = np.where(np.std(X, axis=0) < 1e-6, 1.0, np.std(X, axis=0))
     Xn = (X - mean_x) / std_x
     Xb = np.hstack([np.ones((len(Xn), 1)), Xn])
+    sw = sample_weight if (sample_weight is not None and len(sample_weight) == len(X)) else np.ones(len(X), dtype=float)
+    Xw = Xb * sw[:, None]
     eye = np.eye(Xb.shape[1])
     eye[0, 0] = 0.0
-    w = np.linalg.solve(Xb.T @ Xb + l2 * eye, Xb.T @ y)
+    w = np.linalg.solve(Xw.T @ Xb + l2 * eye, Xw.T @ y)
     return {"w": w, "mean_x": mean_x, "std_x": std_x}
 
 
@@ -202,8 +219,15 @@ def _train_predict_split(
     vol_ev: np.ndarray,
     move_thresh: float,
     model_family: str = "ensemble_quantile",
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Fit numerical forecasters strictly on `X_tr, y_tr` and return median, q10, q90, and (p_bear, p_side, p_bull)."""
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, Any, Any]:
+    """
+    Fit recency-weighted regularized numerical forecasters strictly on `X_tr, y_tr`,
+    couple directional probability and expected return cleanly, and return median, q10, q90, and probabilities.
+    """
+    sw = _recency_weights(len(X_tr))
+    ridge = _fit_ridge_model(X_tr, y_tr, l2=12.0, sample_weight=sw)
+    ridge_med = _predict_ridge_model(ridge, X_ev)
+
     # Labels: 0=BEARISH, 1=SIDEWAYS, 2=BULLISH
     y_cls = np.where(y_tr < -move_thresh, 0, np.where(y_tr > move_thresh, 2, 1))
     use_sk = SKLEARN_AVAILABLE and len(X_tr) >= 50 and model_family != "ridge_baseline"
@@ -211,52 +235,60 @@ def _train_predict_split(
     if use_sk:
         try:
             q50_m = HistGradientBoostingRegressor(
-                loss="quantile", quantile=0.50, max_iter=65, max_depth=4,
-                min_samples_leaf=8, l2_regularization=2.0, random_state=42,
-            ).fit(X_tr, y_tr)
+                loss="quantile", quantile=0.50, max_iter=80, max_depth=3,
+                min_samples_leaf=14, l2_regularization=6.0, learning_rate=0.05, random_state=42,
+            ).fit(X_tr, y_tr, sample_weight=sw)
             q10_m = HistGradientBoostingRegressor(
-                loss="quantile", quantile=0.10, max_iter=55, max_depth=4,
-                min_samples_leaf=8, l2_regularization=2.5, random_state=42,
-            ).fit(X_tr, y_tr)
+                loss="quantile", quantile=0.10, max_iter=65, max_depth=3,
+                min_samples_leaf=14, l2_regularization=6.0, learning_rate=0.05, random_state=42,
+            ).fit(X_tr, y_tr, sample_weight=sw)
             q90_m = HistGradientBoostingRegressor(
-                loss="quantile", quantile=0.90, max_iter=55, max_depth=4,
-                min_samples_leaf=8, l2_regularization=2.5, random_state=42,
-            ).fit(X_tr, y_tr)
+                loss="quantile", quantile=0.90, max_iter=65, max_depth=3,
+                min_samples_leaf=14, l2_regularization=6.0, learning_rate=0.05, random_state=42,
+            ).fit(X_tr, y_tr, sample_weight=sw)
             rf_m = RandomForestRegressor(
-                n_estimators=40, max_depth=5, min_samples_leaf=5, random_state=42, n_jobs=1,
-            ).fit(X_tr, y_tr)
+                n_estimators=50, max_depth=4, min_samples_leaf=12, random_state=42, n_jobs=1,
+            ).fit(X_tr, y_tr, sample_weight=sw)
 
-            med = 0.65 * q50_m.predict(X_ev) + 0.35 * rf_m.predict(X_ev)
-            q10 = np.minimum(q10_m.predict(X_ev), med - 0.15 * vol_ev)
-            q90 = np.maximum(q90_m.predict(X_ev), med + 0.15 * vol_ev)
+            med_raw = 0.42 * q50_m.predict(X_ev) + 0.30 * ridge_med + 0.28 * rf_m.predict(X_ev)
+            q10 = np.minimum(q10_m.predict(X_ev), med_raw - 0.12 * vol_ev)
+            q90 = np.maximum(q90_m.predict(X_ev), med_raw + 0.12 * vol_ev)
 
             unique_cls = np.unique(y_cls)
             if len(unique_cls) >= 2:
                 base_clf = HistGradientBoostingClassifier(
-                    max_iter=60, max_depth=3, min_samples_leaf=8, l2_regularization=2.0, random_state=42,
+                    max_iter=70, max_depth=3, min_samples_leaf=14, l2_regularization=6.0, learning_rate=0.05, random_state=42,
                 )
-                if len(X_tr) >= 80 and min(np.sum(y_cls == k) for k in unique_cls) >= 6:
+                if len(X_tr) >= 90 and min(np.sum(y_cls == k) for k in unique_cls) >= 8:
                     clf = CalibratedClassifierCV(base_clf, cv=3, method="sigmoid")
                 else:
                     clf = base_clf
-                clf.fit(X_tr, y_cls)
+                clf.fit(X_tr, y_cls, sample_weight=sw)
                 raw_probs = clf.predict_proba(X_ev)
                 probs = np.full((len(X_ev), 3), 1e-4)
                 for j, cls_id in enumerate(clf.classes_):
                     probs[:, int(cls_id)] = raw_probs[:, j]
                 probs = probs / np.sum(probs, axis=1, keepdims=True)
             else:
-                probs = np.tile([0.33, 0.34, 0.33], (len(X_ev), 1))
-            return med, q10, q90, probs[:, 0], probs[:, 1], probs[:, 2], q50_m, rf_m
+                z_fb = med_raw / np.maximum(1e-4, vol_ev)
+                probs = _softmax(np.column_stack([-z_fb, -0.4 * np.abs(z_fb) + 0.25, z_fb]))
+
+            # Couple E[Ret] coherently with class probabilities so STRONG_BEARISH / high P(Sideways) never emits extreme opposite tails
+            p_bear, p_side, p_bull = probs[:, 0], probs[:, 1], probs[:, 2]
+            prob_implied = (p_bull - p_bear) * np.maximum(move_thresh, vol_ev * 0.70)
+            damp = np.where(p_side >= 0.65, 0.55, 0.82)
+            med = damp * med_raw + (1.0 - damp) * prob_implied
+            q10 = np.minimum(q10, med - 0.10 * vol_ev)
+            q90 = np.maximum(q90, med + 0.10 * vol_ev)
+            return med, q10, q90, p_bear, p_side, p_bull, q50_m, rf_m
         except Exception:
             pass
 
     # Clean regularized NumPy Ridge fallback (zero look-ahead)
-    ridge = _fit_ridge_model(X_tr, y_tr, l2=8.0)
-    med = _predict_ridge_model(ridge, X_ev)
+    med = ridge_med
     tr_res = np.abs(y_tr - _predict_ridge_model(ridge, X_tr))
     res_q80 = float(np.quantile(tr_res, 0.80)) if len(tr_res) >= 10 else float(np.mean(vol_ev) * 1.28)
-    spread = np.maximum(res_q80, vol_ev * 1.28)
+    spread = np.maximum(res_q80, vol_ev * 1.15)
     q10 = med - spread
     q90 = med + spread
 
@@ -331,14 +363,17 @@ def train_evaluate_and_forecast(
     X_val, y_val, c_val, vol_val = X_v[val_start:val_end], y_v[val_start:val_end], c_v[val_start:val_end], vol_v[val_start:val_end]
     X_te, y_te, c_te, vol_te, trd_te = X_v[test_start:], y_v[test_start:], c_v[test_start:], vol_v[test_start:], trd_v[test_start:]
 
-    # 1. Fit strictly on Train, calibrate conformal interval scale on Validation
-    v_med, v_q10, v_q90, v_pbear, _, v_pbull, _, _ = _train_predict_split(X_tr, y_tr, X_val, vol_val, move_thresh, model_family)
+    # 1. Fit strictly on Train, calibrate independent 50/80/90 conformal residual scales on Validation
+    v_med, v_q10, v_q90, _, _, v_pbull, _, _ = _train_predict_split(X_tr, y_tr, X_val, vol_val, move_thresh, model_family)
     val_abs_err = np.abs(y_val - v_med)
-    raw_half_80 = np.maximum(0.002, (v_q90 - v_q10) * 0.5)
+    raw_half_80 = np.maximum(0.0015, (v_q90 - v_q10) * 0.5)
     norm_res = val_abs_err / raw_half_80
-    conf_scale_80 = float(np.clip(np.quantile(norm_res, 0.80) if len(norm_res) >= 8 else 1.0, 0.75, 2.2))
-    conf_scale_50 = float(conf_scale_80 * 0.54)
-    conf_scale_90 = float(conf_scale_80 * 1.28)
+    if len(norm_res) >= 8:
+        conf_scale_50 = float(np.clip(np.quantile(norm_res, 0.50), 0.25, 1.45))
+        conf_scale_80 = float(np.clip(max(conf_scale_50 + 0.10, float(np.quantile(norm_res, 0.80))), 0.42, 1.85))
+        conf_scale_90 = float(np.clip(max(conf_scale_80 + 0.12, float(np.quantile(norm_res, 0.90))), 0.58, 2.15))
+    else:
+        conf_scale_50, conf_scale_80, conf_scale_90 = 0.52, 0.95, 1.25
 
     val_metrics = _compute_regression_and_prob_metrics(
         y_val, v_med,
@@ -390,13 +425,35 @@ def train_evaluate_and_forecast(
     )
 
     exp_ret_total = float(np.clip(f_med[0], -0.18, 0.18))
-    half_80_total = max(vol_1bar * np.sqrt(h) * 0.65, float((f_q90[0] - f_q10[0]) * 0.5) * conf_scale_80)
-    half_80_total = min(0.22, half_80_total)
+    half_80_total = max(vol_1bar * np.sqrt(h) * 0.30, float((f_q90[0] - f_q10[0]) * 0.5) * conf_scale_80)
+    half_80_total = min(0.18, half_80_total)
     p_bear = round(float(f_pbear[0]), 4)
     p_side = round(float(f_pside[0]), 4)
     p_bull = round(max(0.0, 1.0 - p_bear - p_side), 4)
 
-    # Multi-step OHLC projection scaled smoothly over steps 1..H
+    # Direct 1-bar micro-horizon predictor so Step-1..Step-H trajectories respect short-term dynamics rather than naive linear interpolation
+    step1_ret = exp_ret_total / h
+    if h >= 2 and len(work_df) >= 50:
+        try:
+            y_1bar = ((c_s.shift(-1) - c_s) / c_s.replace(0.0, np.nan)).values[: len(X_v)]
+            m1 = np.isfinite(y_1bar) & np.all(np.isfinite(X_v), axis=1)
+            if int(np.sum(m1)) >= 35:
+                sw1 = _recency_weights(int(np.sum(m1)))
+                r1 = _fit_ridge_model(X_v[m1], y_1bar[m1], l2=14.0, sample_weight=sw1)
+                pred_1_r = float(_predict_ridge_model(r1, X_latest)[0])
+                if SKLEARN_AVAILABLE and int(np.sum(m1)) >= 60:
+                    g1 = HistGradientBoostingRegressor(
+                        loss="squared_error", max_iter=55, max_depth=3,
+                        min_samples_leaf=14, l2_regularization=6.0, learning_rate=0.05, random_state=42,
+                    ).fit(X_v[m1], y_1bar[m1], sample_weight=sw1)
+                    pred_1 = 0.50 * float(g1.predict(X_latest)[0]) + 0.50 * pred_1_r
+                else:
+                    pred_1 = pred_1_r
+                step1_ret = float(np.clip(0.65 * pred_1 + 0.35 * (exp_ret_total / h), -0.04, 0.04))
+        except Exception:
+            step1_ret = exp_ret_total / h
+
+    # Multi-step OHLC projection bridging Step-1 micro forecast into full horizon `exp_ret_total`
     ltp = float(close[-1])
     last_ts = pd.Timestamp(work_df.index[-1])
     future_ts = _advance_market_timestamps(last_ts, tf, h)
@@ -409,7 +466,14 @@ def train_evaluate_and_forecast(
         step = idx + 1
         frac = step / h
         step_scale = np.sqrt(frac)
-        target_close = round(max(0.05, ltp * (1.0 + exp_ret_total * frac)), 2)
+        if h >= 2 and idx == 0:
+            cum_ret = step1_ret
+        elif h >= 2:
+            w_h = (step - 1) / (h - 1)
+            cum_ret = (1.0 - w_h) * step1_ret + w_h * exp_ret_total
+        else:
+            cum_ret = exp_ret_total
+        target_close = round(max(0.05, ltp * (1.0 + cum_ret)), 2)
         c_open = round(prev_c, 2)
         c_close = target_close
         step_vol_px = ltp * max(0.001, atr_ratio) * 0.48
@@ -510,7 +574,13 @@ def train_evaluate_and_forecast(
             },
             "training_data_range": train_range,
             "dataset_hash": d_hash,
-            "params": {"purge_gap": purge, "conf_scale_80": round(conf_scale_80, 3), "sklearn": SKLEARN_AVAILABLE},
+            "params": {
+                "purge_gap": purge,
+                "conf_scale_50": round(conf_scale_50, 3),
+                "conf_scale_80": round(conf_scale_80, 3),
+                "conf_scale_90": round(conf_scale_90, 3),
+                "sklearn": SKLEARN_AVAILABLE,
+            },
             "train_metrics": train_metrics,
             "validation_metrics": val_metrics,
             "out_of_sample_metrics": oos_metrics,

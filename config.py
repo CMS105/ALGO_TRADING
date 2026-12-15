@@ -112,7 +112,7 @@ class TradingConfig:
     INTRADAY_LEVERAGE_X: float = float(os.getenv("INTRADAY_LEVERAGE_X", "5.0"))
     ASSISTANT_DEFAULT_CAPITAL_INR: float = float(os.getenv("ASSISTANT_DEFAULT_CAPITAL_INR", "10000"))
     MAX_AFFORDABLE_PICK_PRICE: float = float(os.getenv("MAX_AFFORDABLE_PICK_PRICE", "500"))
-    MAX_RISK_PER_TRADE_PCT: float = float(os.getenv("MAX_RISK_PER_TRADE_PCT", "1.0"))
+    MAX_RISK_PER_TRADE_PCT: float = float(os.getenv("MAX_RISK_PER_TRADE_PCT", "1.25"))
     MAX_POSITION_PCT: float = float(os.getenv("MAX_POSITION_PCT", "25.0"))
     MAX_CONCURRENT_POSITIONS: int = int(os.getenv("MAX_CONCURRENT_POSITIONS", "3"))
     MIN_ORDER_QTY: int = int(os.getenv("MIN_ORDER_QTY", "10"))
@@ -120,7 +120,7 @@ class TradingConfig:
     MIN_STOCK_PRICE_INR: float = float(os.getenv("MIN_STOCK_PRICE_INR", "50.0"))
     MIN_AVG_TURNOVER_INR: float = float(os.getenv("MIN_AVG_TURNOVER_INR", "50000000.0"))
     MIN_STOP_PCT: float = float(os.getenv("MIN_STOP_PCT", "0.5"))
-    DAILY_LOSS_CAP_PCT: float = float(os.getenv("DAILY_LOSS_CAP_PCT", "2.5"))
+    DAILY_LOSS_CAP_PCT: float = float(os.getenv("DAILY_LOSS_CAP_PCT", "3.0"))
     MAX_TRADES_PER_DAY: int = int(os.getenv("MAX_TRADES_PER_DAY", "3"))
     PAPER_COOLDOWN_LOSSES_LIMIT: int = int(os.getenv("PAPER_COOLDOWN_LOSSES_LIMIT", os.getenv("COOLDOWN_LOSSES_LIMIT", "3")))
     PAPER_MAX_PENDING_BARS: int = int(os.getenv("PAPER_MAX_PENDING_BARS", "3"))
@@ -264,7 +264,7 @@ class BacktestConfig:
     DEFAULT_EXCHANGE: str = os.getenv("BACKTEST_EXCHANGE", "NSE")
     DEFAULT_SEGMENT_MODE: str = os.getenv("BACKTEST_SEGMENT_MODE", "INTRADAY")
     INITIAL_CAPITAL_INR: float = float(os.getenv("BACKTEST_CAPITAL_INR", "100000"))
-    RISK_PER_TRADE_PCT: float = float(os.getenv("BACKTEST_RISK_PCT", "1.0"))
+    RISK_PER_TRADE_PCT: float = float(os.getenv("BACKTEST_RISK_PCT", "1.25"))
     MAX_HOLDING_MINUTES: int = int(os.getenv("BACKTEST_MAX_HOLDING_MINUTES", "50"))
     MIN_BARS_REQUIRED: int = int(os.getenv("BACKTEST_MIN_BARS", "60"))
     MIN_STATISTICAL_SAMPLE: int = int(os.getenv("BACKTEST_MIN_SAMPLE", "100"))
@@ -373,7 +373,7 @@ class RiskConfig:
     MAX_DAILY_LOSS: float = 7_000.0
     MAX_DAILY_PROFIT_TARGET: float = 15_000.0
     MAX_OPEN_POSITIONS: int = 3
-    RISK_PER_TRADE_PCT: float = 0.01
+    RISK_PER_TRADE_PCT: float = 0.0125
     CAPITAL: float = settings.trading.CAPITAL_INR
     BROKERAGE_PER_LOT: float = 0.0
     STT_AND_CHARGES_PER_LOT: float = 9.0

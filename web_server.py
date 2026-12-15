@@ -619,6 +619,7 @@ def evaluate_risk_setup(req: RiskEvaluateRequest):
         stop_loss=sl,
         target_1=t1,
         atr=atr,
+        capital_inr=daily["capital_inr"],
         requested_qty=req_qty,
         trades_today=daily["trades_today"],
         daily_pnl_inr=daily["daily_realized_pnl_inr"],
@@ -1000,6 +1001,29 @@ def download_daily_report_pdf(report_date: str, download: bool = Query(True)):
 @app.get("/api/ai-learnings")
 def get_ai_learnings(status: Optional[str] = Query(None), limit: int = Query(100, ge=1, le=500)):
     return {"ok": True, "learnings": ORCH.storage.list_ai_learnings(status=status, limit=limit)}
+
+
+@app.get("/api/ai-learning/summary")
+def get_ai_learning_summary(report_date: Optional[str] = Query(None)):
+    from core.rl.intelligence import build_what_dhanvix_learned_today, compute_strategy_regime_matrix
+
+    summary = build_what_dhanvix_learned_today(ORCH.storage, report_date=report_date)
+    matrix = compute_strategy_regime_matrix(ORCH.storage, limit=1500)
+    mistakes = ORCH.storage.list_trade_mistake_analyses(limit=50)
+    return {
+        "ok": True,
+        "summary": summary,
+        "matrix": matrix,
+        "recent_mistakes": mistakes,
+        "safety": {"allow_live_orders": False, "auto_execute": False},
+    }
+
+
+@app.post("/api/ai-learnings/refresh")
+def post_refresh_ai_learnings(report_date: Optional[str] = Query(None)):
+    from core.rl.intelligence import run_daily_learning_intelligence_pipeline
+
+    return run_daily_learning_intelligence_pipeline(ORCH.storage, report_date=report_date)
 
 
 # ═══════════════ PREDICTIVE CHART ENGINE & EVIDENCE-FIRST RESEARCH API ═══════════════

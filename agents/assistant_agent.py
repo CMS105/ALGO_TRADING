@@ -656,7 +656,7 @@ class AssistantAdvisorAgent(BaseAgent):
             return "\n".join([
                 header,
                 f"NSE-QUANT Intraday Guide (Capital ₹{cap:,.0f}):",
-                f"- Position Sizing Formula: Qty = min(floor(1% Risk ₹{risk_1pct:,.0f} / |Entry - SL|), floor(Capital ₹{cap:,.0f} / Entry)).",
+                f"- Position Sizing Formula: Qty = min(floor({settings.trading.MAX_RISK_PER_TRADE_PCT:g}% Risk ₹{risk_1pct:,.0f} / |Entry - SL|), floor(Capital ₹{cap:,.0f} / Entry)).",
                 "- Key Indicators: VWAP = intraday institutional fair price; SMC Order Block / FVG = institutional supply/demand imbalances; R:R >= 1:2 enforces reward >= 2x risk.",
                 "- Hard Timing Rules: Skip 09:15–09:20 opening noise, verify 09:15 gap, allow entries 09:20–14:45 IST, force square-off before 15:10 IST.",
                 "- iPhone Live Alerts: Set NTFY_TOPIC + GEMINI_API_KEY + TELEGRAM_BOT_TOKEN on Render for live push & unrestricted Gemini 4 chat.",

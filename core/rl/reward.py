@@ -133,19 +133,32 @@ def compute_trade_reward(
         pnl_comp = float(config.pnl_scale) * max(-config.max_negative_r_cap, realized_r)
 
     cost_ratio = max(0.0, float(transaction_costs_inr)) / risk_denom
-    cost_pen = float(config.cost_penalty_weight) * min(2.0, cost_ratio)
+    friction_drag_pen = 0.04 * min(1.5, cost_ratio) if (cost_ratio >= 0.35 and realized_r <= 0.15) else 0.0
+    cost_pen = float(config.cost_penalty_weight) * min(2.0, cost_ratio) + friction_drag_pen
 
     excess_mae = max(0.0, abs(float(mae_r)) - 1.0)
+    sl_slip_pen = 0.08 * min(1.5, abs(realized_r) - 1.0) if realized_r < -1.05 else 0.0
+    giveback_pen = (
+        0.06 * min(1.5, float(mfe_r) - max(0.0, realized_r))
+        if (float(mfe_r) >= 1.0 and realized_r < (0.45 * float(mfe_r)))
+        else 0.0
+    )
     dd_pen = (
         float(config.adverse_mae_weight) * min(2.0, excess_mae)
         + float(config.drawdown_pct_weight) * max(0.0, float(drawdown_increment_pct))
+        + sl_slip_pen
+        + giveback_pen
     )
 
     extra_trades = max(0, int(trades_today) - int(config.turnover_free_trades_per_day))
     turn_pen = float(config.turnover_penalty_per_extra_trade) * extra_trades
 
     strat_q_comp = 0.03 if (float(candidate_rr) >= 2.0 and not risk_violation) else 0.0
-    reg_comp = 0.03 if regime_aligned is True else (-0.05 if regime_aligned is False else 0.0)
+    reg_comp = (
+        0.04
+        if regime_aligned is True
+        else ((-0.08 if realized_r < 0 else -0.05) if regime_aligned is False else 0.0)
+    )
 
     final = round(pnl_comp - cost_pen - dd_pen - turn_pen - viol_pen + strat_q_comp + reg_comp, 4)
     return RewardBreakdown(
