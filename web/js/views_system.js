@@ -647,7 +647,7 @@ export function mountAlerts(mountEl, store) {
         <div class="dx-kv-strip" style="margin-bottom:12px;">
           <span>iPhone Push (ntfy): <strong class="${ch.ntfy_status === "OPERATIONAL" || ch.ntfy_status === "CONNECTED" ? "pos" : ch.ntfy_status === "FAILED" ? "neg" : "neutral"}">${esc(ch.ntfy_status || (ch.ntfy_configured ? "CONFIGURED" : "DISABLED"))}</strong></span>
           <span>Telegram: <strong class="${ch.telegram_status === "OPERATIONAL" || ch.telegram_status === "CONNECTED" ? "pos" : ch.telegram_status === "FAILED" ? "neg" : "neutral"}">${esc(ch.telegram_status || (ch.telegram_configured ? "CONFIGURED" : "DISABLED"))}${ch.telegram_configured ? ` (${ch.telegram_recipients || 1} chat${(ch.telegram_recipients || 1) > 1 ? "s" : ""})` : ""}</strong></span>
-          <span>WhatsApp Cloud API: <strong class="${ch.whatsapp_status === "OPERATIONAL" || ch.whatsapp_status === "CONNECTED" ? "pos" : ch.whatsapp_status === "FAILED" ? "neg" : "neutral"}">${esc(ch.whatsapp_status || "DISABLED")}</strong>${ch.whatsapp_enabled ? ` · ${ch.whatsapp_paid_allowed ? `Budget ₹${Number(ch.whatsapp_monthly_budget_inr || 0).toFixed(0)}` : "₹0 Free-Only Guard"}` : ""}</span>
+          <span>WhatsApp Cloud API: <strong class="${ch.whatsapp_status === "OPERATIONAL" || ch.whatsapp_status === "CONNECTED" ? "pos" : ch.whatsapp_status === "FAILED" ? "neg" : "neutral"}">${esc(ch.whatsapp_status || "DISABLED")}</strong>${ch.whatsapp_top3_only !== false ? " · Top 3 Stocks ONLY" : ""}${ch.whatsapp_enabled ? ` · ${ch.whatsapp_paid_allowed ? `Budget ₹${Number(ch.whatsapp_monthly_budget_inr || 0).toFixed(0)}` : "₹0 Free-Only Guard"}` : ""}</span>
           <span>Last 5m Auto-Pulse: <strong>${esc(lastPulse)}</strong></span>
         </div>
 
@@ -667,6 +667,10 @@ export function mountAlerts(mountEl, store) {
           <div>
             <span class="dx-k">Scheduled Pre-Market / 09:10 Top Picks / 15:35 Review</span>
             <strong class="pos">Automatic (08:30 · 09:10 · 15:35 IST)</strong>
+          </div>
+          <div>
+            <span class="dx-k">WhatsApp Top 3 Stocks ONLY (09:10 IST &amp; Live Top 3 Updates)</span>
+            <strong class="${ch.whatsapp_configured ? "pos" : "gold"}">${ch.whatsapp_configured ? "Active · Strictly Top 3 (>= ₹90)" : "Top 3 Filter Ready · Add Meta Credentials"}</strong>
           </div>
           <div>
             <span class="dx-k">Urgent &ldquo;SELL ASAP&rdquo; Protection (SL Hit · Negative News · Reversal · 15:10 Exit)</span>
@@ -691,6 +695,7 @@ export function mountAlerts(mountEl, store) {
                   <option value="ALL" selected>iPhone ntfy App + Telegram</option>
                   <option value="NTFY">iPhone ntfy App Only</option>
                   <option value="TELEGRAM">Telegram Only</option>
+                  <option value="WHATSAPP">WhatsApp Only (Top 3 Stocks ONLY)</option>
                 </select>
               </label>
               <label class="dx-field">
@@ -700,7 +705,7 @@ export function mountAlerts(mountEl, store) {
               <button type="submit" class="dx-btn-outline">Send Diagnostic Test</button>
             </form>
             <p class="dx-muted-sm" style="margin:0;">
-              Alerts are logged in persistent storage and dispatched over HTTPS. For cloud execution independent of your laptop, run separated <code>worker.py</code> and <code>scheduler.py</code> processes alongside <code>web_server.py</code> (with PostgreSQL configured via <code>DATABASE_URL</code>). Optional WhatsApp Cloud API stays disabled (₹0 paid budget) until explicitly authorized.
+              Alerts are logged in persistent storage and dispatched over HTTPS. For cloud execution independent of your laptop, run separated <code>worker.py</code> and <code>scheduler.py</code> processes alongside <code>web_server.py</code> (with PostgreSQL configured via <code>DATABASE_URL</code>). WhatsApp is locked to Top 3 Stocks ONLY (<code>WHATSAPP_TOP3_ONLY=true</code>) and stays blocked until Meta Cloud API credentials &amp; recipient number are configured.
             </p>
           </div>
         </details>

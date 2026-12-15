@@ -1891,6 +1891,154 @@ class MultiAgentOrchestrator:
         )
         return {"ok": True, "picks": picks, "message": msg, "outcomes": outcomes}
 
+    def get_top3_stocks(self) -> List[Dict[str, Any]]:
+        """Return strictly the Top 3 non-penny (>= ₹90) setups matching the Home Top 3 cards."""
+        picks = [
+            p for p in (self.trending_picks or [])
+            if float(p.get("ltp") or p.get("entry") or 0.0) >= 90.0
+        ][:3]
+        if not picks:
+            try:
+                self.refresh_trending_picks(max_picks=6, deep_analyze_count=0)
+                picks = [
+                    p for p in (self.trending_picks or [])
+                    if float(p.get("ltp") or p.get("entry") or 0.0) >= 90.0
+                ][:3]
+            except Exception:
+                picks = []
+        if not picks:
+            try:
+                wl = self.storage.get_latest_watchlist() or {}
+                for w in (wl.get("items") or []):
+                    entry = float(w.get("entry_zone_high") or 0.0)
+                    if entry >= 90.0:
+                        picks.append({
+                            "symbol": w.get("symbol"),
+                            "sector": w.get("sector"),
+                            "ltp": entry,
+                            "direction": w.get("bias") or "LONG",
+                            "entry": entry,
+                            "sl": float(w.get("stop_loss") or 0.0),
+                            "t1": float(w.get("target_1") or 0.0),
+                            "t2": float(w.get("target_2") or 0.0),
+                            "rr": float(w.get("risk_reward") or settings.trading.DEFAULT_TARGET_RR),
+                            "confidence": int(w.get("confidence") or 65),
+                            "setup": w.get("gap_status") or "PLANNER",
+                        })
+                    if len(picks) >= 3:
+                        break
+            except Exception:
+                pass
+        return picks[:3]
+
+    def format_top3_whatsapp_message(self, picks: List[Dict[str, Any]], now_ist_label: Optional[str] = None) -> str:
+        """Format strictly the Top 3 NSE stocks cleanly for WhatsApp."""
+        daily = self._compute_real_daily_risk()
+        cap = float(daily.get("capital_inr") or 100_000.0)
+        risk_pct = float(daily.get("max_risk_per_trade_pct") or settings.trading.MAX_RISK_PER_TRADE_PCT)
+        risk_budget = float(daily.get("risk_budget_per_trade_inr") or round(cap * (risk_pct / 100.0), 2))
+        ts_lbl = now_ist_label or now_ist_str()
+
+        if not picks:
+            return "\n".join([
+                "📊 *DHANVIX — TOP 3 STOCKS (NSE)*",
+                f"• Status: No eligible Top 3 setups (>= ₹90) ready yet.",
+                f"• Checked At: {ts_lbl}",
+            ])
+
+        lines = [
+            "📊 *DHANVIX — TOP 3 STOCKS ONLY (NSE)*",
+            f"Capital: ₹{cap:,.0f} | Risk: {risk_pct:g}% (₹{risk_budget:,.0f}) | Min R:R 1:{settings.trading.MIN_PLANNER_RR:g}",
+            f"Updated: {ts_lbl}",
+            "",
+        ]
+        for idx, p in enumerate(picks[:3], 1):
+            sym = str(p.get("symbol") or "").upper()
+            direction = str(p.get("direction") or "WAIT").upper()
+            ltp = float(p.get("ltp") or p.get("entry") or 0.0)
+            pct = float(p.get("pct_change") or 0.0)
+            entry = float(p.get("entry") or ltp)
+            sl = float(p.get("sl") or 0.0)
+            t1 = float(p.get("t1") or 0.0)
+            t2 = float(p.get("t2") or t1)
+            rr = float(p.get("rr") or settings.trading.DEFAULT_TARGET_RR)
+            conf = int(p.get("confidence") or 65)
+            risk_sh = max(0.05, abs(entry - sl))
+            qty_1x = max(1, min(int(cap // max(1.0, entry)), int(risk_budget // risk_sh)))
+            cat_note = str(p.get("catalyst") or "").strip()
+            setup_lbl = str(p.get("setup") or "TRENDING").replace("_", " ").title()
+            vol_s = float(p.get("vol_surge") or 1.0)
+            lines.extend([
+                f"{idx}. *{sym}* [{direction}] · ₹{ltp:,.2f} ({pct:+.2f}%)",
+                f"• Entry: ₹{entry:,.2f} | SL: ₹{sl:,.2f}",
+                f"• Target 1: ₹{t1:,.2f} | Target 2: ₹{t2:,.2f}",
+                f"• R:R: 1:{rr:g} | 1X Qty: {qty_1x} sh | Conviction: {conf}%",
+                f"• Setup: {setup_lbl} · Vol {vol_s:.1f}x" + (f" · {cat_note[:90]}" if cat_note else ""),
+                "",
+            ])
+        lines.append("(Decision-support only — no auto-order)")
+        return "\n".join(lines).strip()
+
+    def send_top3_to_whatsapp(
+        self,
+        force: bool = False,
+        now_ist: Optional[datetime.datetime] = None,
+    ) -> Dict[str, Any]:
+        """Send strictly the Top 3 stocks to WhatsApp (no other notifications routed to WhatsApp)."""
+        dt = now_ist or datetime.datetime.now(IST)
+        if not force:
+            if not getattr(settings.alerts, "WHATSAPP_ENABLED", False):
+                return {"ok": True, "skipped": True, "delivered": False, "reason": "WHATSAPP_DISABLED"}
+            cal_st = self.market_calendar.evaluate_exchange("NSE", now=dt)
+            hhmm = cal_st.get("hhmm") or dt.strftime("%H:%M")
+            in_window = bool(cal_st.get("is_open")) or (cal_st.get("status") == "PRE_OPEN" and hhmm >= "09:05")
+            if not in_window:
+                return {"ok": True, "skipped": True, "delivered": False, "reason": "OUTSIDE_TRADING_WINDOW"}
+
+        top3 = self.get_top3_stocks()
+        if not top3:
+            return {"ok": False, "skipped": True, "delivered": False, "picks": [], "reason": "No Top 3 stocks available"}
+
+        today_str = dt.strftime("%Y-%m-%d")
+        sig = f"{today_str}:" + "|".join(f"{p.get('symbol')}:{p.get('direction')}" for p in top3)
+        now_ep = time.time()
+        if not force:
+            prev_sig = (self.storage.get_setting("last_whatsapp_top3_sig") or "").strip()
+            prev_ep = float(self.storage.get_setting("last_whatsapp_top3_sent_epoch") or 0.0)
+            cooldown = max(60, int(getattr(settings.alerts, "WHATSAPP_TOP3_COOLDOWN_SECONDS", 1800) or 1800))
+            if sig == prev_sig:
+                return {"ok": True, "skipped": True, "delivered": False, "picks": top3, "reason": "TOP3_UNCHANGED"}
+            if prev_ep > 0 and (now_ep - prev_ep) < cooldown:
+                return {"ok": True, "skipped": True, "delivered": False, "picks": top3, "reason": "TOP3_COOLDOWN_ACTIVE"}
+
+        msg = self.format_top3_whatsapp_message(top3, now_ist_label=dt.strftime("%Y-%m-%d %H:%M:%S IST"))
+        outcomes = self.alerts.broadcast(
+            msg,
+            symbol="TOP3_STOCKS",
+            channels=["WHATSAPP"],
+            title="DHANVIX Top 3 Stocks",
+            priority="high",
+            category="TOP3_STOCKS",
+            dedup_key="" if force else f"wa_top3_{sig}",
+            allow_duplicate=bool(force),
+        )
+        delivered = any(bool(o.get("delivered")) for o in outcomes)
+        note = "; ".join(str(o.get("note") or "") for o in outcomes if o.get("note"))
+        if delivered:
+            try:
+                self.storage.set_setting("last_whatsapp_top3_sig", sig)
+                self.storage.set_setting("last_whatsapp_top3_sent_epoch", str(now_ep))
+            except Exception:
+                pass
+        return {
+            "ok": delivered,
+            "delivered": delivered,
+            "picks": top3,
+            "message": msg,
+            "outcomes": outcomes,
+            "note": note,
+        }
+
     def monitor_active_picks_for_termination(self, now_ist: Optional[datetime.datetime] = None) -> List[str]:
         """Monitors today's tracked picks for SL breach, 09:15 gap invalidation, +1R/T1 hits, & 15:10 exit."""
         dt = now_ist or datetime.datetime.now(IST)

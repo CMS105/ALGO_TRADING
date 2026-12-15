@@ -572,3 +572,85 @@ def test_postgres_real_epoch_translation_and_worker_heartbeat_keeper(tmp_path, m
     stop_evt.set()
     th.join(timeout=3.0)
     st.conn.close()
+
+
+def test_whatsapp_top3_stocks_only_routing_and_api(tmp_path, monkeypatch):
+    import web_server
+    from engine.orchestrator import MultiAgentOrchestrator
+
+    st = AssistantStorage(str(tmp_path / "wa_top3.db"))
+    st.upsert_whatsapp_contact("919876543210", opted_in=True, opted_out=False, last_inbound_epoch=time.time())
+    sent_texts = []
+
+    def fake_post(url, json=None, data=None, headers=None, timeout=None):
+        if "graph.facebook.com" in url:
+            body_txt = (json or {}).get("text", {}).get("body", "")
+            sent_texts.append(body_txt)
+            return MagicMock(status_code=200, json=lambda: {"messages": [{"id": f"wamid.top3.{len(sent_texts)}"}]}, text="{}")
+        return MagicMock(status_code=200, json=lambda: {"ok": True, "result": {"message_id": 1}}, text="{}")
+
+    monkeypatch.setattr("adapters.alert_adapter.requests.post", fake_post)
+    monkeypatch.setattr(settings.alerts, "WHATSAPP_ENABLED", True)
+    monkeypatch.setattr(settings.alerts, "WHATSAPP_TOP3_ONLY", True)
+    monkeypatch.setattr(settings.alerts, "WHATSAPP_TOP3_COOLDOWN_SECONDS", 1800)
+    monkeypatch.setattr(settings.alerts, "WHATSAPP_ACCESS_TOKEN", "wa_tok_test")
+    monkeypatch.setattr(settings.alerts, "WHATSAPP_PHONE_NUMBER_ID", "123456789")
+    monkeypatch.setattr(settings.alerts, "WHATSAPP_RECIPIENTS", "919876543210")
+
+    cfg = AlertConfig(
+        NTFY_TOPIC="dhanvix-test",
+        TELEGRAM_BOT_TOKEN="tg_tok",
+        TELEGRAM_CHAT_ID="1001",
+        WHATSAPP_ENABLED=True,
+        WHATSAPP_TOP3_ONLY=True,
+        WHATSAPP_ACCESS_TOKEN="wa_tok_test",
+        WHATSAPP_PHONE_NUMBER_ID="123456789",
+        WHATSAPP_RECIPIENTS="919876543210",
+    )
+    disp = AlertDispatcher(cfg, st)
+    assert disp.channel_status()["whatsapp_top3_only"] is True
+
+    # 1. Non-Top-3 categories MUST NOT route to WhatsApp even with ALL or explicit WHATSAPP
+    for cat in ("GENERAL", "5M_AI_PULSE", "EMA_CROSSOVER", "PAPER_EVENT", "POSITION_MONITOR"):
+        out_all = disp.broadcast(f"Noisy {cat}", symbol="RELIANCE", category=cat, allow_duplicate=True)
+        assert all(x.get("channel") != "WHATSAPP" for x in out_all)
+        out_exp = disp.broadcast(f"Direct {cat}", symbol="RELIANCE", channels=["WHATSAPP"], category=cat, allow_duplicate=True)
+        assert len(out_exp) == 1 and out_exp[0]["blocked"] is True and out_exp[0]["block_reason"] == "WHATSAPP_TOP3_ONLY"
+    assert len(sent_texts) == 0
+
+    # 2. Orchestrator Top 3 WhatsApp dispatcher sends ONLY Top 3 non-penny stocks (>= ₹90)
+    orig_orch = web_server.ORCH
+    orch = MultiAgentOrchestrator(storage=st)
+    orch.running = False
+    orch.alerts = disp
+    orch.trending_picks = [
+        {"symbol": "PENNY1", "ltp": 35.0, "entry": 35.0, "sl": 33.0, "t1": 41.0, "t2": 43.0, "rr": 3.0, "direction": "LONG", "confidence": 92},
+        {"symbol": "VAIBHAVGBL", "ltp": 168.73, "entry": 168.73, "sl": 163.0, "t1": 185.92, "t2": 191.65, "rr": 3.0, "direction": "WAIT", "confidence": 88, "vol_surge": 10.9},
+        {"symbol": "APEX", "ltp": 375.60, "entry": 375.60, "sl": 360.0, "t1": 422.40, "t2": 438.00, "rr": 3.0, "direction": "WAIT", "confidence": 88, "vol_surge": 4.5},
+        {"symbol": "HLEGLAS", "ltp": 474.95, "entry": 474.95, "sl": 457.65, "t1": 526.85, "t2": 544.15, "rr": 3.0, "direction": "WAIT", "confidence": 88, "vol_surge": 4.2},
+        {"symbol": "EXTRA4", "ltp": 550.0, "entry": 550.0, "sl": 530.0, "t1": 610.0, "t2": 630.0, "rr": 3.0, "direction": "LONG", "confidence": 80},
+    ]
+    web_server.ORCH = orch
+    try:
+        live_dt = datetime.datetime(2026, 12, 15, 10, 15, tzinfo=IST)
+        res1 = orch.send_top3_to_whatsapp(force=False, now_ist=live_dt)
+        assert res1["delivered"] is True
+        assert len(res1["picks"]) == 3
+        assert [p["symbol"] for p in res1["picks"]] == ["VAIBHAVGBL", "APEX", "HLEGLAS"]
+        assert "PENNY1" not in sent_texts[-1] and "EXTRA4" not in sent_texts[-1]
+        assert "TOP 3 STOCKS ONLY" in sent_texts[-1] and "VAIBHAVGBL" in sent_texts[-1] and "APEX" in sent_texts[-1] and "HLEGLAS" in sent_texts[-1]
+        assert "1:3" in sent_texts[-1]
+
+        # Identical Top 3 within day is suppressed automatically
+        res2 = orch.send_top3_to_whatsapp(force=False, now_ist=live_dt)
+        assert res2["delivered"] is False and res2["reason"] == "TOP3_UNCHANGED"
+
+        # FastAPI manual button endpoint sends Top 3 immediately
+        client = TestClient(web_server.app)
+        api_res = client.post("/api/assistant/send-top3-whatsapp").json()
+        assert api_res["ok"] is True and api_res["delivered"] is True
+        assert [p["symbol"] for p in api_res["picks"]] == ["VAIBHAVGBL", "APEX", "HLEGLAS"]
+        assert len(sent_texts) == 2
+    finally:
+        web_server.ORCH = orig_orch
+        st.conn.close()

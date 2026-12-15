@@ -655,8 +655,12 @@ def send_alert(req: AlertTestRequest):
     if up in ("BOTH", "ALL"):
         ch = ["NTFY", "TELEGRAM"]
     elif up == "WHATSAPP":
-        outcomes = [{"ok": False, "delivered": False, "channel": "WHATSAPP", "note": "WhatsApp disabled — notifications use iPhone ntfy app + Telegram only."}]
-        return {"ok": True, "outcomes": outcomes, "alerts": ORCH.storage.get_alerts(limit=25), "state": ORCH.get_dashboard_state()}
+        if not settings.alerts.WHATSAPP_ENABLED:
+            outcomes = [{"ok": False, "delivered": False, "channel": "WHATSAPP", "note": "WhatsApp disabled (set WHATSAPP_ENABLED=true and Meta Cloud API credentials to send Top 3 Stocks)."}]
+            return {"ok": True, "outcomes": outcomes, "alerts": ORCH.storage.get_alerts(limit=25), "state": ORCH.get_dashboard_state()}
+        wa_res = ORCH.send_top3_to_whatsapp(force=True)
+        ORCH.broadcast_state()
+        return {"ok": bool(wa_res.get("delivered")), "outcomes": wa_res.get("outcomes") or [], "picks": wa_res.get("picks") or [], "alerts": ORCH.storage.get_alerts(limit=25), "state": ORCH.get_dashboard_state()}
     else:
         ch = [up]
     outcomes = ORCH.alerts.broadcast(
@@ -743,6 +747,27 @@ def assistant_send_best_pick_telegram():
         allow_duplicate=True,
     )
     return {"ok": True, "pick": best, "outcomes": outcomes}
+
+
+@app.post("/api/assistant/send-top3-whatsapp")
+def assistant_send_top3_whatsapp():
+    """Send strictly the Top 3 non-penny NSE stocks to configured WhatsApp Cloud API recipients."""
+    res = ORCH.send_top3_to_whatsapp(force=True)
+    ORCH.broadcast_state()
+    if not res.get("delivered"):
+        detail = res.get("note") or res.get("reason") or "WhatsApp Top 3 delivery blocked or unconfigured."
+        return JSONResponse(
+            status_code=200,
+            content={"ok": False, "error": detail, "picks": res.get("picks") or [], "outcomes": res.get("outcomes") or [], "message": res.get("message") or ""},
+        )
+    return {
+        "ok": True,
+        "delivered": True,
+        "picks": res.get("picks") or [],
+        "message": res.get("message") or "",
+        "outcomes": res.get("outcomes") or [],
+        "channels": ORCH.alerts.channel_status(),
+    }
 
 
 @app.post("/api/assistant/push-daily")

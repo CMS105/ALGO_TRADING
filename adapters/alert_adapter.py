@@ -25,6 +25,9 @@ from config import AlertConfig
 from core.storage import AssistantStorage
 
 
+WHATSAPP_TOP3_CATEGORIES = frozenset({"TOP3_STOCKS", "TOP3_PICKS", "TOP3_TEST"})
+
+
 def _ascii_header(value: str, limit: int = 120) -> str:
     """Sanitize HTTP header values to pure ASCII (prevents latin-1 UnicodeEncodeError on ₹)."""
     cleaned = " ".join((value or "DHANVIX BY CMS Alert").replace("₹", "Rs.").split())
@@ -705,6 +708,7 @@ class AlertDispatcher:
             "telegram_status": tg_state,
             "whatsapp_configured": wa_cfg,
             "whatsapp_enabled": wa_enabled,
+            "whatsapp_top3_only": bool(getattr(self.cfg, "WHATSAPP_TOP3_ONLY", True)),
             "whatsapp_status": wa_state,
             "whatsapp_paid_allowed": bool(getattr(self.cfg, "WHATSAPP_PAID_MESSAGES_ALLOWED", False)),
             "whatsapp_monthly_budget_inr": float(getattr(self.cfg, "WHATSAPP_MONTHLY_BUDGET_INR", 0.0) or 0.0),
@@ -722,11 +726,16 @@ class AlertDispatcher:
         dedup_key: str = "",
         allow_duplicate: bool = False,
     ) -> list[Dict[str, Any]]:
-        raw_targets = [c.upper() for c in (channels or (["NTFY", "TELEGRAM"] + (["WHATSAPP"] if getattr(self.cfg, "WHATSAPP_ENABLED", False) else [])))]
+        cat_up = str(category or "GENERAL").strip().upper()
+        wa_enabled = bool(getattr(self.cfg, "WHATSAPP_ENABLED", False))
+        wa_top3_only = bool(getattr(self.cfg, "WHATSAPP_TOP3_ONLY", True))
+        wa_cat_allowed = (not wa_top3_only) or (cat_up in WHATSAPP_TOP3_CATEGORIES)
+        raw_targets = [c.upper() for c in (channels or (["NTFY", "TELEGRAM"] + (["WHATSAPP"] if (wa_enabled and wa_cat_allowed) else [])))]
+        explicit_wa = "WHATSAPP" in raw_targets
         targets: List[str] = []
         for t in raw_targets:
             if t == "ALL":
-                targets.extend(["NTFY", "TELEGRAM", "WHATSAPP"] if getattr(self.cfg, "WHATSAPP_ENABLED", False) else ["NTFY", "TELEGRAM"])
+                targets.extend(["NTFY", "TELEGRAM", "WHATSAPP"] if (wa_enabled and wa_cat_allowed) else ["NTFY", "TELEGRAM"])
             else:
                 targets.append(t)
         seen: List[str] = []
@@ -750,12 +759,24 @@ class AlertDispatcher:
                 )
             )
         if "WHATSAPP" in seen:
-            outcomes.append(
-                self.whatsapp.send_message(
-                    text, symbol=symbol, priority=priority,
-                    category=category, dedup_key=dedup_key, allow_duplicate=allow_duplicate,
+            if not wa_cat_allowed:
+                if explicit_wa:
+                    outcomes.append({
+                        "ok": True,
+                        "delivered": False,
+                        "blocked": True,
+                        "block_reason": "WHATSAPP_TOP3_ONLY",
+                        "channel": "WHATSAPP",
+                        "delivery_status": "BLOCKED",
+                        "note": "Blocked non-Top-3 alert on WhatsApp (WHATSAPP_TOP3_ONLY=true).",
+                    })
+            else:
+                outcomes.append(
+                    self.whatsapp.send_message(
+                        text, symbol=symbol, priority=priority,
+                        category=category, dedup_key=dedup_key, allow_duplicate=allow_duplicate,
+                    )
                 )
-            )
         return outcomes
 
     def start_telegram_bot(

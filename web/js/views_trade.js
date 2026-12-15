@@ -158,6 +158,7 @@ export function mountHome(mountEl, store, router) {
         </div>
         <div class="dx-head-meta">
           <button type="button" class="dx-btn-gold dx-btn-sm" id="home-send-tg-pick">Send 09:15 Best Pick to Telegram</button>
+          <button type="button" class="dx-btn-outline dx-btn-sm" id="home-send-wa-top3">Send Top 3 to WhatsApp</button>
           <span class="dx-muted-sm">${esc(fresh.shortText)}</span>
           <button type="button" class="dx-btn-outline dx-btn-sm" id="home-refresh-btn">↻ Refresh</button>
         </div>
@@ -296,6 +297,26 @@ export function mountHome(mountEl, store, router) {
         </section>
       </div>
     `;
+
+    mountEl.querySelector("#home-send-wa-top3")?.addEventListener("click", async (event) => {
+      const btn = event.currentTarget;
+      btn.disabled = true;
+      btn.textContent = "Sending...";
+      try {
+        const res = await store._apiJson("/api/assistant/send-top3-whatsapp", { method: "POST" });
+        const syms = (res?.picks || []).map((x) => x.symbol).filter(Boolean).join(", ");
+        if (res?.ok && res?.delivered) {
+          showToast(`Sent Top 3 Stocks to WhatsApp: ${syms || "TOP3"}`, "pos");
+        } else {
+          showToast(`WhatsApp Top 3: ${res?.error || "Configure Meta WhatsApp credentials first"}`, "neg");
+        }
+      } catch (err) {
+        showToast(`WhatsApp error: ${err.message}`, "neg");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Send Top 3 to WhatsApp";
+      }
+    });
 
     mountEl.querySelector("#home-send-tg-pick")?.addEventListener("click", async (event) => {
       const btn = event.currentTarget;
