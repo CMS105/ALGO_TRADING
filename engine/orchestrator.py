@@ -785,7 +785,7 @@ class MultiAgentOrchestrator:
                 continue
             risk_dist = round(max(1.0, ltp * 0.012), 2)
             sl = round(ltp + risk_dist if action == "SELL" else max(1.0, ltp - risk_dist), 2)
-            t1 = round(max(1.0, ltp - 2.2 * risk_dist) if action == "SELL" else ltp + 2.2 * risk_dist, 2)
+            t1 = round(max(1.0, ltp - 3.0 * risk_dist) if action == "SELL" else ltp + 3.0 * risk_dist, 2)
 
             why_parts = []
             if has_cross:
@@ -798,7 +798,7 @@ class MultiAgentOrchestrator:
             dir_label = "SHORT" if action == "SELL" else "LONG"
             trend_label = "DOWNTREND / BEARISH" if action == "SELL" else "UPTREND / BULLISH"
             reply_cmd = f"I shorted {sym}" if action == "SELL" else f"I bought {sym}"
-            t2 = round(max(1.0, ltp - 3.2 * risk_dist) if action == "SELL" else ltp + 3.2 * risk_dist, 2)
+            t2 = round(max(1.0, ltp - 4.0 * risk_dist) if action == "SELL" else ltp + 4.0 * risk_dist, 2)
             lines = [
                 f"📈 DHANVIX — MA/PHASE ALERT: {action} {sym}",
                 f"• Direction: {dir_label} ({action})",
@@ -809,7 +809,7 @@ class MultiAgentOrchestrator:
                 f"• Stop Loss: ₹{sl:.2f}",
                 f"• Target 1: ₹{t1:.2f}",
                 f"• Target 2: ₹{t2:.2f}",
-                f"• Risk/Reward: 1:2.2",
+                f"• Risk/Reward: 1:3.0",
                 f"• Exit Guard: SL breach or 15:10 IST",
             ]
             if why_parts:
@@ -1050,13 +1050,14 @@ class MultiAgentOrchestrator:
                 sl = float(dec["sl"])
                 t1 = float(dec.get("t1") or entry)
                 t2 = float(dec.get("t2") or t1)
-                rr = float(dec.get("rr") or 2.0)
+                rr = float(dec.get("rr") or 3.0)
             else:
                 r_dist = max(0.3, 0.85 * atr)
                 sl = round(max(0.5, entry - r_dist) if direction == "LONG" else entry + r_dist, 2)
-                t1 = round(entry + 2.15 * r_dist if direction == "LONG" else max(0.5, entry - 2.15 * r_dist), 2)
-                t2 = round(entry + 3.2 * r_dist if direction == "LONG" else max(0.5, entry - 3.2 * r_dist), 2)
-                rr = round(abs(t1 - entry) / max(0.05, abs(entry - sl)), 2)
+                actual_r = max(0.05, round(abs(entry - sl), 2))
+                t1 = round(entry + 3.0 * actual_r if direction == "LONG" else max(0.5, entry - 3.0 * actual_r), 2)
+                t2 = round(entry + 4.0 * actual_r if direction == "LONG" else max(0.5, entry - 4.0 * actual_r), 2)
+                rr = round(abs(t1 - entry) / actual_r, 2)
 
             conf = int((cached or {}).get("confidence") or min(88, max(50, int(45 + float(s.get("priority_score") or 20) * 0.45))))
             aiml = (cached or {}).get("aiml") or {}
@@ -1804,7 +1805,7 @@ class MultiAgentOrchestrator:
             if risk <= 0 or reward <= 0:
                 continue
             rr = round(reward / risk, 2)
-            if rr < float(settings.trading.MIN_PLANNER_RR):
+            if rr + 1e-6 < float(settings.trading.MIN_PLANNER_RR):
                 continue
             out[sym] = {
                 "direction": direction, "entry": entry, "sl": sl, "t1": t1, "t2": t2,
@@ -2107,9 +2108,9 @@ class MultiAgentOrchestrator:
             r_dist = max(0.5, 0.9 * atr)
             sl = round(max(0.5, buy_price - r_dist) if side == "BUY" else buy_price + r_dist, 2)
 
-        risk_dist = max(0.5, abs(buy_price - sl))
-        t1 = round(buy_price + 2.1 * risk_dist if side == "BUY" else max(0.5, buy_price - 2.1 * risk_dist), 2)
-        t2 = round(buy_price + 3.1 * risk_dist if side == "BUY" else max(0.5, buy_price - 3.1 * risk_dist), 2)
+        risk_dist = max(0.5, round(abs(buy_price - sl), 2))
+        t1 = round(buy_price + 3.0 * risk_dist if side == "BUY" else max(0.5, buy_price - 3.0 * risk_dist), 2)
+        t2 = round(buy_price + 4.0 * risk_dist if side == "BUY" else max(0.5, buy_price - 4.0 * risk_dist), 2)
 
         prof = self.get_user_capital_profile()
         default_qty = max(1, int(prof["buying_power_inr"] // max(1.0, buy_price)))
@@ -2933,7 +2934,7 @@ class MultiAgentOrchestrator:
                 "action": {"id": "sync_news", "label": "SYNC NEWS NOW"},
             },
             "planner_agent": {
-                "role": "08:30 & 15:30 IST Top-5 Setup Ranker (R:R >= 1:2) & 09:15 Opening Gap Verifier",
+                "role": f"08:30 & 15:30 IST Top-5 Setup Ranker (R:R >= 1:{settings.trading.MIN_PLANNER_RR:g}) & 09:15 Opening Gap Verifier",
                 "data_sources": "yfinance Daily/5m + News Catalysts + Risk Sizing",
                 "currently_doing": f"Monitoring {len(wl_items)} Top-5 planned setups ({valid_wl} verified VALID post-09:15) from session {wl.get('session') or 'AUTO'}.",
                 "inputs": {"Universe": f"{len(scanner)} NSE Cash EQ", "Min R:R": f"1:{settings.trading.MIN_PLANNER_RR}", "Session": wl.get("session") or "SCHEDULED"},

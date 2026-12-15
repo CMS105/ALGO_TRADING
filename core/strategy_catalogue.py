@@ -55,7 +55,7 @@ class StrategyCatalogueEntry:
     requires_index_benchmark: bool = False
     requires_market_profile: bool = False
     requires_order_book_l2: bool = False
-    min_rr: float = 2.0
+    min_rr: float = 3.0
     notes: str = ""
     entry_rules_summary: str = ""
     invalidation_summary: str = ""

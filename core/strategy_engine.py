@@ -426,11 +426,11 @@ def evaluate_raw_strategy_at_bar(
         }
 
     if direction == StrategyDirection.LONG.value:
-        t1 = round(cls + 2.0 * risk_dist, 2)
-        t2 = round(cls + 3.0 * risk_dist, 2)
+        t1 = round(cls + 3.0 * risk_dist, 2)
+        t2 = round(cls + 4.0 * risk_dist, 2)
     else:
-        t1 = round(max(0.05, cls - 2.0 * risk_dist), 2)
-        t2 = round(max(0.05, cls - 3.0 * risk_dist), 2)
+        t1 = round(max(0.05, cls - 3.0 * risk_dist), 2)
+        t2 = round(max(0.05, cls - 4.0 * risk_dist), 2)
 
     return {
         "direction": direction,
@@ -484,7 +484,7 @@ def evaluate_strategy_setup(
     data-quality, timeframe, liquidity/circuit, session-bucket, daily risk, and Indian cash constraints.
     """
     cat_meta = CATALOGUE_BY_ID.get(strategy_name)
-    eff_min_rr = float(min_rr if min_rr is not None else (cat_meta.min_rr if cat_meta else 2.0))
+    eff_min_rr = float(min_rr if min_rr is not None else (cat_meta.min_rr if cat_meta else settings.trading.MIN_PLANNER_RR))
     ref_dt = now_dt or datetime.datetime.now(IST)
     strategy_ts = ref_dt.isoformat(timespec="seconds")
     ex = str(exchange or "NSE").upper().strip()
@@ -741,7 +741,7 @@ def evaluate_strategy_setup(
             sl_dist = max(entry * (min_stop_pct / 100.0), 1.35 * eff_atr_sl)
             sl = round(entry - sl_dist, 2) if direction == StrategyDirection.LONG.value else round(entry + sl_dist, 2)
             if targets:
-                orig_rr = max(2.0, abs(targets[0] - entry) / max(1e-6, cur_sl_dist))
+                orig_rr = max(float(getattr(settings.trading, "DEFAULT_TARGET_RR", 3.0)), abs(targets[0] - entry) / max(1e-6, cur_sl_dist))
                 targets[0] = round(entry + sl_dist * orig_rr, 2) if direction == StrategyDirection.LONG.value else round(entry - sl_dist * orig_rr, 2)
                 if len(targets) > 1:
                     orig_rr2 = max(orig_rr + 1.0, abs(targets[1] - entry) / max(1e-6, cur_sl_dist))
@@ -754,7 +754,7 @@ def evaluate_strategy_setup(
             risk_vetoes.append(f"STOP_DISTANCE_OUT_OF_RANGE: {stop_pct:.2f}% outside [{min_stop_pct:.2f}%, 6.00%].")
 
     rr = round(abs(targets[0] - entry) / max(1e-6, risk_per_share), 2) if (targets and risk_per_share > 0) else 0.0
-    if rr < eff_min_rr:
+    if rr + 1e-6 < eff_min_rr:
         risk_vetoes.append(f"RR_BELOW_MINIMUM: 1:{rr:.2f} < 1:{eff_min_rr:.2f}")
 
     # Check conflicting directional signal among enabled core strategies

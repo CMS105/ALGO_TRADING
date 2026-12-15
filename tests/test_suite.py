@@ -188,7 +188,7 @@ def test_agent2_planner_ranks_max_5_and_enforces_rr(tmp_storage):
     wl = res.data["items"]
     assert 1 <= len(wl) <= 5
     for item in wl:
-        assert item["risk_reward"] >= 2.0
+        assert item["risk_reward"] >= 3.0
         assert item["position_size_shares"] >= 1
         assert "invalidation" in item
 
@@ -518,7 +518,7 @@ def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):
     orch.scanner_stocks = sample_stocks
     trending = orch._build_trending_picks_snapshot(max_picks=6)
     assert len(trending) == 4  # excludes SUZLON (₹35.6)
-    assert all(p["ltp"] >= 90.0 and p["entry"] > 0 and p["sl"] > 0 and p["t1"] > 0 and p["rr"] >= 2.0 for p in trending)
+    assert all(p["ltp"] >= 90.0 and p["entry"] > 0 and p["sl"] > 0 and p["t1"] > 0 and p["rr"] >= 3.0 for p in trending)
 
     # Arbitrary NSE ticker parsing & open-ended multi-intent answering
     p_ext = parse_natural_query("should I buy IRCTC with 25k?")
@@ -799,8 +799,8 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
             "confidence": 81,
             "decision": {
                 "signal_active": True, "risk_approved": True, "trade_decision": "SHORT",
-                "direction": "SHORT", "entry": 112.5, "sl": 114.5, "t1": 108.5,
-                "t2": 106.5, "rr": 2.0, "agreeing_factors": 5,
+                "direction": "SHORT", "entry": 112.5, "sl": 114.5, "t1": 106.5,
+                "t2": 104.5, "rr": 3.0, "agreeing_factors": 5,
             },
         },
         "PNB": {
@@ -828,8 +828,8 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
     assert len(unified) == 1
     assert unified[0]["symbol"] == "BHEL"
     assert unified[0]["direction"] == "SELL"  # overrides the daily scanner's bullish bias
-    assert (unified[0]["entry"], unified[0]["sl"], unified[0]["t1"], unified[0]["t2"]) == (112.5, 114.5, 108.5, 106.5)
-    assert unified[0]["rr"] == 2.0
+    assert (unified[0]["entry"], unified[0]["sl"], unified[0]["t1"], unified[0]["t2"]) == (112.5, 114.5, 106.5, 104.5)
+    assert unified[0]["rr"] == 3.0
 
     # 5. Telegram 'I bought <STOCK>' tracking + continuous all-agent SELL ASAP alert
     urgent_calls = []
@@ -909,10 +909,25 @@ def test_risk_evaluate_aligns_user_capital_and_configured_risk_pct(tmp_storage, 
         assert daily_80k["risk_budget_per_trade_inr"] == 800.0
 
         p80 = picks_80k[0]
+        assert p80["rr"] == 3.0
         # Mirror frontend computeSafeSetupQty(state, entry, sl)
         risk_per_sh = max(0.05, abs(float(p80["entry"]) - float(p80["sl"])))
         ui_qty_80k = max(1, min(math.floor(80_000.0 / max(1.0, p80["entry"])), math.floor(800.0 / risk_per_sh)))
         assert p80["qty_shares"] == ui_qty_80k
+
+        # Default target calculation on /api/risk/evaluate enforces 1:3 R:R (t1 = entry + 3*dist, t2 = entry + 4*dist)
+        default_t = client.post("/api/risk/evaluate", json={
+            "symbol": "TEST800",
+            "side": "LONG",
+            "entry_price": 146.56,
+            "stop_loss": 126.62,
+            "atr": 23.46,
+            "qty": 40,
+        }).json()
+        assert default_t["ok"] is True
+        assert default_t["evaluation"]["rr"] == 3.0
+        assert default_t["t1"] == 206.38
+        assert default_t["t2"] == 226.32
 
         ok_80k = client.post("/api/risk/evaluate", json={
             "symbol": "TEST800",

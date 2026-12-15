@@ -172,16 +172,16 @@ class ConfluenceAgent(BaseAgent):
             entry = round(ltp, 2)
             sl = round(min(entry - 0.9 * atr, t5["supertrend"] if t5["supertrend_dir"] == 1 else entry - 1.0 * atr), 2)
             sl = min(round(entry - 0.5 * atr, 2), max(0.5, sl))
-            risk_sh = max(0.2, entry - sl)
-            t1 = round(entry + max(1.8 * atr, 2.05 * risk_sh), 2)
-            t2 = round(entry + max(3.0 * atr, 3.2 * risk_sh), 2)
+            risk_sh = max(0.2, round(entry - sl, 2))
+            t1 = round(entry + 3.0 * risk_sh, 2)
+            t2 = round(entry + 4.0 * risk_sh, 2)
         else:
             entry = round(ltp, 2)
             sl = round(max(entry + 0.9 * atr, t5["supertrend"] if t5["supertrend_dir"] == -1 else entry + 1.0 * atr), 2)
             sl = max(round(entry + 0.5 * atr, 2), sl)
-            risk_sh = max(0.2, sl - entry)
-            t1 = round(max(0.5, entry - max(1.8 * atr, 2.05 * risk_sh)), 2)
-            t2 = round(max(0.5, entry - max(3.0 * atr, 3.2 * risk_sh)), 2)
+            risk_sh = max(0.2, round(sl - entry, 2))
+            t1 = round(max(0.5, entry - 3.0 * risk_sh), 2)
+            t2 = round(max(0.5, entry - 4.0 * risk_sh), 2)
 
         rr = round(abs(t1 - entry) / max(0.05, risk_sh), 2)
 

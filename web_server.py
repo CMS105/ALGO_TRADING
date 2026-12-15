@@ -604,11 +604,11 @@ def evaluate_risk_setup(req: RiskEvaluateRequest):
         sl = round(entry - atr if side_norm == "LONG" else entry + atr, 2)
     if t1 <= 0:
         dist = max(0.5, abs(entry - sl))
-        t1 = round(entry + 2.0 * dist if side_norm == "LONG" else max(0.5, entry - 2.0 * dist), 2)
+        t1 = round(entry + 3.0 * dist if side_norm == "LONG" else max(0.5, entry - 3.0 * dist), 2)
     t2 = float(req.target_2 or 0.0)
     if t2 <= 0:
         dist = max(0.5, abs(entry - sl))
-        t2 = round(entry + 3.0 * dist if side_norm == "LONG" else max(0.5, entry - 3.0 * dist), 2)
+        t2 = round(entry + 4.0 * dist if side_norm == "LONG" else max(0.5, entry - 4.0 * dist), 2)
 
     daily = ORCH._compute_real_daily_risk()
     req_qty = req.requested_qty if req.requested_qty is not None else req.qty
