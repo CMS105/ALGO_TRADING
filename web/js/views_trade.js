@@ -8,7 +8,7 @@ import {
   esc, fmtINR, fmtCompactINR, fmtPct, infoTip, buildPlainEnglishWhy, humanizeTag, cleanEngineSummary,
   getExchangeBadge, getMarketFreshnessSummary,
 } from "/js/branding.js";
-import { openSetupDetailSheet, showToast, safeRenderWidget } from "/js/ui.js";
+import { openSetupDetailSheet, showToast, safeRenderWidget, getRiskSizingProfile, computeSafeSetupQty } from "/js/ui.js";
 
 function skelCards(n = 3) {
   return Array.from({ length: n }, () => `
@@ -109,8 +109,7 @@ export function mountHome(mountEl, store, router) {
     const st = store.state;
     const loading = store.loading && !st;
     const rb = st?.risk_banner || {};
-    const dr = st?.daily_risk || {};
-    const cap = Number(dr.capital_inr || 100000);
+    const { cap, maxRiskPct } = getRiskSizingProfile(st);
     const lev = store.getActiveLeverage();
     const isPro = store.prefs.mode === "pro";
     const ms = st?.market_status || {};
@@ -182,7 +181,7 @@ export function mountHome(mountEl, store, router) {
         <div class="dx-ss-item">
           <span class="dx-k">Daily P&amp;L vs Cap</span>
           <strong class="dx-v ${(rb.daily_realized_pnl_inr ?? 0) >= 0 ? "pos" : "neg"}">${fmtCompactINR(rb.daily_realized_pnl_inr ?? 0)} <span class="dx-muted-sm">/ ${fmtCompactINR(rb.daily_loss_cap_inr ?? -2500)}</span></strong>
-          <span class="dx-ss-meta">1% max risk per trade</span>
+          <span class="dx-ss-meta">${maxRiskPct}% max risk per trade</span>
         </div>
         <div class="dx-ss-item">
           <span class="dx-k">${esc(guardInfo.kLabel)}</span>
@@ -200,8 +199,7 @@ export function mountHome(mountEl, store, router) {
           const sl = Number(p.sl || 0);
           const t1 = Number(p.t1 || 0);
           const conf = Math.max(0, Math.min(100, Math.round(Number(p.confidence || 65))));
-          const riskPerSh = Math.max(0.05, Math.abs(entry - sl));
-          const safeQty = Math.max(1, Math.min(Math.floor((cap * lev) / Math.max(1, entry)), Math.floor((cap * 0.01) / riskPerSh)));
+          const safeQty = computeSafeSetupQty(st, entry, sl);
           const why = buildPlainEnglishWhy(p);
           return `
             <article class="dx-card dx-setup-card" data-pick-idx="${i}" tabindex="0" role="button" aria-label="Inspect ${esc(p.symbol)} setup details">
@@ -223,7 +221,7 @@ export function mountHome(mountEl, store, router) {
               <div class="dx-conviction">
                 <div class="dx-conv-top">
                   <span><strong>${conf}% Conviction</strong> ${infoTip("R:R")}</span>
-                  <span>R:R <strong>1:${p.rr || 2}</strong> · ${lev}X <strong class="gold">${safeQty} sh</strong></span>
+                  <span>R:R <strong>1:${p.rr || 2}</strong> · 1X <strong class="gold">${safeQty} sh</strong></span>
                 </div>
                 <div class="dx-conv-track" role="progressbar" aria-valuenow="${conf}" aria-valuemin="0" aria-valuemax="100" aria-label="AI conviction ${conf} percent">
                   <span class="dx-conv-fill" style="width:${conf}%"></span>
@@ -392,6 +390,7 @@ export function mountSignals(mountEl, store, router) {
     const d = a.decision || {};
     const ind = a.indicators || {};
     const sym = a.symbol || st?.active_symbol || "RELIANCE";
+    const { maxRiskPct } = getRiskSizingProfile(st);
     const isPro = store.prefs.mode === "pro";
     const tradeDec = d.trade_decision || (d.signal_active ? d.direction : "NO_TRADE");
     const isShort = tradeDec === "SHORT";
@@ -426,7 +425,7 @@ export function mountSignals(mountEl, store, router) {
             <div class="dx-stat"><span class="dx-k">Entry Point</span><strong class="dx-v">${d.signal_active && d.entry ? fmtINR(d.entry) : "—"}</strong></div>
             <div class="dx-stat"><span class="dx-k">Stop Loss</span><strong class="dx-v neg">${d.signal_active && d.sl ? fmtINR(d.sl) : "—"}</strong></div>
             <div class="dx-stat"><span class="dx-k">Target 1 / 2</span><strong class="dx-v pos">${d.signal_active && d.t1 ? `${fmtINR(d.t1)} / ${fmtINR(d.t2 || d.t1)}` : "—"}</strong></div>
-            <div class="dx-stat"><span class="dx-k">Safe Qty (1% Risk)</span><strong class="dx-v gold">${d.signal_active && d.qty_shares ? `${d.qty_shares} sh` : "—"}</strong></div>
+            <div class="dx-stat"><span class="dx-k">Safe Qty (${maxRiskPct}% Risk)</span><strong class="dx-v gold">${d.signal_active && d.qty_shares ? `${d.qty_shares} sh` : "—"}</strong></div>
             <div class="dx-stat"><span class="dx-k">R:R Ratio ${infoTip("R:R")}</span><strong class="dx-v">${d.signal_active && d.rr ? `1:${d.rr}` : "—"}</strong></div>
             <div class="dx-stat"><span class="dx-k">Confidence / Prob</span><strong class="dx-v">${esc(confLbl)}</strong></div>
           </div>
@@ -474,7 +473,7 @@ export function mountSignals(mountEl, store, router) {
         </section>` : `
         <section class="dx-card">
           <div class="dx-card-head"><h2>Beginner Clarity Summary</h2></div>
-          <p class="dx-ob-copy">Beginner mode displays essential Entry, Stop-Loss, Targets, and safe 1% share quantity without noisy technical tables. Switch to <strong>Pro Mode</strong> in the drawer footer anytime to inspect the full 6-factor matrix.</p>
+          <p class="dx-ob-copy">Beginner mode displays essential Entry, Stop-Loss, Targets, and safe ${maxRiskPct}% share quantity without noisy technical tables. Switch to <strong>Pro Mode</strong> in the drawer footer anytime to inspect the full 6-factor matrix.</p>
           <div class="dx-stat-grid">
             <div class="dx-stat"><span class="dx-k">Market Phase</span><strong class="dx-v">${esc(a.market_phase?.current_phase || "Monitoring")}</strong></div>
             <div class="dx-stat"><span class="dx-k">Phase Timing (IST)</span><strong class="dx-v gold">${esc(a.market_phase?.expected_time_ist || "Live")}</strong></div>

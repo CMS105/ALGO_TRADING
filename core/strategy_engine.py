@@ -55,6 +55,9 @@ class MarketRegime(str, Enum):
     TRENDING_DOWN = "TRENDING_DOWN"
     RANGING = "RANGING"
     HIGH_VOLATILITY = "HIGH_VOLATILITY"
+    LOW_VOLATILITY = "LOW_VOLATILITY"
+    BREAKOUT = "BREAKOUT"
+    REVERSAL = "REVERSAL"
     LOW_LIQUIDITY = "LOW_LIQUIDITY"
     UNVERIFIED = "UNVERIFIED"
 
@@ -105,6 +108,88 @@ class StrategySetup:
         return asdict(self)
 
 
+def classify_detailed_market_regime(
+    df: pd.DataFrame,
+    bar_idx: int,
+    ema9: pd.Series,
+    ema21: pd.Series,
+    atr: pd.Series,
+    rel_vol: float,
+    rsi: Optional[pd.Series] = None,
+) -> Tuple[str, str, Dict[str, Any]]:
+    """
+    Determine both canonical primary regime (backward-compatible) and granular 7-state
+    detailed regime (TRENDING_UP, TRENDING_DOWN, RANGING, HIGH_VOLATILITY, LOW_VOLATILITY,
+    BREAKOUT, REVERSAL) using strictly causal bars <= bar_idx.
+    """
+    if bar_idx < 1 or df.empty:
+        return MarketRegime.UNVERIFIED.value, MarketRegime.UNVERIFIED.value, {"atr_pct": 0.0, "slope_pct": 0.0}
+
+    close = float(df["Close"].iloc[bar_idx])
+    opn = float(df["Open"].iloc[bar_idx])
+    hi = float(df["High"].iloc[bar_idx])
+    lo = float(df["Low"].iloc[bar_idx])
+    vol = float(df["Volume"].iloc[bar_idx])
+    atr_val = float(atr.iloc[bar_idx])
+    atr_pct = (atr_val / close * 100.0) if close > 0 else 0.0
+    e9 = float(ema9.iloc[bar_idx])
+    e21 = float(ema21.iloc[bar_idx])
+    slope = ((e21 - float(ema21.iloc[max(0, bar_idx - 5)])) / max(1e-6, close)) * 100.0
+    rsi_val = float(rsi.iloc[bar_idx]) if (rsi is not None and len(rsi) > bar_idx and np.isfinite(rsi.iloc[bar_idx])) else 50.0
+    rng = max(1e-6, hi - lo)
+    body_ratio = abs(close - opn) / rng
+
+    # Primary (backward-compatible 5-state + LOW_LIQUIDITY)
+    if vol <= 0:
+        primary = MarketRegime.LOW_LIQUIDITY.value
+    elif atr_pct > 5.0:
+        primary = MarketRegime.HIGH_VOLATILITY.value
+    elif e9 > e21 and close > e21 and slope >= 0.05:
+        primary = MarketRegime.TRENDING_UP.value
+    elif e9 < e21 and close < e21 and slope <= -0.05:
+        primary = MarketRegime.TRENDING_DOWN.value
+    else:
+        primary = MarketRegime.RANGING.value
+
+    # Detailed 7-state classification
+    detailed = primary
+    if vol <= 0:
+        detailed = MarketRegime.LOW_LIQUIDITY.value
+    elif atr_pct >= 2.2 or (atr_val > 0 and (hi - lo) >= 2.5 * atr_val):
+        detailed = MarketRegime.HIGH_VOLATILITY.value
+    else:
+        # Check causal range breakout across prior 10 bars
+        lookback_start = max(0, bar_idx - 12)
+        if bar_idx - lookback_start >= 6:
+            prev_hi = float(df["High"].iloc[lookback_start:bar_idx].max())
+            prev_lo = float(df["Low"].iloc[lookback_start:bar_idx].min())
+            broke_up = close > prev_hi and close > opn and body_ratio >= 0.45 and float(rel_vol or 0.0) >= 1.35
+            broke_dn = close < prev_lo and close < opn and body_ratio >= 0.45 and float(rel_vol or 0.0) >= 1.35
+            if broke_up or broke_dn:
+                detailed = MarketRegime.BREAKOUT.value
+
+        # Check causal trend/mean reversal if not already classified as BREAKOUT
+        if detailed == primary and bar_idx >= 6:
+            e9_prev = float(ema9.iloc[max(0, bar_idx - 3)])
+            e21_prev = float(ema21.iloc[max(0, bar_idx - 3)])
+            bull_cross = (e9_prev <= e21_prev and e9 > e21 and close > e9) or (slope < -0.03 and rsi_val <= 36.0 and close > opn and body_ratio >= 0.5)
+            bear_cross = (e9_prev >= e21_prev and e9 < e21 and close < e9) or (slope > 0.03 and rsi_val >= 64.0 and close < opn and body_ratio >= 0.5)
+            if bull_cross or bear_cross:
+                detailed = MarketRegime.REVERSAL.value
+
+        if detailed == MarketRegime.RANGING.value and atr_pct <= 0.35:
+            detailed = MarketRegime.LOW_VOLATILITY.value
+
+    diag = {
+        "atr_pct": round(atr_pct, 3),
+        "slope_pct": round(slope, 3),
+        "rel_volume": round(float(rel_vol or 0.0), 2),
+        "rsi14": round(rsi_val, 1),
+        "body_ratio": round(body_ratio, 2),
+    }
+    return primary, detailed, diag
+
+
 def classify_market_regime(
     df: pd.DataFrame,
     bar_idx: int,
@@ -112,25 +197,14 @@ def classify_market_regime(
     ema21: pd.Series,
     atr: pd.Series,
     rel_vol: float,
+    *,
+    detailed: bool = False,
+    rsi: Optional[pd.Series] = None,
 ) -> str:
-    if bar_idx < 1 or df.empty:
-        return MarketRegime.UNVERIFIED.value
-    close = float(df["Close"].iloc[bar_idx])
-    vol = float(df["Volume"].iloc[bar_idx])
-    atr_val = float(atr.iloc[bar_idx])
-    atr_pct = (atr_val / close * 100.0) if close > 0 else 0.0
-    if vol <= 0:
-        return MarketRegime.LOW_LIQUIDITY.value
-    if atr_pct > 5.0:
-        return MarketRegime.HIGH_VOLATILITY.value
-    e9 = float(ema9.iloc[bar_idx])
-    e21 = float(ema21.iloc[bar_idx])
-    slope = ((e21 - float(ema21.iloc[max(0, bar_idx - 5)])) / max(1e-6, close)) * 100.0
-    if e9 > e21 and close > e21 and slope >= 0.05:
-        return MarketRegime.TRENDING_UP.value
-    if e9 < e21 and close < e21 and slope <= -0.05:
-        return MarketRegime.TRENDING_DOWN.value
-    return MarketRegime.RANGING.value
+    primary, det, _ = classify_detailed_market_regime(
+        df=df, bar_idx=bar_idx, ema9=ema9, ema21=ema21, atr=atr, rel_vol=rel_vol, rsi=rsi,
+    )
+    return det if detailed else primary
 
 
 def _no_trade_setup(
@@ -658,13 +732,20 @@ def evaluate_strategy_setup(
         risk_vetoes.append(f"INVALID_STOP_LOSS: SHORT stop-loss ₹{sl:.2f} must be above entry ₹{entry:.2f}.")
 
     min_stop_pct = float(getattr(settings.trading, "MIN_STOP_PCT", 0.5))
-    if manual_sl_override is None and entry > 0 and sl > 0 and (abs(entry - sl) / entry * 100.0) < min_stop_pct:
+    if manual_sl_override is None and entry > 0 and sl > 0:
         eff_atr_sl = float(atr.iloc[idx_eval]) if (atr is not None and len(atr) > idx_eval and not pd.isna(atr.iloc[idx_eval])) else 0.0
-        sl_dist = max(entry * (min_stop_pct / 100.0), 1.5 * eff_atr_sl)
-        sl = round(entry - sl_dist, 2) if direction == StrategyDirection.LONG.value else round(entry + sl_dist, 2)
-        if targets:
-            orig_rr = max(2.0, abs(targets[0] - entry) / max(1e-6, abs(entry - float(cand["stop_loss"]))))
-            targets[0] = round(entry + sl_dist * orig_rr, 2) if direction == StrategyDirection.LONG.value else round(entry - sl_dist * orig_rr, 2)
+        auto_floor_pct = max(min_stop_pct, 0.70)
+        cur_sl_dist = abs(entry - sl)
+        min_auto_dist = max(entry * (auto_floor_pct / 100.0), 1.15 * eff_atr_sl)
+        if cur_sl_dist < min_auto_dist:
+            sl_dist = max(entry * (min_stop_pct / 100.0), 1.35 * eff_atr_sl)
+            sl = round(entry - sl_dist, 2) if direction == StrategyDirection.LONG.value else round(entry + sl_dist, 2)
+            if targets:
+                orig_rr = max(2.0, abs(targets[0] - entry) / max(1e-6, cur_sl_dist))
+                targets[0] = round(entry + sl_dist * orig_rr, 2) if direction == StrategyDirection.LONG.value else round(entry - sl_dist * orig_rr, 2)
+                if len(targets) > 1:
+                    orig_rr2 = max(orig_rr + 1.0, abs(targets[1] - entry) / max(1e-6, cur_sl_dist))
+                    targets[1] = round(entry + sl_dist * orig_rr2, 2) if direction == StrategyDirection.LONG.value else round(entry - sl_dist * orig_rr2, 2)
 
     risk_per_share = abs(entry - sl)
     if not risk_vetoes:
@@ -832,6 +913,7 @@ def evaluate_all_core_strategies(
                 now_dt=now_dt,
                 is_market_open=is_market_open,
                 capital_inr=capital_inr,
+                max_risk_pct=settings.trading.MAX_RISK_PER_TRADE_PCT,
                 disabled_strategies=disabled_strategies,
                 calibrated_win_rate_pct=cal_wr,
                 validated_sample_size=cal_trades,
@@ -932,6 +1014,7 @@ def generate_candidate_setups(
                 now_dt=ref_dt,
                 is_market_open=is_market_open,
                 capital_inr=capital_inr,
+                max_risk_pct=settings.trading.MAX_RISK_PER_TRADE_PCT,
                 disabled_strategies=disabled_strategies,
                 calibrated_win_rate_pct=cal_wr,
                 validated_sample_size=cal_trades,

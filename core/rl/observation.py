@@ -22,7 +22,7 @@ from core.strategy_catalogue_rules import (
     _opening_range_15m,
     _previous_day_hl_and_day_open,
 )
-from core.strategy_engine import MarketRegime, classify_market_regime
+from core.strategy_engine import MarketRegime, classify_detailed_market_regime, classify_market_regime
 
 OBSERVATION_SCHEMA_VERSION = "2.0.0"
 
@@ -503,7 +503,22 @@ def build_market_observation(
     )
     feat_dict = {name: feat_vec[k] for k, name in enumerate(OBSERVATION_FEATURE_NAMES)}
     ctx = dict(contexts[-1])
+    try:
+        close_s = df_causal["Close"].astype(float)
+        _, det_reg, reg_diag = classify_detailed_market_regime(
+            df_causal,
+            len(df_causal) - 1,
+            _ema(close_s, 9),
+            _ema(close_s, 21),
+            _atr(df_causal, 14),
+            float(ctx.get("rel_volume") or 1.0),
+            rsi=_rsi(close_s, 14),
+        )
+    except Exception:
+        det_reg, reg_diag = regimes[-1], {}
     ctx.update({
+        "detailed_regime": det_reg,
+        "regime_diagnostics": reg_diag,
         "trades_today": int(trades_today),
         "daily_pnl_inr": round(float(daily_pnl_inr), 2),
         "capital_inr": round(max(1.0, float(capital_inr)), 2),

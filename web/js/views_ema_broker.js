@@ -451,6 +451,7 @@ export function mountDailyReports(mountEl, store) {
   let latest = null;
   let scheduledTime = "17:00";
   let predSummary = null;
+  let aiSummary = null;
   let busy = false;
   let filterDate = "";
   let searchQ = "";
@@ -460,14 +461,16 @@ export function mountDailyReports(mountEl, store) {
       const qs = new URLSearchParams();
       if (filterDate) qs.set("date", filterDate);
       if (searchQ) qs.set("q", searchQ);
-      const [res, predRes] = await Promise.all([
+      const [res, predRes, aiRes] = await Promise.all([
         store._apiJson(`/api/daily-reports?${qs.toString()}`),
         store._apiJson("/api/predictions/performance/summary").catch(() => null),
+        store._apiJson("/api/ai-learning/summary").catch(() => null),
       ]);
       reports = res?.reports || [];
       latest = res?.latest || reports[0] || null;
       scheduledTime = res?.scheduled_time_ist || "17:00";
       predSummary = predRes?.summary || null;
+      aiSummary = aiRes?.summary || null;
     } catch (err) {
       showToast(`Daily reports load error: ${err.message}`, "neg");
     }
@@ -503,6 +506,29 @@ export function mountDailyReports(mountEl, store) {
         <div class="dx-kpi"><span>Model Version</span><strong>${esc(l.model_version || "NONE")}</strong></div>
         <div class="dx-kpi"><span>Model Improvement</span><strong>${esc(l.model_improvement_status || "INSUFFICIENT_EVIDENCE")}</strong></div>
       </div>
+
+      ${(() => {
+        const wl = aiSummary || l.snapshot?.what_dhanvix_learned_today || null;
+        if (!wl) return "";
+        const tiers = wl.knowledge_tiers || {};
+        const verdict = (wl.training_status || {}).model_verdict || "NO_VALIDATED_IMPROVEMENT";
+        return `
+          <section class="dx-card" style="margin-bottom:16px;">
+            <div class="dx-card-head">
+              <div>
+                <h2 class="dx-h2">What Did DHANVIX Learn Today?</h2>
+                <p class="dx-muted-sm">Observed vs Discovered vs Validated vs Rejected knowledge (${esc(wl.date || l.report_date || "IST")})</p>
+              </div>
+              <span class="dx-badge ${verdict === "IMPROVED_CANDIDATE_AWAITING_APPROVAL" ? "pos" : "gold"}">${esc(verdict)}</span>
+            </div>
+            <div class="dx-kv-strip" style="flex-direction:column;align-items:flex-start;gap:4px;">
+              ${["OBSERVED", "DISCOVERED", "VALIDATED", "REJECTED", "IMPLEMENTED"].map((t) => {
+                const items = tiers[t] || [];
+                return `<div><strong>${t}:</strong> <span class="dx-muted-sm">${items.length ? esc(items.slice(0, 3).join(" | ")) : "None"}</span></div>`;
+              }).join("")}
+            </div>
+          </section>`;
+      })()}
 
       <section class="dx-card" style="margin-bottom:16px;">
         <div class="dx-card-head">

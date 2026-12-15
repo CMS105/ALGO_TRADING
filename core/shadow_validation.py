@@ -189,6 +189,7 @@ class ShadowValidationEngine:
                         "data_freshness": quality.freshness,
                         "decision_explanation": quality.error or f"Data rejected ({quality.freshness} / {quality.validation_status}).",
                         "validation_status": f"REJECTED_{quality.freshness}",
+                        "dedup_key": f"dq:{ex}:{sym}:{tf}:{quality.freshness}:{quality.source_timestamp}" if quality.source_timestamp else "",
                     }
                 )
             return {
@@ -391,6 +392,11 @@ class ShadowValidationEngine:
             targets = list(chosen_setup.targets) if chosen_setup else []
             t1 = float(targets[0]) if len(targets) >= 1 else None
             t2 = float(targets[1]) if len(targets) >= 2 else t1
+            nt_dedup = (
+                f"nt:{ex}:{sym}:{tf}:{strat_id}:{validation_status}:{quality.source_timestamp}"
+                if (decision == "NO_TRADE" and quality.source_timestamp)
+                else ""
+            )
             sig_id = self.storage.record_shadow_signal(
                 {
                     "created_ist": ref_dt.isoformat(timespec="seconds"),
@@ -415,6 +421,7 @@ class ShadowValidationEngine:
                     "decision_explanation": explanation,
                     "validation_status": validation_status,
                     "rl_decision_id": rl_out.get("decision_id") or "",
+                    "dedup_key": nt_dedup,
                 }
             )
 
@@ -435,6 +442,7 @@ class ShadowValidationEngine:
             "data_freshness": quality.freshness,
             "validation_status": validation_status,
             "selected_setup": chosen_setup.to_dict() if chosen_setup else None,
+            "canonical_observation": obs.to_dict(),
             "candidate_counts": cand_res.get("counts", {}),
             "explanation": explanation,
             "reconciled": reconciled,

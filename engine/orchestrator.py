@@ -93,6 +93,10 @@ class MultiAgentOrchestrator:
         self.pattern_agent = PatternAgent(self.market_adapter, self.storage)
         self.smc_agent = SMCAgent(self.market_adapter, self.storage)
         self.risk_agent = RiskAgent(self.storage)
+        try:
+            self.risk_agent.capital_inr = float(self.get_user_capital_profile()["capital_inr"])
+        except Exception:
+            pass
         self.confluence_agent = ConfluenceAgent(
             self.news_agent, self.tech_agent, self.pattern_agent, self.smc_agent, self.risk_agent, self.storage
         )
@@ -1056,6 +1060,17 @@ class MultiAgentOrchestrator:
 
             conf = int((cached or {}).get("confidence") or min(88, max(50, int(45 + float(s.get("priority_score") or 20) * 0.45))))
             aiml = (cached or {}).get("aiml") or {}
+            cap_prof = self.get_user_capital_profile()
+            cap_val = float(cap_prof["capital_inr"])
+            max_risk_pct = min(2.0, max(0.1, float(settings.trading.MAX_RISK_PER_TRADE_PCT)))
+            risk_budget_val = round(cap_val * (max_risk_pct / 100.0), 2)
+            fallback_qty = max(
+                1,
+                min(
+                    int(cap_val // max(1.0, entry)),
+                    int(risk_budget_val // max(0.05, abs(entry - sl))),
+                ),
+            )
             picks.append({
                 "rank": idx,
                 "symbol": sym,
@@ -1077,7 +1092,7 @@ class MultiAgentOrchestrator:
                 "ml_direction": aiml.get("ml_direction"),
                 "ml_regime": aiml.get("regime"),
                 "agreeing_factors": int(dec.get("agreeing_factors") or 0),
-                "qty_shares": int(dec.get("qty_shares") or max(1, int(self.get_user_capital_profile()["buying_power_inr"] // max(1.0, entry)))),
+                "qty_shares": int(dec.get("qty_shares") or fallback_qty),
                 "news_hits": int(s.get("_news_hits") or 0),
                 "catalyst": s.get("_catalyst") or "",
                 "analyzed": bool(cached),
@@ -1358,7 +1373,24 @@ class MultiAgentOrchestrator:
                             dedup_key=note_evt.get("dedup_key"),
                         )
                     sel_setup = validation_res.get("selected_setup")
-                    if (not read_only_stale) and sel_setup and validation_res.get("decision") in ("LONG", "SHORT") and not validation_res.get("duplicate_skipped"):
+                    bar_hhmm_live = ""
+                    if chart_df is not None and not chart_df.empty:
+                        try:
+                            _ts_last = pd.Timestamp(chart_df.index[-1])
+                            _ts_ist = _ts_last.tz_localize(IST) if _ts_last.tzinfo is None else _ts_last.tz_convert(IST)
+                            bar_hhmm_live = _ts_ist.strftime("%H:%M")
+                        except Exception:
+                            bar_hhmm_live = ""
+                    within_live_window = (not cal_open) or (not bar_hhmm_live) or (
+                        settings.trading.MARKET_OPEN_BLOCK_END <= bar_hhmm_live < settings.trading.NO_NEW_ENTRY_AFTER
+                    )
+                    if (
+                        (not read_only_stale)
+                        and within_live_window
+                        and sel_setup
+                        and validation_res.get("decision") in ("LONG", "SHORT")
+                        and not validation_res.get("duplicate_skipped")
+                    ):
                         p_res = self.paper_engine.submit_simulated_entry(
                             {**sel_setup, "source_agent": "shadow_validation", "signal_source": "SHADOW"},
                             signal_id=validation_res.get("signal_id") or "",
@@ -1640,7 +1672,7 @@ class MultiAgentOrchestrator:
         cap = float(prof["capital_inr"])
         lev = float(prof["leverage_x"])
         buying_power = float(prof["buying_power_inr"])
-        max_risk_pct = float(settings.trading.MAX_RISK_PER_TRADE_PCT)
+        max_risk_pct = min(2.0, max(0.1, float(settings.trading.MAX_RISK_PER_TRADE_PCT)))
         risk_budget = round(cap * (max_risk_pct / 100.0), 2)
         loss_cap = -round(cap * (float(settings.trading.DAILY_LOSS_CAP_PCT) / 100.0), 2)
         today_prefix = datetime.datetime.now(IST).strftime("%Y-%m-%d")
@@ -2940,7 +2972,7 @@ class MultiAgentOrchestrator:
                 "action": {"id": "open_chart", "label": "VIEW SMC CHART"},
             },
             "risk_agent": {
-                "role": "Capital & Rule Enforcer with Veto Power (1% risk, 3/day cap, anti-chase, time guard, <=10% charges)",
+                "role": f"Capital & Rule Enforcer with Veto Power ({min(2.0, max(0.1, float(settings.trading.MAX_RISK_PER_TRADE_PCT))):g}% risk, {settings.trading.MAX_TRADES_PER_DAY}/day cap, anti-chase, time guard, <=10% charges)",
                 "data_sources": "Account Ledger + NSE MIS Statutory Cost Model",
                 "currently_doing": f"Enforcing {settings.trading.MAX_RISK_PER_TRADE_PCT}% max risk (₹{daily_risk.get('risk_budget_per_trade_inr', 1000):,.0f}) & 15:10 IST exit guard on {active_sym}.",
                 "inputs": {"Capital": f"₹{daily_risk.get('capital_inr', 100000):,.0f}", "Max Trades/Day": settings.trading.MAX_TRADES_PER_DAY, "Exit Guard": f"{settings.trading.FORCE_EXIT_ALERT_TIME} IST"},
@@ -3090,6 +3122,15 @@ class MultiAgentOrchestrator:
         det_alerts = check_performance_deterioration_alerts(self.storage)
 
         active_tm = (active or {}).get("test_metrics") or {}
+        try:
+            from core.rl.intelligence import build_what_dhanvix_learned_today, compute_strategy_regime_matrix
+
+            intel_today = build_what_dhanvix_learned_today(self.storage)
+            strat_reg_matrix = compute_strategy_regime_matrix(self.storage, limit=1500)
+        except Exception:
+            intel_today = {}
+            strat_reg_matrix = {}
+        recent_mistakes = self.storage.list_trade_mistake_analyses(limit=20)
         comparisons = []
         for m in models:
             if active and m.get("model_version") == active.get("model_version"):
@@ -3140,7 +3181,12 @@ class MultiAgentOrchestrator:
                 "paper_finalized": paper_fin,
                 "shadow_finalized": shadow_fin,
                 "min_for_scheduled_train": settings.worker.RL_MIN_EXPERIENCES_FOR_TRAIN,
+                "awaiting_outcomes": int(((intel_today.get("counts") or {}).get("awaiting_outcomes")) or 0),
+                "today_newly_learned": int(((intel_today.get("counts") or {}).get("today_newly_learned")) or 0),
             },
+            "what_dhanvix_learned_today": intel_today,
+            "strategy_regime_matrix": strat_reg_matrix,
+            "recent_mistakes": recent_mistakes,
             "auto_promotion": False,
         }
 
@@ -3558,7 +3604,7 @@ class MultiAgentOrchestrator:
                                 {**sel, "source_agent": "shadow_validation", "signal_source": "SHADOW"},
                                 signal_id=out["signal_id"],
                                 rl_model_version=out.get("rl_model_version", "NONE_UNAPPROVED"),
-                                observation_dict=(sel.get("rl_observation") or None),
+                                observation_dict=(out.get("canonical_observation") or sel.get("rl_observation") or None),
                                 now_dt=now_cycle_dt,
                                 is_market_open=cal_open,
                                 enforce_time_rules=enforce_time_rules,

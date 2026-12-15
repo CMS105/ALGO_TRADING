@@ -5,7 +5,7 @@
  */
 
 import { esc, fmtINR, fmtCompactINR, infoTip, getDynamicAgentCount, JARGON_GLOSSARY, APP_VERSION, humanizeTag, cleanEngineSummary } from "/js/branding.js";
-import { showToast, safeRenderWidget } from "/js/ui.js";
+import { showToast, safeRenderWidget, getRiskSizingProfile } from "/js/ui.js";
 import { renderRlGovernanceCard, bindRlGovernanceEvents } from "/js/views_paper.js";
 
 const MIN_WINRATE_SAMPLE = 30;
@@ -830,6 +830,7 @@ export function mountSettings(mountEl, store) {
 
 /* ═══════════════ ROUTE 19: ABOUT / DISCLAIMER & GLOSSARY ═══════════════ */
 export function mountAbout(mountEl, store) {
+  const { maxRiskPct } = getRiskSizingProfile(store?.state);
   mountEl.innerHTML = `
     <div class="dx-page-head">
       <div>
@@ -844,7 +845,7 @@ export function mountAbout(mountEl, store) {
         <ul class="dx-bullets">
           <li><strong>Educational Decision-Support Only:</strong> DHANVIX BY CMS does not provide SEBI-registered investment advice or execute orders automatically.</li>
           <li><strong>NSE Cash Equities Only:</strong> Strictly equity cash setups (NO F&amp;O options or futures).</li>
-          <li><strong>Capital Protection Guardrails:</strong> Default 1X cash position sizing, maximum 1% risk per trade, daily loss cap lock (-2.5%), 15:10 IST hard exit reminder, and backtest auto-disable if historical expectancy turns negative.</li>
+          <li><strong>Capital Protection Guardrails:</strong> Default 1X cash position sizing, maximum ${maxRiskPct}% risk per trade, daily loss cap lock (-3%), 15:10 IST hard exit reminder, and backtest auto-disable if historical expectancy turns negative.</li>
           <li><strong>No Performance Guarantees:</strong> Historical backtests are simulations over past data and never guarantee future profits.</li>
         </ul>
       </section>

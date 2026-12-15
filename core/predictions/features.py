@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 
-FEATURE_SCHEMA_VERSION = "1.0.0"
+FEATURE_SCHEMA_VERSION = "1.1.0"
 
 SUPPORTED_TIMEFRAMES: Dict[str, Dict[str, Any]] = {
     "5m": {"interval": "5m", "period": "30d", "step_minutes": 5, "default_horizon": 8, "move_thresh_pct": 0.25},
@@ -59,6 +59,10 @@ FEATURE_NAMES: List[str] = [
     "nifty_trend_norm",
     "sector_rs_norm",
     "regime_score",
+    "mean_rev_z20",
+    "ema9_20_slope_atr",
+    "efficiency_ratio_10",
+    "rsi_slope_3",
 ]
 
 
@@ -276,11 +280,18 @@ def build_forecast_feature_frame(
     if ctx.get("sector_rs_norm") is None:
         missing_features.append("sector_relative_strength")
 
-    # Causal slope-based regime proxy
+    # Causal trend-slope & mean-reversion diagnostics
     slope20 = ((ema20 - ema20.shift(5).fillna(ema20)) / atr14).clip(-3.0, 3.0)
     regime_series = np.where((c > ema20) & (ema20 > ema50) & (slope20 > 0.2), 1.0,
                     np.where((c < ema20) & (ema20 < ema50) & (slope20 < -0.2), -1.0,
                     np.where(c > ema20, 0.4, np.where(c < ema20, -0.4, 0.0))))
+    mean_rev_z20 = ((c - bb_mid) / np.maximum(bb_std.replace(0.0, np.nan).fillna(atr14 * 0.5), atr14 * 0.5)).clip(-4.0, 4.0)
+    ema_spread = ema9 - ema20
+    ema9_20_slope_atr = ((ema_spread - ema_spread.shift(3).fillna(ema_spread)) / atr14).clip(-3.0, 3.0)
+    abs_chg_10 = (c - c.shift(10).fillna(c)).abs()
+    path_10 = c.diff().abs().rolling(10, min_periods=1).sum().replace(0.0, np.nan).fillna(atr14)
+    efficiency_ratio_10 = (abs_chg_10 / path_10).clip(0.0, 1.0)
+    rsi_slope_3 = ((rsi14 - rsi14.shift(3).fillna(rsi14)) / 20.0).clip(-2.0, 2.0)
 
     feat = pd.DataFrame(
         {
@@ -316,6 +327,10 @@ def build_forecast_feature_frame(
             "nifty_trend_norm": np.full(len(df), nifty_score, dtype=float),
             "sector_rs_norm": np.full(len(df), sector_rs, dtype=float),
             "regime_score": regime_series,
+            "mean_rev_z20": mean_rev_z20,
+            "ema9_20_slope_atr": ema9_20_slope_atr,
+            "efficiency_ratio_10": efficiency_ratio_10,
+            "rsi_slope_3": rsi_slope_3,
         },
         index=df.index,
     )
