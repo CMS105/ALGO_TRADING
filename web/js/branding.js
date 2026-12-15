@@ -50,7 +50,7 @@ export const JARGON_GLOSSARY = {
   ORB: "Opening Range Breakout — high/low established during the first 15 minutes (09:15–09:30 IST).",
   "POC/VA": "Point of Control & Value Area — the price level with highest traded volume and the 70% value zone.",
   CPR: "Central Pivot Range — key intraday support/resistance band computed from yesterday's high, low, and close.",
-  "R:R": "Risk-to-Reward Ratio — potential profit to Target 1 vs risk to Stop Loss. Setups enforce at least 1:2.",
+  "R:R": "Risk-to-Reward Ratio — potential profit to Target 1 vs risk to Stop Loss. Setups enforce at least 1:3.",
   Confluence: "Signal Agreement — count of independent analytical agents (Technical, SMC, Pattern, News, Risk, AI/ML) aligned in one direction.",
   MIS: "Margin Intraday Square-off — broker intraday leverage (up to 5X). Amplifies both profits and losses; positions auto-close before market close.",
   "MA 20/200": "20-bar vs 200-bar Moving Average. Validated ONLY when moving in a smooth slanting or horizontal posture (steep spikes excluded).",

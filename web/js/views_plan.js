@@ -18,7 +18,7 @@ export function mountPlanner(mountEl, store, router) {
     mountEl.innerHTML = `
       <div class="dx-page-head">
         <div>
-          <h1 class="dx-h1">Next-Day Planner (R:R &ge; 1:2) ${infoTip("R:R")}</h1>
+          <h1 class="dx-h1">Next-Day Planner (R:R &ge; 1:3) ${infoTip("R:R")}</h1>
           <p class="dx-sub">Up to 5 high-conviction cash equity setups verified against global cues &amp; 09:15 IST gap rules.</p>
         </div>
         <div class="dx-row-gap">
@@ -88,7 +88,7 @@ export function mountPlanner(mountEl, store, router) {
               </article>`).join("")}
           </div>` : `
           <div class="dx-empty-wide">
-            <h3>No planned setups meet R:R &ge; 1:2 yet</h3>
+            <h3>No planned setups meet R:R &ge; 1:3 yet</h3>
             <p class="dx-muted-sm">Click <strong>Plan Top 5</strong> to rank candidates or explore live intraday movers in the Scanner.</p>
             <div class="dx-row-gap">
               <button type="button" class="dx-btn-gold" id="pl-empty-run">Run Planner Now</button>
@@ -293,8 +293,8 @@ export function mountScanner(mountEl, store, router) {
           const risk = direction === "LONG" ? entry - sl : sl - entry;
           const reward = direction === "LONG" ? t1 - entry : entry - t1;
           const rr = risk > 0 && reward > 0 ? (reward / risk).toFixed(2) : "0.00";
-          if (Number(rr) < 2) {
-            showToast(s.symbol + ": recalculated reward/risk is below 1:2. Setup blocked.", "neg");
+          if (Number(rr) < 3) {
+            showToast(s.symbol + ": recalculated reward/risk is below 1:3. Setup blocked.", "neg");
             return;
           }
           openSetupDetailSheet({

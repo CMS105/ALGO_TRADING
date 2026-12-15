@@ -221,7 +221,7 @@ export function mountHome(mountEl, store, router) {
               <div class="dx-conviction">
                 <div class="dx-conv-top">
                   <span><strong>${conf}% Conviction</strong> ${infoTip("R:R")}</span>
-                  <span>R:R <strong>1:${p.rr || 2}</strong> · 1X <strong class="gold">${safeQty} sh</strong></span>
+                  <span>R:R <strong>1:${p.rr || 3}</strong> · 1X <strong class="gold">${safeQty} sh</strong></span>
                 </div>
                 <div class="dx-conv-track" role="progressbar" aria-valuenow="${conf}" aria-valuemin="0" aria-valuemax="100" aria-label="AI conviction ${conf} percent">
                   <span class="dx-conv-fill" style="width:${conf}%"></span>
@@ -236,7 +236,7 @@ export function mountHome(mountEl, store, router) {
             </article>`;
         }).join("") : `
           <div class="dx-card dx-empty-wide">
-            <h3>${scannerLoading ? "Loading NSE stocks..." : scannerCount === 0 ? "Market data unavailable" : "No setups meet R:R &ge; 1:2 right now"}</h3>
+            <h3>${scannerLoading ? "Loading NSE stocks..." : scannerCount === 0 ? "Market data unavailable" : "No setups meet R:R &ge; 1:3 right now"}</h3>
             <p class="dx-muted-sm">${scannerLoading
               ? "DHANVIX is fetching the NSE/BSE cash-equity universe. Stock cards will appear automatically when the first scan completes."
               : scannerCount === 0

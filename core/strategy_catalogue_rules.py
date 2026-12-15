@@ -173,7 +173,7 @@ def evaluate_catalogue_strategy_at_bar(
 
     direction = "NO_TRADE"
     sl = 0.0
-    rr_mult = 2.0
+    rr_mult = 3.0
     exit_variant = ExitVariant.VARIANT_A_SINGLE_TARGET.value
     init_frac = 1.0
     entry_conds: List[str] = []
@@ -494,7 +494,7 @@ def evaluate_catalogue_strategy_at_bar(
                 sl = round(max(recent_hi + 0.15 * a, cls + 0.65 * a), 2)
                 entry_conds = [f"Bull trap above ₹{ref_hi:.2f} (wick high ₹{recent_hi:.2f}) failed back inside @ ₹{cls:.2f}"]
                 confirm_conds = [f"Bearish reversal close on {rel_v:.2f}x volume"]
-                exit_conds = ["Target return toward prior range / 2R; MIS exit <= 15:10 IST"]
+                exit_conds = ["Target return toward prior range / 3R; MIS exit <= 15:10 IST"]
                 inval_conds = [f"New break above false-break high ₹{sl:.2f}"]
                 reason = f"Bull-Trap Stop-Hunt reversal SHORT below ₹{ref_hi:.2f}."
             elif recent_lo < ref_lo and cls > ref_lo and cls > opn and rel_v >= 1.1:
@@ -502,7 +502,7 @@ def evaluate_catalogue_strategy_at_bar(
                 sl = round(min(recent_lo - 0.15 * a, cls - 0.65 * a), 2)
                 entry_conds = [f"Bear trap below ₹{ref_lo:.2f} (wick low ₹{recent_lo:.2f}) failed back inside @ ₹{cls:.2f}"]
                 confirm_conds = [f"Bullish reversal close on {rel_v:.2f}x volume"]
-                exit_conds = ["Target return toward prior range / 2R; exit <= 15:10 IST"]
+                exit_conds = ["Target return toward prior range / 3R; exit <= 15:10 IST"]
                 inval_conds = [f"Drop below false-break low ₹{sl:.2f}"]
                 reason = f"Bear-Trap Stop-Hunt reversal LONG above ₹{ref_lo:.2f}."
 

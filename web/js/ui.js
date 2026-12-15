@@ -115,7 +115,7 @@ export function openSetupDetailSheet(pick, store, router) {
       <div class="dx-stat"><span class="dx-k">Target 1</span><strong class="dx-v pos">${fmtINR(t1)}</strong></div>
       <div class="dx-stat"><span class="dx-k">Target 2</span><strong class="dx-v pos">${fmtINR(t2)}</strong></div>
       <div class="dx-stat"><span class="dx-k">${maxRiskPct}% Risk Qty (1X Cash)</span><strong class="dx-v gold">${qtySafe} shares</strong></div>
-      <div class="dx-stat"><span class="dx-k">Risk : Reward</span><strong class="dx-v">1:${pick.rr || "2.0"}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Risk : Reward</span><strong class="dx-v">1:${pick.rr || "3.0"}</strong></div>
       <div class="dx-stat"><span class="dx-k">Agreement Confidence</span><strong class="dx-v">${pick.confidence || 65}%</strong></div>
       <div class="dx-stat"><span class="dx-k">Est. Charges (STT/Brok)</span><strong class="dx-v">${fmtCompactINR(chargesEst)}</strong></div>
     </div>

@@ -547,8 +547,8 @@ def handle_authorized_telegram_message(
         side = "BUY" if cmd == "BOUGHT" else "SELL"
         risk_dist = round(max(0.5, fill_px * 0.012), 2)
         sl = round(fill_px - risk_dist if side == "BUY" else fill_px + risk_dist, 2)
-        t1 = round(fill_px + 2.0 * risk_dist if side == "BUY" else max(0.05, fill_px - 2.0 * risk_dist), 2)
-        t2 = round(fill_px + 3.0 * risk_dist if side == "BUY" else max(0.05, fill_px - 3.0 * risk_dist), 2)
+        t1 = round(fill_px + 3.0 * risk_dist if side == "BUY" else max(0.05, fill_px - 3.0 * risk_dist), 2)
+        t2 = round(fill_px + 4.0 * risk_dist if side == "BUY" else max(0.05, fill_px - 4.0 * risk_dist), 2)
         linked_sig_id = None
         if matched_sig:
             sig_sl = float(matched_sig.get("stop_loss") or 0.0)
