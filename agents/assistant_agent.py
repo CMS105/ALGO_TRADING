@@ -240,8 +240,8 @@ class AssistantAdvisorAgent(BaseAgent):
                 else:
                     direction = "BUY" if bias != "BEARISH" else "SELL"
 
-            # Alert path reuses exact validated Confluence prices; research callers retain ATR scenarios.
-            risk_dist = round(max(0.2, 0.85 * atr), 2)
+            # Alert path reuses exact validated Confluence prices; research callers scale daily ATR to intraday bounds.
+            risk_dist = round(min(ltp * 0.0125, max(0.2, ltp * 0.005, 0.28 * atr)), 2)
             if validated:
                 entry = round(float(validated["entry"]), 2)
                 sl = round(float(validated["sl"]), 2)

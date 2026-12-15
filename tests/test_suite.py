@@ -974,3 +974,80 @@ def test_risk_evaluate_aligns_user_capital_and_configured_risk_pct(tmp_storage, 
         assert ok_125["qty"] == 62
     finally:
         fastapi_app.ORCH = orig_orch
+
+
+def test_top3_snapshot_uses_5m_cache_and_never_inverts_wait_targets(tmp_storage):
+    from engine.orchestrator import MultiAgentOrchestrator
+
+    orch = MultiAgentOrchestrator(storage=tmp_storage)
+    orch.running = False
+    orch.scanner_stocks = [
+        # Bullish WAIT without 5m cache yet, large daily atr_14=30.79 on 515.75 LTP
+        {
+            "symbol": "SMT", "exchange": "NSE", "name": "SMT Ltd", "sector": "IT",
+            "ltp": 515.75, "pct_change": 4.03, "vol_surge": 3.5, "atr_14": 30.79,
+            "bias": "BULLISH", "setup": "MOMENTUM ▲", "priority_score": 90.0,
+            "upside_pct": 4.2, "is_upcoming": True,
+        },
+        # Bullish pick WITH NSE:SYMBOL 5m cached analysis -> must read NSE:VAIBHAVGBL levels
+        {
+            "symbol": "VAIBHAVGBL", "exchange": "NSE", "name": "Vaibhav Global", "sector": "Consumer",
+            "ltp": 168.73, "pct_change": 5.2, "vol_surge": 10.9, "atr_14": 6.78,
+            "bias": "BULLISH", "setup": "BREAKOUT ▲", "priority_score": 88.0,
+            "upside_pct": 3.5, "is_upcoming": True,
+        },
+        # Bearish WAIT without 5m cache -> must orient SHORT (T2 <= T1 < Entry < SL)
+        {
+            "symbol": "WEAK1", "exchange": "NSE", "name": "Weak Stock", "sector": "Metals",
+            "ltp": 200.0, "pct_change": -2.5, "vol_surge": 2.1, "atr_14": 4.0,
+            "bias": "BEARISH", "setup": "SHORT FADE ▼", "priority_score": 85.0,
+            "upside_pct": 0.0, "is_upcoming": False,
+        },
+    ]
+    orch.analysis_cache["NSE:VAIBHAVGBL"] = {
+        "symbol": "VAIBHAVGBL",
+        "exchange": "NSE",
+        "timeframe": "5m",
+        "confidence": 72,
+        "updated_ist": "2026-12-15 11:05:00 IST",
+        "data_quality": {"is_usable_for_strategy": True, "freshness": "FRESH"},
+        "indicators": {"ltp": 168.73, "atr": 1.45},
+        "decision": {
+            "signal_active": False,
+            "risk_approved": True,
+            "trade_decision": "NO_TRADE",
+            "candidate_direction": "LONG",
+            "entry": 168.73,
+            "sl": 166.98,
+            "t1": 173.98,
+            "t2": 175.73,
+            "rr": 3.0,
+            "agreeing_factors": 3,
+            "qty_shares": 714,
+        },
+    }
+
+    picks = orch._build_trending_picks_snapshot(max_picks=3)
+    by_sym = {p["symbol"]: p for p in picks}
+
+    # 1. Bullish WAIT fallback must keep LONG geometry (SL < Entry < T1 < T2), 3R, realistic <= 4% T1
+    smt = by_sym["SMT"]
+    assert smt["direction"] == "WAIT"
+    assert smt["candidate_direction"] == "LONG"
+    assert 0 < smt["sl"] < smt["entry"] < smt["t1"] < smt["t2"]
+    assert smt["rr"] == 3.0
+    assert ((smt["t1"] - smt["entry"]) / smt["entry"]) <= 0.04
+
+    # 2. NSE:SYMBOL 5m analysis cache must be hit and preserve exact 5m SL/T1/T2
+    vgb = by_sym["VAIBHAVGBL"]
+    assert vgb["analyzed"] is True
+    assert vgb["candidate_direction"] == "LONG"
+    assert (vgb["entry"], vgb["sl"], vgb["t1"], vgb["t2"]) == (168.73, 166.98, 173.98, 175.73)
+    assert vgb["rr"] == 3.0
+
+    # 3. Bearish WAIT must orient SHORT (T2 < T1 < Entry < SL)
+    wk = by_sym["WEAK1"]
+    assert wk["direction"] == "WAIT"
+    assert wk["candidate_direction"] == "SHORT"
+    assert 0 < wk["t2"] < wk["t1"] < wk["entry"] < wk["sl"]
+    assert wk["rr"] == 3.0

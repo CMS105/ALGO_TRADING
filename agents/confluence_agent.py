@@ -168,10 +168,12 @@ class ConfluenceAgent(BaseAgent):
         top_pattern = patterns_list[0] if patterns_list else None
         trigger_price = float(top_pattern["trigger_price"]) if top_pattern else ltp
 
+        max_sl_dist = round(max(1.8 * atr, ltp * 0.015), 2)
         if direction == "LONG":
             entry = round(ltp, 2)
             sl = round(min(entry - 0.9 * atr, t5["supertrend"] if t5["supertrend_dir"] == 1 else entry - 1.0 * atr), 2)
             sl = min(round(entry - 0.5 * atr, 2), max(0.5, sl))
+            sl = max(round(max(0.5, entry - max_sl_dist), 2), sl)
             risk_sh = max(0.2, round(entry - sl, 2))
             t1 = round(entry + 3.0 * risk_sh, 2)
             t2 = round(entry + 4.0 * risk_sh, 2)
@@ -179,6 +181,7 @@ class ConfluenceAgent(BaseAgent):
             entry = round(ltp, 2)
             sl = round(max(entry + 0.9 * atr, t5["supertrend"] if t5["supertrend_dir"] == -1 else entry + 1.0 * atr), 2)
             sl = max(round(entry + 0.5 * atr, 2), sl)
+            sl = min(round(entry + max_sl_dist, 2), sl)
             risk_sh = max(0.2, round(sl - entry, 2))
             t1 = round(max(0.5, entry - 3.0 * risk_sh), 2)
             t2 = round(max(0.5, entry - 4.0 * risk_sh), 2)

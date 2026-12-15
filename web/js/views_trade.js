@@ -194,11 +194,13 @@ export function mountHome(mountEl, store, router) {
       <!-- Top 3 Setup Cards (Gen-Z Bento) -->
       <section class="dx-top3-grid" aria-label="Top 3 Setups">
         ${loading ? skelCards(3) : picks.length ? picks.map((p, i) => {
-          const dir = String(p.direction || "LONG").toUpperCase();
-          const dirCls = dir === "SHORT" || dir === "SELL" ? "neg" : "pos";
+          const dir = String(p.direction || "WAIT").toUpperCase();
           const entry = Number(p.entry || p.ltp || 0);
           const sl = Number(p.sl || 0);
           const t1 = Number(p.t1 || 0);
+          const biasDir = String(p.candidate_direction || (t1 > 0 && entry > 0 && t1 < entry ? "SHORT" : "LONG")).toUpperCase();
+          const dirCls = (dir === "SHORT" || dir === "SELL" || (dir === "WAIT" && biasDir === "SHORT")) ? "neg" : "pos";
+          const dirLabel = dir === "WAIT" ? `Wait · ${biasDir === "SHORT" ? "Short" : "Long"}` : humanizeTag(dir);
           const conf = Math.max(0, Math.min(100, Math.round(Number(p.confidence || 65))));
           const safeQty = computeSafeSetupQty(st, entry, sl);
           const why = buildPlainEnglishWhy(p);
@@ -212,7 +214,7 @@ export function mountHome(mountEl, store, router) {
                   </div>
                   <div class="dx-sc-ltp">${fmtINR(p.ltp || entry)}</div>
                 </div>
-                <span class="dx-badge ${dirCls}">${esc(humanizeTag(dir))}</span>
+                <span class="dx-badge ${dirCls}">${esc(dirLabel)}</span>
               </div>
               <div class="dx-sc-nums">
                 <div><span class="dx-k">Entry</span><strong>${fmtINR(entry)}</strong></div>
