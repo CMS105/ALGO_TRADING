@@ -343,6 +343,56 @@ class DhanvixStore {
     return res.json();
   }
 
+  async fetchLiveTrending() {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 8000);
+      const res = await fetch("/api/trending?live=1", {
+        headers: this._authHeaders(),
+        signal: ctrl.signal,
+      });
+      clearTimeout(t);
+      if (!res.ok) return null;
+      const json = await res.json().catch(() => null);
+      if (json && json.ok && Array.isArray(json.trending_picks)) {
+        if (this.state && typeof this.state === "object") {
+          this.state.trending_picks = json.trending_picks;
+          if (Array.isArray(json.rejected_symbols)) {
+            this.state.rejected_top_symbols = json.rejected_symbols;
+          }
+          if (json.market_status) {
+            this.state.market_status = json.market_status;
+          }
+        }
+        if (json.live_updated_ist) this.cachedAtIst = json.live_updated_ist;
+        return json;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async rejectTopPick(symbol, exchange = "NSE") {
+    const json = await this._apiJson("/api/trending/reject", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbol, exchange }),
+    });
+    if (json.state) this._persistSnapshot(json.state);
+    return json;
+  }
+
+  async resetRejectedTopPicks(symbol = null) {
+    const json = await this._apiJson("/api/trending/reset-rejected", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(symbol ? { symbol } : {}),
+    });
+    if (json.state) this._persistSnapshot(json.state);
+    return json;
+  }
+
   _authHeaders(extra = {}) {
     const headers = { ...extra };
     try {

@@ -121,6 +121,7 @@ _PROTECTED_POST_PREFIXES = (
     "/api/ai-learnings",
     "/api/assistant/push-daily",
     "/api/predictions/",
+    "/api/trending/",
 )
 
 
@@ -252,6 +253,15 @@ class PinLoginRequest(BaseModel):
 class PasswordLoginRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=120)
     password: str = Field(..., min_length=1, max_length=120)
+
+
+class TrendingRejectRequest(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=32)
+    exchange: Optional[str] = Field(default="NSE", max_length=8)
+
+
+class TrendingResetRejectRequest(BaseModel):
+    symbol: Optional[str] = Field(default=None, max_length=32)
 
 
 def _set_auth_cookie(response: JSONResponse, token: str) -> JSONResponse:
@@ -508,9 +518,40 @@ def analyze_symbol(symbol: str, timeframe: str = Query("5m", pattern="^(5m|15m|1
 
 
 @app.get("/api/trending")
-def get_trending_picks():
-    picks = ORCH.trending_picks or ORCH._build_trending_picks_snapshot(max_picks=6)
-    return {"ok": True, "updated_ist": ORCH.scanner_updated_ist, "trending_picks": picks}
+def get_trending_picks(live: int = Query(0)):
+    if live:
+        picks = ORCH.refresh_top_picks_live_quotes(limit=6, min_ttl_sec=3.5)
+    else:
+        picks = ORCH.trending_picks or ORCH._build_trending_picks_snapshot(max_picks=12)
+    mkt = ORCH.market_calendar.get_market_status(latest_data_ist=ORCH.scanner_updated_ist)
+    return {
+        "ok": True,
+        "updated_ist": ORCH.scanner_updated_ist,
+        "live_updated_ist": (picks[0].get("entry_updated_ist") if picks else ORCH.scanner_updated_ist),
+        "rejected_symbols": ORCH.get_rejected_top_symbols(),
+        "trending_picks": picks,
+        "market_status": mkt,
+    }
+
+
+@app.post("/api/trending/reject")
+def reject_trending_pick(req: TrendingRejectRequest):
+    sym = req.symbol.strip().upper()
+    if not sym or not _SYMBOL_INPUT_RE.match(sym):
+        raise HTTPException(status_code=400, detail="Invalid symbol format")
+    out = ORCH.reject_top_pick(sym, exchange=req.exchange or "NSE")
+    if not out.get("ok"):
+        raise HTTPException(status_code=400, detail=out.get("error") or "Unable to reject symbol")
+    return {**out, "state": ORCH.get_dashboard_state()}
+
+
+@app.post("/api/trending/reset-rejected")
+def reset_rejected_trending_picks(req: Optional[TrendingResetRejectRequest] = None):
+    sym = req.symbol.strip().upper() if (req and req.symbol) else None
+    if sym and not _SYMBOL_INPUT_RE.match(sym):
+        raise HTTPException(status_code=400, detail="Invalid symbol format")
+    out = ORCH.reset_rejected_top_picks(symbol=sym)
+    return {**out, "state": ORCH.get_dashboard_state()}
 
 
 @app.get("/ping")

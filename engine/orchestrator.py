@@ -132,6 +132,7 @@ class MultiAgentOrchestrator:
         self.scanner_stats: Dict[str, Any] = {"scan_mode": "LOADING"}
         self.instrument_coverage: Dict[str, Any] = {}
         self.latest_quotes: Dict[str, Dict[str, Any]] = {}
+        self._last_top_live_quote_ts: float = 0.0
         self.last_planner_slot: str = ""
         self.last_daily_picks_date: str = ""
         self.sse_clients: List[queue.Queue] = []
@@ -237,7 +238,7 @@ class MultiAgentOrchestrator:
             try:
                 rows = self.refresh_cash_scanner(force=True)
                 if rows:
-                    self.refresh_trending_picks(max_picks=6, deep_analyze_count=3)
+                    self.refresh_trending_picks(max_picks=12, deep_analyze_count=3)
                     self.broadcast_state()
                     logger.info(
                         f"API market-data refresh populated {len(rows)} NSE/BSE stocks; "
@@ -257,10 +258,23 @@ class MultiAgentOrchestrator:
             except Exception:
                 is_open = False
 
-            # Refresh every five minutes during market hours; less often when closed.
+            # Refresh full universe every 5 min when open (or 1h when closed), while ticking active Top picks every 15s for connected SSE clients.
             wait_seconds = 300 if (is_open or not rows) else 3600
-            if self._market_data_stop_event.wait(wait_seconds):
-                break
+            if is_open and rows:
+                deadline = time.time() + wait_seconds
+                while time.time() < deadline:
+                    step = min(15.0, max(1.0, deadline - time.time()))
+                    if self._market_data_stop_event.wait(step):
+                        return
+                    if self.sse_clients:
+                        try:
+                            self.refresh_top_picks_live_quotes(limit=6, min_ttl_sec=12.0)
+                            self.broadcast_state()
+                        except Exception:
+                            pass
+            else:
+                if self._market_data_stop_event.wait(wait_seconds):
+                    break
 
     def _initial_warmup(self):
         try:
@@ -702,7 +716,14 @@ class MultiAgentOrchestrator:
                 self.scanner_last_refresh_ts = time.time()
                 self.scanner_error = None
                 for r in rows:
-                    self.latest_quotes[r["symbol"]] = r
+                    sym_k = r["symbol"]
+                    ex_k = str(r.get("exchange") or "NSE").upper().strip()
+                    existing_rt = self.latest_quotes.get(f"{ex_k}:{sym_k}") or self.latest_quotes.get(sym_k) or {}
+                    if (time.time() - float(existing_rt.get("_rt_ts") or 0.0)) < 60.0 and float(existing_rt.get("ltp") or 0.0) > 0:
+                        r["ltp"] = round(float(existing_rt["ltp"]), 2)
+                        continue
+                    self.latest_quotes[sym_k] = r
+                    self.latest_quotes[f"{ex_k}:{sym_k}"] = r
                 self.adapters_health["yfinance"] = {
                     "status": "OK",
                     "last_ok_ist": self.scanner_updated_ist,
@@ -1000,7 +1021,256 @@ class MultiAgentOrchestrator:
                     return
                 time.sleep(1.0)
 
-    def _score_trending_candidates(self, stocks: List[Dict[str, Any]], max_picks: int = 6) -> List[Dict[str, Any]]:
+    @staticmethod
+    def _normalize_clean_symbol(symbol: str, exchange: Optional[str] = None) -> str:
+        raw = str(symbol or "").strip().upper()
+        if not raw:
+            return ""
+        try:
+            _, clean_sym = _parse_exchange_and_symbol(raw, exchange=exchange)
+            return clean_sym
+        except Exception:
+            if ":" in raw:
+                raw = raw.split(":", 1)[1]
+            return raw.replace(".NS", "").replace(".BO", "").strip()
+
+    def get_rejected_top_symbols(self) -> List[str]:
+        """Return today's IST rejected Top Picks symbols persisted in app_settings."""
+        today_ist = datetime.datetime.now(IST).strftime("%Y-%m-%d")
+        raw = self.storage.get_setting("top3_rejected_symbols")
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw)
+        except Exception:
+            return []
+        if not isinstance(data, dict) or str(data.get("date") or "") != today_ist:
+            return []
+        out: List[str] = []
+        seen = set()
+        for item in (data.get("symbols") or []):
+            clean = self._normalize_clean_symbol(str(item))
+            if clean and clean not in seen:
+                seen.add(clean)
+                out.append(clean)
+        return out
+
+    def _save_rejected_top_symbols(self, symbols: List[str]) -> List[str]:
+        today_ist = datetime.datetime.now(IST).strftime("%Y-%m-%d")
+        clean_list: List[str] = []
+        seen = set()
+        for item in symbols:
+            clean = self._normalize_clean_symbol(str(item))
+            if clean and clean not in seen:
+                seen.add(clean)
+                clean_list.append(clean)
+        self.storage.set_setting(
+            "top3_rejected_symbols",
+            json.dumps({"date": today_ist, "symbols": clean_list}),
+        )
+        return clean_list
+
+    def reject_top_pick(self, symbol: str, exchange: str = "NSE") -> Dict[str, Any]:
+        """Reject an individual Top Pick for today's IST session and immediately promote a replacement."""
+        clean_sym = self._normalize_clean_symbol(symbol, exchange=exchange)
+        if not clean_sym:
+            return {"ok": False, "error": "Missing valid stock symbol"}
+        rejected = self.get_rejected_top_symbols()
+        if clean_sym not in rejected:
+            rejected.append(clean_sym)
+            rejected = self._save_rejected_top_symbols(rejected)
+        picks = self.refresh_trending_picks(max_picks=12, deep_analyze_count=2)
+        self.broadcast_state()
+        return {
+            "ok": True,
+            "rejected_symbol": clean_sym,
+            "rejected_symbols": rejected,
+            "trending_picks": picks,
+        }
+
+    def reset_rejected_top_picks(self, symbol: Optional[str] = None) -> Dict[str, Any]:
+        """Restore either one rejected stock or all rejected Top Picks for today."""
+        current = self.get_rejected_top_symbols()
+        if symbol:
+            target = self._normalize_clean_symbol(symbol)
+            remaining = [s for s in current if s != target]
+        else:
+            remaining = []
+        saved = self._save_rejected_top_symbols(remaining)
+        picks = self.refresh_trending_picks(max_picks=12, deep_analyze_count=1)
+        self.broadcast_state()
+        return {
+            "ok": True,
+            "rejected_symbols": saved,
+            "trending_picks": picks,
+        }
+
+    def _sync_pick_with_live_price(
+        self,
+        pick: Dict[str, Any],
+        live_ltp: float,
+        cap_val: float,
+        max_risk_pct: float,
+        risk_budget_val: float,
+        quote_ts: Optional[str] = None,
+        pct_change: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Keep Entry synchronized with live market price and re-anchor SL/T1/T2 cleanly at >= 1:3 R:R."""
+        if live_ltp <= 0:
+            return pick
+        updated = dict(pick)
+        new_entry = round(float(live_ltp), 2)
+        updated["ltp"] = new_entry
+        if pct_change is not None:
+            updated["pct_change"] = round(float(pct_change), 2)
+
+        old_entry = float(updated.get("entry") or 0.0)
+        old_sl = float(updated.get("sl") or 0.0)
+        cand_dir = str(updated.get("candidate_direction") or updated.get("direction") or "LONG").upper()
+        if cand_dir not in ("LONG", "SHORT"):
+            cand_dir = "LONG"
+
+        if old_entry <= 0 or old_sl <= 0 or abs(new_entry - old_entry) >= 0.01:
+            atr = max(0.5, float(updated.get("atr_14") or (new_entry * 0.015)))
+            base_r = round(abs(old_entry - old_sl), 2) if (old_entry > 0 and old_sl > 0) else 0.0
+            min_r = max(0.05, round(new_entry * 0.004, 2))
+            max_r = max(min_r, round(max(1.8 * atr, new_entry * 0.015), 2))
+            if base_r <= 0:
+                base_r = round(min(new_entry * 0.0125, max(0.3, new_entry * 0.005, 0.28 * atr)), 2)
+            r_dist = round(min(max_r, max(min_r, base_r)), 2)
+
+            if cand_dir == "SHORT":
+                sl = round(new_entry + r_dist, 2)
+                actual_r = max(0.05, round(sl - new_entry, 2))
+                t1 = round(max(0.5, new_entry - 3.0 * actual_r), 2)
+                t2 = round(max(0.5, new_entry - 4.0 * actual_r), 2)
+            else:
+                sl = round(max(0.5, new_entry - r_dist), 2)
+                actual_r = max(0.05, round(new_entry - sl, 2))
+                t1 = round(new_entry + 3.0 * actual_r, 2)
+                t2 = round(new_entry + 4.0 * actual_r, 2)
+
+            updated["entry"] = new_entry
+            updated["sl"] = sl
+            updated["t1"] = t1
+            updated["t2"] = t2
+            updated["rr"] = round(abs(t1 - new_entry) / actual_r, 2)
+            updated["qty_shares"] = max(
+                1,
+                min(
+                    int(cap_val // max(1.0, new_entry)),
+                    int(risk_budget_val // max(0.05, actual_r)),
+                ),
+            )
+            updated["entry_live_synced"] = True
+
+        if quote_ts:
+            updated["entry_updated_ist"] = quote_ts
+        return updated
+
+    def refresh_top_picks_live_quotes(self, limit: int = 6, min_ttl_sec: float = 3.5) -> List[Dict[str, Any]]:
+        """Fetch live 1m quotes for visible Top candidates and continuously update Entry/SL/T1/T2."""
+        with self.lock:
+            has_scanner = bool(self.scanner_stocks)
+            has_picks = bool(self.trending_picks)
+        if not has_picks and has_scanner:
+            snapshot = self._build_trending_picks_snapshot(max_picks=12)
+            with self.lock:
+                if not self.trending_picks:
+                    self.trending_picks = snapshot
+
+        rejected_set = set(self.get_rejected_top_symbols())
+        with self.lock:
+            current_picks = [dict(p) for p in self.trending_picks if self._normalize_clean_symbol(p.get("symbol", "")) not in rejected_set]
+
+        if not current_picks:
+            return []
+
+        now_ts = time.time()
+        cap_prof = self.get_user_capital_profile()
+        cap_val = float(cap_prof["capital_inr"])
+        max_risk_pct = min(2.0, max(0.1, float(settings.trading.MAX_RISK_PER_TRADE_PCT)))
+        risk_budget_val = round(cap_val * (max_risk_pct / 100.0), 2)
+
+        non_penny = [p for p in current_picks if float(p.get("ltp") or p.get("entry") or 0.0) >= 90.0]
+        remainder = [p for p in current_picks if float(p.get("ltp") or p.get("entry") or 0.0) < 90.0]
+        targets = (non_penny + remainder)[:max(1, int(limit))]
+
+        fetched: Dict[str, Dict[str, Any]] = {}
+        if (now_ts - float(self._last_top_live_quote_ts or 0.0)) >= max(1.0, float(min_ttl_sec)):
+            def _fetch_live(p: Dict[str, Any]):
+                sym = str(p.get("symbol") or "").upper()
+                ex = str(p.get("exchange") or "NSE").upper()
+                if not sym:
+                    return None
+                try:
+                    if hasattr(self.market_adapter, "get_realtime_poll_quote"):
+                        q = self.market_adapter.get_realtime_poll_quote(sym, exchange=ex, ttl_sec=max(2.0, float(min_ttl_sec)))
+                    else:
+                        q = self.market_adapter.get_quote(sym, exchange=ex)
+                    if q and float(q.get("ltp") or 0.0) > 0:
+                        return f"{ex}:{sym}", sym, ex, q
+                except Exception:
+                    return None
+                return None
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, max(1, len(targets)))) as pool:
+                for res in pool.map(_fetch_live, targets):
+                    if res:
+                        ckey, sym, ex, q = res
+                        q = dict(q)
+                        q["_rt_ts"] = time.time()
+                        fetched[ckey] = {"sym": sym, "ex": ex, "q": q}
+
+            self._last_top_live_quote_ts = time.time()
+
+        now_ist = now_ist_str()
+        with self.lock:
+            for ckey, info in fetched.items():
+                sym = info["sym"]
+                q = info["q"]
+                self.latest_quotes[ckey] = q
+                self.latest_quotes[sym] = q
+                live_px = float(q.get("ltp") or 0.0)
+                prev_close = float(q.get("prev_close") or 0.0)
+                for row in self.scanner_stocks:
+                    row_ex = str(row.get("exchange") or "NSE").upper()
+                    if row.get("symbol") == sym and row_ex == info["ex"] and live_px > 0:
+                        row["ltp"] = round(live_px, 2)
+                        if prev_close > 0:
+                            row["pct_change"] = round(((live_px - prev_close) / prev_close) * 100.0, 2)
+
+            synced_picks: List[Dict[str, Any]] = []
+            for p in current_picks:
+                sym = str(p.get("symbol") or "").upper()
+                ex = str(p.get("exchange") or "NSE").upper()
+                q = self.latest_quotes.get(f"{ex}:{sym}") or self.latest_quotes.get(sym) or {}
+                live_px = float(q.get("ltp") or p.get("ltp") or 0.0)
+                prev_close = float(q.get("prev_close") or 0.0)
+                pct_val = round(((live_px - prev_close) / prev_close) * 100.0, 2) if (live_px > 0 and prev_close > 0) else q.get("pct_change")
+                q_ts = q.get("retrieval_timestamp") or q.get("source_timestamp") or now_ist
+                synced_picks.append(
+                    self._sync_pick_with_live_price(
+                        p,
+                        live_ltp=live_px,
+                        cap_val=cap_val,
+                        max_risk_pct=max_risk_pct,
+                        risk_budget_val=risk_budget_val,
+                        quote_ts=q_ts,
+                        pct_change=pct_val,
+                    )
+                )
+            for idx, item in enumerate(synced_picks, 1):
+                item["rank"] = idx
+            self.trending_picks = synced_picks
+            return [dict(x) for x in synced_picks]
+
+    def _score_trending_candidates(
+        self,
+        stocks: List[Dict[str, Any]],
+        max_picks: int = 12,
+        exclude_rejected: bool = True,
+    ) -> List[Dict[str, Any]]:
         news_rows = self.storage.get_recent_news(limit=40)
         news_counts: Dict[str, int] = {}
         news_headline: Dict[str, str] = {}
@@ -1010,12 +1280,15 @@ class MultiAgentOrchestrator:
                 news_counts[tk] = news_counts.get(tk, 0) + 1
                 news_headline.setdefault(tk, str(item.get("title") or ""))
 
+        rejected_set = set(self.get_rejected_top_symbols()) if exclude_rejected else set()
         min_px = float(settings.trading.MIN_STOCK_PRICE_INR)
         ranked: List[Dict[str, Any]] = []
         for s in stocks:
             if float(s.get("ltp") or 0.0) < min_px:
                 continue
-            sym = s["symbol"]
+            sym = str(s["symbol"]).upper().strip()
+            if self._normalize_clean_symbol(sym, s.get("exchange")) in rejected_set:
+                continue
             n_hits = news_counts.get(sym, 0)
             upcoming_bonus = 14.0 if (s.get("is_upcoming") or (float(s.get("vol_surge") or 0) >= 1.2 and abs(float(s.get("pct_change") or 0)) >= 0.7)) else 0.0
             new_ipo_bonus = 8.0 if s.get("is_new") else 0.0
@@ -1024,16 +1297,22 @@ class MultiAgentOrchestrator:
         ranked.sort(key=lambda x: x["_trend_score"], reverse=True)
         return ranked[:max(1, max_picks)]
 
-    def _build_trending_picks_snapshot(self, max_picks: int = 6) -> List[Dict[str, Any]]:
+    def _build_trending_picks_snapshot(self, max_picks: int = 12) -> List[Dict[str, Any]]:
         candidates = self._score_trending_candidates(self.scanner_stocks, max_picks=max_picks)
         picks: List[Dict[str, Any]] = []
+        cap_prof = self.get_user_capital_profile()
+        cap_val = float(cap_prof["capital_inr"])
+        max_risk_pct = min(2.0, max(0.1, float(settings.trading.MAX_RISK_PER_TRADE_PCT)))
+        risk_budget_val = round(cap_val * (max_risk_pct / 100.0), 2)
         for idx, s in enumerate(candidates, 1):
             sym = s["symbol"]
             ex = str(s.get("exchange") or "NSE").upper().strip()
             cached = self.analysis_cache.get(f"{ex}:{sym}") or self.analysis_cache.get(sym)
             dec = (cached or {}).get("decision") or {}
             ind = (cached or {}).get("indicators") or {}
-            ltp = float(ind.get("ltp") or s.get("ltp") or 0.0)
+            live_q = self.latest_quotes.get(f"{ex}:{sym}") or self.latest_quotes.get(sym) or {}
+            live_q_ltp = float(live_q.get("ltp") or 0.0)
+            ltp = live_q_ltp if live_q_ltp > 0 else float(s.get("ltp") or ind.get("ltp") or 0.0)
             atr = max(0.5, float(ind.get("atr") or s.get("atr_14") or (ltp * 0.015)))
             quality = (cached or {}).get("data_quality") or {}
             validated = (
@@ -1079,10 +1358,6 @@ class MultiAgentOrchestrator:
 
             conf = int((cached or {}).get("confidence") or min(88, max(50, int(45 + float(s.get("priority_score") or 20) * 0.45))))
             aiml = (cached or {}).get("aiml") or {}
-            cap_prof = self.get_user_capital_profile()
-            cap_val = float(cap_prof["capital_inr"])
-            max_risk_pct = min(2.0, max(0.1, float(settings.trading.MAX_RISK_PER_TRADE_PCT)))
-            risk_budget_val = round(cap_val * (max_risk_pct / 100.0), 2)
             fallback_qty = max(
                 1,
                 min(
@@ -1090,7 +1365,7 @@ class MultiAgentOrchestrator:
                     int(risk_budget_val // max(0.05, abs(entry - sl))),
                 ),
             )
-            picks.append({
+            pick_item = {
                 "rank": idx,
                 "symbol": sym,
                 "exchange": ex,
@@ -1120,26 +1395,42 @@ class MultiAgentOrchestrator:
                 "signal_active": bool(validated),
                 "signal_status": "CONFIRMED" if validated else ("STALE_DATA" if cached and quality.get("freshness") == "STALE" else "WAITING_FOR_VALIDATED_SIGNAL"),
                 "updated_ist": (cached or {}).get("updated_ist") or self.scanner_updated_ist or now_ist_str(),
-            })
+                "entry_updated_ist": live_q.get("retrieval_timestamp") or live_q.get("source_timestamp") or (cached or {}).get("updated_ist") or self.scanner_updated_ist or now_ist_str(),
+                "entry_live_synced": False,
+            }
+            if ltp > 0 and abs(ltp - entry) >= 0.01:
+                pick_item = self._sync_pick_with_live_price(
+                    pick_item,
+                    live_ltp=ltp,
+                    cap_val=cap_val,
+                    max_risk_pct=max_risk_pct,
+                    risk_budget_val=risk_budget_val,
+                    quote_ts=live_q.get("retrieval_timestamp") or live_q.get("source_timestamp") or now_ist_str(),
+                )
+            picks.append(pick_item)
         return picks
 
     def _get_cached_analysis_entry(self, sym: str, exchange: str = "NSE") -> Optional[Dict[str, Any]]:
         ex = str(exchange or "NSE").upper().strip()
         return self.analysis_cache.get(f"{ex}:{sym}") or self.analysis_cache.get(sym)
 
-    def refresh_trending_picks(self, max_picks: int = 6, deep_analyze_count: int = 3) -> List[Dict[str, Any]]:
+    def refresh_trending_picks(self, max_picks: int = 12, deep_analyze_count: int = 3) -> List[Dict[str, Any]]:
         if not self.scanner_stocks:
             self.refresh_cash_scanner(force=True)
         candidates = self._score_trending_candidates(self.scanner_stocks, max_picks=max_picks)
-        # Prioritize non-penny Top 3 candidates first, then refresh oldest cached entries
+        # Prioritize top 3 non-penny (>=90) unrejected candidates first, then refresh oldest cached entries
         analyzed_now = 0
         now_ts = time.time()
         min_home_px = 90.0
+        top3_home_syms = {
+            c["symbol"]
+            for c in [c for c in candidates if float(c.get("ltp") or 0.0) >= min_home_px][:3]
+        }
         indexed = list(enumerate(candidates))
         ordered = sorted(
             indexed,
             key=lambda pair: (
-                0 if float(pair[1].get("ltp") or 0.0) >= min_home_px and pair[0] < 3 else 1,
+                0 if pair[1]["symbol"] in top3_home_syms else 1,
                 float((self._get_cached_analysis_entry(pair[1]["symbol"], pair[1].get("exchange", "NSE")) or {}).get("_cached_ts", 0.0)),
                 pair[0],
             ),
@@ -2869,8 +3160,35 @@ class MultiAgentOrchestrator:
             agent_status_list = list(self.agent_status.values())
             adapters_health = {k: dict(v) for k, v in self.adapters_health.items()}
             trending_picks = list(self.trending_picks)
+        rejected_top_symbols = self.get_rejected_top_symbols()
+        rejected_set = set(rejected_top_symbols)
         if not trending_picks and scanner:
-            trending_picks = self._build_trending_picks_snapshot(max_picks=6)
+            trending_picks = self._build_trending_picks_snapshot(max_picks=12)
+        elif trending_picks:
+            cap_prof = self.get_user_capital_profile()
+            cap_val = float(cap_prof["capital_inr"])
+            max_risk_pct = min(2.0, max(0.1, float(settings.trading.MAX_RISK_PER_TRADE_PCT)))
+            risk_budget_val = round(cap_val * (max_risk_pct / 100.0), 2)
+            filtered_synced: List[Dict[str, Any]] = []
+            for p in trending_picks:
+                sym = str(p.get("symbol") or "").upper()
+                ex = str(p.get("exchange") or "NSE").upper()
+                if self._normalize_clean_symbol(sym, ex) in rejected_set:
+                    continue
+                q = quotes_snapshot.get(f"{ex}:{sym}") or quotes_snapshot.get(sym) or {}
+                live_px = float(q.get("ltp") or 0.0)
+                if live_px > 0:
+                    p = self._sync_pick_with_live_price(
+                        p,
+                        live_ltp=live_px,
+                        cap_val=cap_val,
+                        max_risk_pct=max_risk_pct,
+                        risk_budget_val=risk_budget_val,
+                        quote_ts=q.get("retrieval_timestamp") or q.get("source_timestamp"),
+                        pct_change=q.get("pct_change"),
+                    )
+                filtered_synced.append(p)
+            trending_picks = filtered_synced
 
         # Enrich watchlist with real-time 09:15 IST gap validity check
         wl = self.storage.get_latest_watchlist()
@@ -3050,6 +3368,7 @@ class MultiAgentOrchestrator:
             },
             "topology_3d": topology_3d,
             "trending_picks": trending_picks,
+            "rejected_top_symbols": rejected_top_symbols,
             "phase_signals": list(self.phase_signals),
             "daily_picks": daily_picks,
             "held_positions": self.storage.get_active_user_positions(),
