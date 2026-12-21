@@ -102,7 +102,7 @@ function renderNavMenus(router) {
 
   // Optional desktop compact rail (>=1200px) mirrors key quick routes
   const railLinks = document.getElementById("dx-rail-links");
-  const pinnedIds = ["home", "signals", "pro-chart", "smc-chart", "technical", "planner", "scanner", "risk-desk", "news", "assistant", "paper-trading", "backtest", "journal", "alerts", "settings"];
+  const pinnedIds = ["home", "signals", "pro-chart", "smc-chart", "technical", "planner", "scanner", "risk-desk", "news", "ai-model", "assistant", "paper-trading", "backtest", "journal", "alerts", "settings"];
   const byId = Object.fromEntries(NAV_GROUPS.flatMap((g) => g.items).map((x) => [x.id, x]));
   if (railLinks) {
     railLinks.innerHTML = pinnedIds.map((id) => {
@@ -534,6 +534,9 @@ function boot() {
       .dx-auth-err { color:#f87171; font-size:0.82rem; min-height:18px; margin-bottom:10px; }
       .dx-auth-btn { width:100%; padding:11px 14px; border:0; border-radius:10px; background:linear-gradient(135deg,#d4af37,#b8860b); color:#0b0e16; font-weight:700; font-size:0.95rem; cursor:pointer; }
       .dx-auth-btn:disabled { opacity:0.6; cursor:not-allowed; }
+      .dx-auth-tabs { display:flex; gap:6px; background:#0b0e16; border:1px solid rgba(148,163,184,0.28); border-radius:10px; padding:4px; margin-bottom:18px; }
+      .dx-auth-tab { flex:1; padding:8px 10px; border:0; border-radius:7px; background:none; color:#94a3b8; font-weight:700; font-size:0.9rem; cursor:pointer; }
+      .dx-auth-tab.active { background:linear-gradient(135deg,#d4af37,#b8860b); color:#0b0e16; }
       .dx-auth-link { display:inline-block; margin-top:12px; background:none; border:0; color:#d4af37; font-size:0.82rem; cursor:pointer; padding:0; text-decoration:underline; }
     `;
     document.head.appendChild(st);
@@ -560,6 +563,15 @@ function boot() {
     const registered = Boolean(st?.registered);
     const deviceTrusted = Boolean(st?.device_trusted);
     let usePasswordFallback = !deviceTrusted;
+    // Both tabs are always available: a new person can sign up even when
+    // accounts already exist, and an existing user can sign in on a fresh
+    // install. Only the starting tab depends on the current state.
+    let authMode = registered || deviceTrusted ? "signin" : "signup";
+    const authTabs = () => `
+      <div class="dx-auth-tabs" role="tablist" aria-label="Sign in or sign up">
+        <button type="button" role="tab" data-auth-tab="signin" aria-selected="${authMode === "signin"}" class="dx-auth-tab${authMode === "signin" ? " active" : ""}">Sign In</button>
+        <button type="button" role="tab" data-auth-tab="signup" aria-selected="${authMode === "signup"}" class="dx-auth-tab${authMode === "signup" ? " active" : ""}">Sign Up</button>
+      </div>`;
 
     const authBullHeader = `
       <div class="dx-auth-bull-wrap" aria-hidden="true">
@@ -568,18 +580,19 @@ function boot() {
       </div>`;
 
     const draw = () => {
-      if (!registered) {
+      if (authMode === "signup") {
         gate.innerHTML = `
           <form class="dx-auth-card" id="dx-reg-form">
             ${authBullHeader}
-            <h2 class="dx-auth-title">Create DHANVIX Account</h2>
-            <p class="dx-auth-sub">Register once with email, password &amp; a 4-digit PIN. Next time on this device you only need your 4-digit PIN.</p>
+            ${authTabs()}
+            <h2 class="dx-auth-title">Sign Up for DHANVIX</h2>
+            <p class="dx-auth-sub">Create a new account with email, password &amp; a 4-digit PIN. Next time on this device you only need your 4-digit PIN.</p>
             <div class="dx-auth-field"><label for="auth-email">Email</label><input id="auth-email" type="email" required autocomplete="email" placeholder="you@example.com" /></div>
             <div class="dx-auth-field"><label for="auth-pw">Password (min 6 chars)</label><input id="auth-pw" type="password" required minlength="6" autocomplete="new-password" /></div>
             <div class="dx-auth-field"><label for="auth-pin">4-Digit PIN</label><input id="auth-pin" class="dx-auth-pin" type="password" inputmode="numeric" pattern="\\d{4}" maxlength="4" required placeholder="••••" /></div>
             <div class="dx-auth-field"><label for="auth-pin2">Confirm 4-Digit PIN</label><input id="auth-pin2" class="dx-auth-pin" type="password" inputmode="numeric" pattern="\\d{4}" maxlength="4" required placeholder="••••" /></div>
             <div class="dx-auth-err" id="dx-auth-err"></div>
-            <button type="submit" class="dx-auth-btn" id="dx-auth-submit">Register &amp; Open Cockpit</button>
+            <button type="submit" class="dx-auth-btn" id="dx-auth-submit">Sign Up &amp; Open Cockpit</button>
           </form>`;
         const form = document.getElementById("dx-reg-form");
         form?.addEventListener("submit", async (e) => {
@@ -602,7 +615,7 @@ function boot() {
             const data = await r.json().catch(() => ({}));
             if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
             startDashboard();
-            showToast("Account registered & unlocked", "pos");
+            showToast("Account created & unlocked", "pos");
           } catch (err) {
             errEl.textContent = err.message;
           } finally { btn.disabled = false; }
@@ -611,7 +624,8 @@ function boot() {
         gate.innerHTML = `
           <form class="dx-auth-card" id="dx-pin-form">
             ${authBullHeader}
-            <h2 class="dx-auth-title">Unlock DHANVIX</h2>
+            ${authTabs()}
+            <h2 class="dx-auth-title">Sign In to DHANVIX</h2>
             <p class="dx-auth-sub">${st?.email ? `Account: ${esc(st.email)} · ` : ""}Enter your 4-digit PIN to continue.</p>
             <div class="dx-auth-field"><label for="auth-login-pin">4-Digit PIN</label><input id="auth-login-pin" class="dx-auth-pin" type="password" inputmode="numeric" pattern="\\d{4}" maxlength="4" required autofocus placeholder="••••" /></div>
             <div class="dx-auth-err" id="dx-auth-err"></div>
@@ -649,8 +663,9 @@ function boot() {
         gate.innerHTML = `
           <form class="dx-auth-card" id="dx-pw-form">
             ${authBullHeader}
+            ${authTabs()}
             <h2 class="dx-auth-title">Sign In to DHANVIX</h2>
-            <p class="dx-auth-sub">${deviceTrusted ? "Enter your registered email and password." : "New device detected. Verify with your registered email and password first; future logins on this device will use your 4-digit PIN."}</p>
+            <p class="dx-auth-sub">${deviceTrusted ? "Enter your email and password. Use this to switch to a different account." : "Enter your email and password. On this device, future unlocks will use your 4-digit PIN."}</p>
             <div class="dx-auth-field"><label for="auth-login-email">Email</label><input id="auth-login-email" type="email" required autocomplete="email" placeholder="you@example.com" value="" /></div>
             <div class="dx-auth-field"><label for="auth-login-pw">Password</label><input id="auth-login-pw" type="password" required autocomplete="current-password" /></div>
             <div class="dx-auth-err" id="dx-auth-err"></div>
@@ -680,6 +695,9 @@ function boot() {
           } finally { btn.disabled = false; }
         });
       }
+      gate.querySelectorAll("[data-auth-tab]").forEach((tab) => {
+        tab.addEventListener("click", () => { authMode = tab.dataset.authTab; draw(); });
+      });
     };
     draw();
   }

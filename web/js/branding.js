@@ -9,7 +9,7 @@ export const APP_VERSION = "2.5.0-dhanvix";
 /** Official DHANVIX Golden Bull Logo assets (cropped header/drawer emblem + full brand mark) */
 export const DHANVIX_BULL_SVG = `<img src="/assets/dhanvix-emblem.png?v=dhanvix28" alt="DHANVIX Bull Logo" class="dx-bull-logo" width="36" height="36" decoding="async" />`;
 
-export const DHANVIX_FULL_LOGO = `<img src="/assets/dhanvix-logo.png?v=dhanvix28" alt="DHANVIX by CMS Official Logo" class="dx-full-logo" width="96" height="96" decoding="async" />`;
+export const DHANVIX_FULL_LOGO = `<img src="/assets/dhanvix-logo.png?v=dhanvix28" alt="DHANVIX Official Logo" class="dx-full-logo" width="96" height="96" decoding="async" />`;
 
 export function esc(str) {
   return String(str ?? "")
