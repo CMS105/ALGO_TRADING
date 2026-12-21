@@ -32,6 +32,13 @@ export function fmtINR(v, signed = false, decimals = 2) {
   return `${prefix}₹${formatted}`;
 }
 
+/** Trade levels are never zero: a missing level is "—", not ₹0.00.
+ *  (fmtINR(0) stays ₹0.00 for genuine zero P&L.) */
+export function fmtLevel(v) {
+  const num = Number(v);
+  return Number.isFinite(num) && num > 0 ? fmtINR(num) : "—";
+}
+
 export function fmtCompactINR(v) {
   return fmtINR(v, false, 0);
 }
@@ -193,7 +200,10 @@ export function getExchangeBadge(state, exchange = "NSE") {
 /** Distinguish live session freshness from stale / off-hours snapshot timestamps */
 export function getMarketFreshnessSummary(state, cachedAtIst = null) {
   const ms = state?.market_status;
-  const dataTs = ms?.data_freshness?.latest_data_ist || state?.scanner?.updated_ist || state?.updated_ist || cachedAtIst || "—";
+  const scannerTs = ms?.data_freshness?.latest_data_ist || state?.scanner?.updated_ist || state?.updated_ist || null;
+  // cachedAtIst carries the live-quote time during market hours; the scanner
+  // timestamp only moves on a full scan and looked "stuck" while prices ticked.
+  const dataTs = (ms?.is_open && cachedAtIst) ? cachedAtIst : (scannerTs || cachedAtIst || "—");
   const isLive = Boolean(ms?.calendar_verified && ms?.is_open);
   if (!ms || !ms.calendar_verified || ms.status === "UNKNOWN") {
     return {

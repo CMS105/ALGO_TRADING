@@ -140,3 +140,34 @@ def test_no_forced_1_to_3_remnants():
         assert "1:3" not in text, rel
         assert "3.0 * risk_dist" not in text, rel
         assert "4.0 * risk_dist" not in text, rel
+
+
+def test_wait_pick_has_no_levels_and_explains_why():
+    """21-Dec: WAIT cards flipped to Entry=live price, SL/Target ₹0.00 in the
+    live-tick updater, and gave no reason for being WAIT. Backend must send
+    null levels plus gate-by-gate reasons; frontend must never invent levels."""
+    from pathlib import Path
+    o = _orch()
+    o.scanner_stocks = [_stock(ltp=200.0)]
+    o.analysis_cache = {"NSE:ABC": {
+        "confidence": 40,
+        "data_quality": {"is_usable_for_strategy": True, "freshness": "FRESH"},
+        "decision": {"signal_active": False, "risk_approved": False,
+                     "trade_decision": "NO_TRADE", "candidate_direction": "LONG",
+                     "agreeing_factors": 2, "risk_vetoes": ["test veto"],
+                     "strategy_setup": {"direction": "NO_TRADE"}},
+    }}
+    p = o._build_trending_picks_snapshot(max_picks=3)[0]
+    assert p["direction"] == "WAIT" and p["signal_active"] is False
+    assert p["entry"] is None and p["sl"] is None and p["t1"] is None
+    assert "confluence 2/6" in p["wait_reason"]
+    assert "core strategy" in p["wait_reason"]
+    assert "risk veto" in p["wait_reason"]
+
+    root = Path(__file__).resolve().parents[1]
+    trade = (root / "web/js/views_trade.js").read_text()
+    # The exact bug: live tick fell back entry->ltp and levels->0.
+    assert "p.entry || p.ltp" not in trade
+    assert "fmtLevel(entry)" in trade and "fmtLevel(sl)" in trade
+    branding = (root / "web/js/branding.js").read_text()
+    assert "export function fmtLevel" in branding

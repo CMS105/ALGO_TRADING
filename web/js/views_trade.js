@@ -6,7 +6,7 @@
 
 import {
   esc, fmtINR, fmtCompactINR, fmtPct, infoTip, buildPlainEnglishWhy, humanizeTag, cleanEngineSummary,
-  getExchangeBadge, getMarketFreshnessSummary,
+  getExchangeBadge, getMarketFreshnessSummary, fmtLevel,
 } from "/js/branding.js";
 import { openSetupDetailSheet, syncSetupDetailSheetLive, showToast, safeRenderWidget, getRiskSizingProfile, computeSafeSetupQty } from "/js/ui.js";
 
@@ -219,9 +219,9 @@ export function mountHome(mountEl, store, router) {
                 <span class="dx-badge ${dirCls}">${esc(dirLabel)}</span>
               </div>
               <div class="dx-sc-nums">
-                <div><span class="dx-k">Entry (frozen)</span><strong data-live-field="entry">${fmtINR(entry)}</strong></div>
-                <div><span class="dx-k">Stop Loss</span><strong class="neg" data-live-field="sl">${fmtINR(sl)}</strong></div>
-                <div><span class="dx-k">Target 1</span><strong class="pos" data-live-field="t1">${fmtINR(t1)}</strong></div>
+                <div><span class="dx-k">Entry (frozen)</span><strong data-live-field="entry">${fmtLevel(entry)}</strong></div>
+                <div><span class="dx-k">Stop Loss</span><strong class="neg" data-live-field="sl">${fmtLevel(sl)}</strong></div>
+                <div><span class="dx-k">Target 1</span><strong class="pos" data-live-field="t1">${fmtLevel(t1)}</strong></div>
               </div>
               <div class="dx-conviction">
                 <div class="dx-conv-top">
@@ -232,6 +232,7 @@ export function mountHome(mountEl, store, router) {
               </div>
               ${isPro && p.ml_prob ? `<div class="dx-muted-sm">AI Model: ${esc(humanizeTag(p.ml_direction || "NEUTRAL"))} ${p.ml_prob}%${p.ml_regime ? ` · ${esc(humanizeTag(p.ml_regime))}` : ""}</div>` : ""}
               <p class="dx-sc-why">${esc(why)}</p>
+              ${dir === "WAIT" && p.wait_reason ? `<p class="dx-muted-sm">Why WAIT: ${esc(p.wait_reason)}</p>` : ""}
               <div class="dx-sc-actions">
                 <button type="button" class="dx-btn-gold dx-btn-sm" data-val-idx="${i}">Check Setup</button>
                 <button type="button" class="dx-btn-outline dx-btn-sm" data-chart-idx="${i}">Open Chart</button>
@@ -467,10 +468,13 @@ export function mountHome(mountEl, store, router) {
       }
       nextPicks.forEach((p, idx) => {
         const prev = currentPicks[idx] || {};
-        const prevEntry = Number(prev.entry || prev.ltp || 0);
-        const entry = Number(p.entry || p.ltp || 0);
-        const sl = Number(p.sl || 0);
-        const t1 = Number(p.t1 || 0);
+        // WAIT picks have no levels: entry must not fall back to the live
+        // price and SL/target must not become 0 (the ₹0.00 flip-flop bug).
+        const isWait = String(p.direction || "WAIT").toUpperCase() === "WAIT" || !p.signal_active;
+        const prevEntry = Number(prev.entry) > 0 ? Number(prev.entry) : null;
+        const entry = !isWait && Number(p.entry) > 0 ? Number(p.entry) : null;
+        const sl = !isWait && Number(p.sl) > 0 ? Number(p.sl) : null;
+        const t1 = !isWait && Number(p.t1) > 0 ? Number(p.t1) : null;
         const safeQty = computeSafeSetupQty(store.state, entry, sl);
         currentPicks[idx] = p;
 
@@ -481,12 +485,12 @@ export function mountHome(mountEl, store, router) {
           const slEl = card.querySelector('[data-live-field="sl"]');
           const t1El = card.querySelector('[data-live-field="t1"]');
           const qtyEl = card.querySelector('[data-live-field="qty"]');
-          if (ltpEl) ltpEl.textContent = fmtINR(p.ltp || entry);
-          if (enEl) enEl.textContent = fmtINR(entry);
-          if (slEl) slEl.textContent = fmtINR(sl);
-          if (t1El) t1El.textContent = fmtINR(t1);
+          if (ltpEl) ltpEl.textContent = fmtINR(p.ltp);
+          if (enEl) enEl.textContent = fmtLevel(entry);
+          if (slEl) slEl.textContent = fmtLevel(sl);
+          if (t1El) t1El.textContent = fmtLevel(t1);
           if (qtyEl) qtyEl.textContent = `${safeQty} sh`;
-          if (prevEntry > 0 && entry > 0 && Math.abs(entry - prevEntry) >= 0.01) {
+          if (prevEntry && entry && Math.abs(entry - prevEntry) >= 0.01) {
             const tickCls = entry > prevEntry ? "dx-tick-up" : "dx-tick-down";
             [ltpEl, enEl].forEach((el) => {
               if (!el) return;
