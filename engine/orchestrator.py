@@ -1352,6 +1352,29 @@ class MultiAgentOrchestrator:
                 # for an unvalidated pick is what made picks look tradeable.
                 entry = sl = t1 = t2 = rr = None
 
+            # Gate-by-gate rejection reasons, so a WAIT card can say WHY it
+            # is not a trade instead of looking broken. No gate is loosened.
+            wait_reasons: List[str] = []
+            if not validated:
+                if not cached:
+                    wait_reasons.append("deep analysis pending")
+                else:
+                    if quality.get("is_usable_for_strategy") is not True or str(quality.get("freshness") or "").upper() == "STALE":
+                        wait_reasons.append(f"data {str(quality.get('freshness') or 'unusable').lower()}")
+                    agreeing_n = int(dec.get("agreeing_factors") or 0)
+                    if agreeing_n < settings.trading.MIN_AGREEING_FACTORS:
+                        wait_reasons.append(f"confluence {agreeing_n}/6 (needs {settings.trading.MIN_AGREEING_FACTORS})")
+                    core_dir = str((dec.get("strategy_setup") or {}).get("direction") or "").upper()
+                    if core_dir != cand_dir:
+                        wait_reasons.append(f"core strategy {core_dir or 'no setup'}")
+                    if dec.get("risk_vetoes"):
+                        wait_reasons.append("risk veto: " + "; ".join(str(v) for v in dec["risk_vetoes"][:2]))
+                    elif dec.get("risk_approved") is not True:
+                        wait_reasons.append("risk not approved")
+                    if dec.get("strategy_disabled"):
+                        wait_reasons.append("strategy disabled")
+                    if not wait_reasons:
+                        wait_reasons.append("awaiting validated signal")
             momentum_score = round(float(s.get("priority_score") or 0.0), 1)
             conf = int((cached or {}).get("confidence")) if (validated and (cached or {}).get("confidence")) else None
             aiml = (cached or {}).get("aiml") or {}
@@ -1391,6 +1414,8 @@ class MultiAgentOrchestrator:
                 "analyzed": bool(cached),
                 "signal_active": bool(validated),
                 "signal_status": "CONFIRMED" if validated else ("STALE_DATA" if cached and quality.get("freshness") == "STALE" else "WAITING_FOR_VALIDATED_SIGNAL"),
+                "wait_reasons": wait_reasons,
+                "wait_reason": "; ".join(wait_reasons),
                 "updated_ist": (cached or {}).get("updated_ist") or self.scanner_updated_ist or now_ist_str(),
                 "entry_updated_ist": live_q.get("retrieval_timestamp") or live_q.get("source_timestamp") or (cached or {}).get("updated_ist") or self.scanner_updated_ist or now_ist_str(),
                 "entry_live_synced": False,

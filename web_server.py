@@ -524,10 +524,13 @@ def get_trending_picks(live: int = Query(0)):
     else:
         picks = ORCH.trending_picks or ORCH._build_trending_picks_snapshot(max_picks=12)
     mkt = ORCH.market_calendar.get_market_status(latest_data_ist=ORCH.scanner_updated_ist)
+    # Live-quote time, not scanner time: the scanner timestamp only moves on
+    # a full scan and made the feed label look stuck while prices ticked.
+    quote_times = [str(p.get("quote_updated_ist")) for p in picks if p.get("quote_updated_ist")]
     return {
         "ok": True,
         "updated_ist": ORCH.scanner_updated_ist,
-        "live_updated_ist": ORCH.scanner_updated_ist,
+        "live_updated_ist": max(quote_times) if quote_times else ORCH.scanner_updated_ist,
         "rejected_symbols": ORCH.get_rejected_top_symbols(),
         "trending_picks": picks,
         "market_status": mkt,

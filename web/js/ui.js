@@ -4,7 +4,7 @@
  * Top-Pick Setup Detail Sheet, 3-Step First-Visit Onboarding Modal, and Safe Error Boundary.
  */
 
-import { esc, fmtINR, fmtCompactINR, buildPlainEnglishWhy, JARGON_GLOSSARY, DHANVIX_FULL_LOGO } from "/js/branding.js";
+import { esc, fmtINR, fmtLevel, fmtCompactINR, buildPlainEnglishWhy, JARGON_GLOSSARY, DHANVIX_FULL_LOGO } from "/js/branding.js";
 
 export function showToast(message, tone = "gold") {
   const stack = document.getElementById("dx-toast-stack");
@@ -84,16 +84,17 @@ export function openSetupDetailSheet(pick, store, router) {
   if (!overlay || !body || !pick) return;
 
   const { cap, maxRiskPct, riskBudget } = getRiskSizingProfile(store.state);
-  const entry = Number(pick.entry || pick.ltp || 0);
-  const sl = Number(pick.sl || pick.stop_loss || 0);
-  const t1 = Number(pick.t1 || pick.target_1 || pick.expected_high || 0);
-  const t2 = Number(pick.t2 || pick.target_2 || t1);
+  const hasLevels = pick.signal_active && Number(pick.entry) > 0;
+  const entry = hasLevels ? Number(pick.entry) : null;
+  const sl = hasLevels && Number(pick.sl || pick.stop_loss) > 0 ? Number(pick.sl || pick.stop_loss) : null;
+  const t1 = hasLevels && Number(pick.t1 || pick.target_1) > 0 ? Number(pick.t1 || pick.target_1) : null;
+  const t2 = hasLevels && Number(pick.t2 || pick.target_2) > 0 ? Number(pick.t2 || pick.target_2) : null;
   const rawDir = String(pick.direction || "").toUpperCase();
   const dir = (rawDir === "LONG" || rawDir === "SHORT")
     ? rawDir
     : (String(pick.candidate_direction || (pick.bias === "BEARISH" ? "SHORT" : (t1 > 0 && entry > 0 && t1 < entry ? "SHORT" : "LONG"))).toUpperCase() === "SHORT" ? "SHORT" : "LONG");
-  const qtySafe = computeSafeSetupQty(store.state, entry, sl);
-  const chargesEst = Math.max(8, Math.round(qtySafe * entry * 0.0008));
+  const qtySafe = hasLevels ? computeSafeSetupQty(store.state, entry, sl) : 0;
+  const chargesEst = hasLevels ? Math.max(8, Math.round(qtySafe * entry * 0.0008)) : null;
   const analysis = store.state?.analysis?.symbol === pick.symbol ? store.state.analysis : null;
   const whyText = buildPlainEnglishWhy(pick, analysis);
 
@@ -104,7 +105,7 @@ export function openSetupDetailSheet(pick, store, router) {
     <div class="dx-sheet-head">
       <div>
         <span class="dx-badge ${dir === "SHORT" ? "neg" : "pos"}">${esc(dir)} ${rawDir === "WAIT" ? "WATCH" : "SETUP"}</span>
-        <h2 class="dx-sheet-title">${esc(pick.symbol)} <span class="dx-mono" data-sheet-field="ltp">${fmtINR(pick.ltp || entry)}</span></h2>
+        <h2 class="dx-sheet-title">${esc(pick.symbol)} <span class="dx-mono" data-sheet-field="ltp">${fmtINR(pick.ltp)}</span></h2>
         <div class="dx-muted-sm">${esc(pick.name || pick.symbol)} · ${esc(pick.sector || "NSE Cash EQ")}</div>
       </div>
       <button type="button" class="dx-icon-btn" id="btn-sheet-close" aria-label="Close setup details">✕</button>
@@ -116,14 +117,14 @@ export function openSetupDetailSheet(pick, store, router) {
     </div>
 
     <div class="dx-stat-grid">
-      <div class="dx-stat"><span class="dx-k">Entry Point (frozen)</span><strong class="dx-v" data-sheet-field="entry">${fmtINR(entry)}</strong></div>
-      <div class="dx-stat"><span class="dx-k">Stop Loss</span><strong class="dx-v neg" data-sheet-field="sl">${fmtINR(sl)}</strong></div>
-      <div class="dx-stat"><span class="dx-k">Target 1</span><strong class="dx-v pos" data-sheet-field="t1">${fmtINR(t1)}</strong></div>
-      <div class="dx-stat"><span class="dx-k">Target 2</span><strong class="dx-v pos" data-sheet-field="t2">${fmtINR(t2)}</strong></div>
-      <div class="dx-stat"><span class="dx-k">${maxRiskPct}% Risk Qty (1X Cash)</span><strong class="dx-v gold" data-sheet-field="qty">${qtySafe} shares</strong></div>
+      <div class="dx-stat"><span class="dx-k">Entry Point (frozen)</span><strong class="dx-v" data-sheet-field="entry">${fmtLevel(entry)}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Stop Loss</span><strong class="dx-v neg" data-sheet-field="sl">${fmtLevel(sl)}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Target 1</span><strong class="dx-v pos" data-sheet-field="t1">${fmtLevel(t1)}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Target 2</span><strong class="dx-v pos" data-sheet-field="t2">${fmtLevel(t2)}</strong></div>
+      <div class="dx-stat"><span class="dx-k">${maxRiskPct}% Risk Qty (1X Cash)</span><strong class="dx-v gold" data-sheet-field="qty">${qtySafe ? `${qtySafe} shares` : "—"}</strong></div>
       <div class="dx-stat"><span class="dx-k">Risk : Reward</span><strong class="dx-v" data-sheet-field="rr">${pick.rr ? `1:${pick.rr}` : "—"}</strong></div>
       <div class="dx-stat"><span class="dx-k">Agreement Confidence</span><strong class="dx-v">${pick.confidence ? `${pick.confidence}%` : "—"}</strong></div>
-      <div class="dx-stat"><span class="dx-k">Est. Charges (STT/Brok)</span><strong class="dx-v" data-sheet-field="charges">${fmtCompactINR(chargesEst)}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Est. Charges (STT/Brok)</span><strong class="dx-v" data-sheet-field="charges">${chargesEst ? fmtCompactINR(chargesEst) : "—"}</strong></div>
     </div>
 
     <div class="dx-muted-sm">
@@ -185,24 +186,25 @@ export function syncSetupDetailSheetLive(pick, store) {
   const sym = String(pick.symbol || "").toUpperCase();
   if (!sym || overlay.dataset.liveSheetSym !== sym) return;
   overlay._livePick = { ...pick };
-  const entry = Number(pick.entry || pick.ltp || 0);
-  const sl = Number(pick.sl || pick.stop_loss || 0);
-  const t1 = Number(pick.t1 || pick.target_1 || 0);
-  const t2 = Number(pick.t2 || pick.target_2 || t1);
-  const qtySafe = computeSafeSetupQty(store.state, entry, sl);
-  const chargesEst = Math.max(8, Math.round(qtySafe * entry * 0.0008));
+  const hasLevels = pick.signal_active && Number(pick.entry) > 0;
+  const entry = hasLevels ? Number(pick.entry) : null;
+  const sl = hasLevels && Number(pick.sl || pick.stop_loss) > 0 ? Number(pick.sl || pick.stop_loss) : null;
+  const t1 = hasLevels && Number(pick.t1 || pick.target_1) > 0 ? Number(pick.t1 || pick.target_1) : null;
+  const t2 = hasLevels && Number(pick.t2 || pick.target_2) > 0 ? Number(pick.t2 || pick.target_2) : null;
+  const qtySafe = hasLevels ? computeSafeSetupQty(store.state, entry, sl) : 0;
+  const chargesEst = hasLevels ? Math.max(8, Math.round(qtySafe * entry * 0.0008)) : null;
   const setTxt = (field, txt) => {
     const el = overlay.querySelector(`[data-sheet-field="${field}"]`);
     if (el) el.textContent = txt;
   };
-  setTxt("ltp", fmtINR(pick.ltp || entry));
-  setTxt("entry", fmtINR(entry));
-  setTxt("sl", fmtINR(sl));
-  setTxt("t1", fmtINR(t1));
-  setTxt("t2", fmtINR(t2));
-  setTxt("qty", `${qtySafe} shares`);
+  setTxt("ltp", fmtINR(pick.ltp));
+  setTxt("entry", fmtLevel(entry));
+  setTxt("sl", fmtLevel(sl));
+  setTxt("t1", fmtLevel(t1));
+  setTxt("t2", fmtLevel(t2));
+  setTxt("qty", qtySafe ? `${qtySafe} shares` : "—");
   setTxt("rr", pick.rr ? `1:${pick.rr}` : "—");
-  setTxt("charges", fmtCompactINR(chargesEst));
+  setTxt("charges", chargesEst ? fmtCompactINR(chargesEst) : "—");
 }
 
 /** 3-Step First-Visit Onboarding Modal requiring explicit risk disclosure acknowledgment */
