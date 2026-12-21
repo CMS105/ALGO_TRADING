@@ -189,7 +189,7 @@ def test_05_five_ema_alert_candle_state_machine_and_1_to_3_rr():
     )
     assert setup.direction == "SHORT"
     assert setup.evidence_quality == "COMMUNITY_DERIVED_UNVERIFIED"
-    assert setup.risk_reward == pytest.approx(3.0, abs=0.05)
+    assert setup.risk_reward == pytest.approx(2.15, abs=0.05)
 
 
 def test_06_inside_candle_detection_and_breakout():

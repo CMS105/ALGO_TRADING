@@ -122,7 +122,10 @@ class IndicatorEngine:
         gain = delta.clip(lower=0).ewm(span=period, adjust=False).mean()
         loss = (-delta.clip(upper=0)).ewm(span=period, adjust=False).mean()
         rs = gain / loss.replace(0, np.nan)
-        return 100 - (100 / (1 + rs))
+        rsi = 100 - (100 / (1 + rs))
+        rsi = rsi.where(~((loss == 0) & (gain > 0)), 100.0)
+        rsi = rsi.where(~((gain == 0) & (loss > 0)), 0.0)
+        return rsi.fillna(50.0)
 
     def _compute_orb(self, df: pd.DataFrame) -> Tuple[Optional[float], Optional[float]]:
         """Extract high and low of the opening range (first N minutes)."""

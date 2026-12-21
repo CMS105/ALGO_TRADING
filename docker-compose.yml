@@ -1,4 +1,4 @@
-# DHANVIX BY CMS — AWS EC2 Ubuntu + Docker Compose Multi-Service Stack
+# DHANVIX — AWS EC2 Ubuntu + Docker Compose Multi-Service Stack
 # Services: api + worker + scheduler + rl-worker (+ optional local-pg Postgres profile)
 # Recommended EC2 minimum: 2 GB RAM instance + 2 GB Linux swapfile (see DEPLOYMENT_AWS.md)
 #
@@ -46,6 +46,8 @@ services:
       - .env
     environment:
       APP_ENV: production
+      ALLOW_LIVE_ORDERS: "false"
+      TRADING_MODE: DECISION_SUPPORT
       SERVICE_ROLE: api
       ENABLE_EMBEDDED_WORKERS: "false"
       RL_INFERENCE_REMOTE: "true"
@@ -75,6 +77,8 @@ services:
       - .env
     environment:
       APP_ENV: production
+      ALLOW_LIVE_ORDERS: "false"
+      TRADING_MODE: DECISION_SUPPORT
       SERVICE_ROLE: worker
       WORKER_ID: cloud-worker-1
       RL_INFERENCE_REMOTE: "true"
@@ -104,6 +108,8 @@ services:
       - .env
     environment:
       APP_ENV: production
+      ALLOW_LIVE_ORDERS: "false"
+      TRADING_MODE: DECISION_SUPPORT
       SERVICE_ROLE: scheduler
       OMP_NUM_THREADS: "1"
       MKL_NUM_THREADS: "1"
@@ -132,6 +138,8 @@ services:
       - .env
     environment:
       APP_ENV: production
+      ALLOW_LIVE_ORDERS: "false"
+      TRADING_MODE: DECISION_SUPPORT
       SERVICE_ROLE: rl_worker
       RL_WORKER_ID: cloud-rl-worker-1
       RL_INFERENCE_REMOTE: "false"

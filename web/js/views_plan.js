@@ -18,7 +18,7 @@ export function mountPlanner(mountEl, store, router) {
     mountEl.innerHTML = `
       <div class="dx-page-head">
         <div>
-          <h1 class="dx-h1">Next-Day Planner (R:R &ge; 1:3) ${infoTip("R:R")}</h1>
+          <h1 class="dx-h1">Next-Day Planner (R:R &ge; 1:2) ${infoTip("R:R")}</h1>
           <p class="dx-sub">Up to 5 high-conviction cash equity setups verified against global cues &amp; 09:15 IST gap rules.</p>
         </div>
         <div class="dx-row-gap">
@@ -61,7 +61,7 @@ export function mountPlanner(mountEl, store, router) {
                     <td>${fmtINR(w.entry_zone_low)}–${fmtINR(w.entry_zone_high)}</td>
                     <td class="num neg">${fmtINR(w.stop_loss)}</td>
                     <td class="num pos">${fmtINR(w.target_1)} / ${fmtINR(w.target_2)}</td>
-                    <td class="num">1:${w.risk_reward} · ${w.position_size_shares}sh</td>
+                    <td class="num">${w.risk_reward ? `1:${w.risk_reward}` : "—"} · ${w.position_size_shares ?? "—"}sh</td>
                     <td class="num"><strong>${w.confidence}%</strong></td>
                     <td><span class="dx-badge ${w.gap_status === "INVALIDATED_GAP" ? "neg" : w.gap_status === "VALID_0915" ? "pos" : "gold"}">${esc(humanizeTag(w.gap_status || "PENDING"))}</span></td>
                   </tr>`).join("")}
@@ -79,7 +79,7 @@ export function mountPlanner(mountEl, store, router) {
                   <div><span class="dx-k">Entry Zone</span><strong>${fmtINR(w.entry_zone_low)}–${fmtINR(w.entry_zone_high)}</strong></div>
                   <div><span class="dx-k">Stop Loss</span><strong class="neg">${fmtINR(w.stop_loss)}</strong></div>
                   <div><span class="dx-k">Targets</span><strong class="pos">${fmtINR(w.target_1)} / ${fmtINR(w.target_2)}</strong></div>
-                  <div><span class="dx-k">R:R · Conf</span><strong>1:${w.risk_reward} · ${w.confidence}%</strong></div>
+                  <div><span class="dx-k">R:R · Conf</span><strong>${w.risk_reward ? `1:${w.risk_reward}` : "—"} · ${w.confidence ? `${w.confidence}%` : "—"}</strong></div>
                 </div>
                 <div class="dx-mc-foot">
                   <span class="dx-muted-sm">${w.position_size_shares} shares</span>
@@ -88,7 +88,7 @@ export function mountPlanner(mountEl, store, router) {
               </article>`).join("")}
           </div>` : `
           <div class="dx-empty-wide">
-            <h3>No planned setups meet R:R &ge; 1:3 yet</h3>
+            <h3>No planned setups meet R:R &ge; 1:2 yet</h3>
             <p class="dx-muted-sm">Click <strong>Plan Top 5</strong> to rank candidates or explore live intraday movers in the Scanner.</p>
             <div class="dx-row-gap">
               <button type="button" class="dx-btn-gold" id="pl-empty-run">Run Planner Now</button>
@@ -261,7 +261,7 @@ export function mountScanner(mountEl, store, router) {
       else { showToast(`Loaded ${sym}`, "pos"); router.navigate("pro-chart"); }
     });
     mountEl.querySelectorAll("[data-sc-chart]").forEach((b) => {
-      b.onclick = async () => { await store.analyzeSymbol(b.dataset.scChart); router.navigate("pro-chart"); };
+      b.onclick = () => { router.navigate("pro-chart"); store.analyzeSymbol(b.dataset.scChart).catch(() => {}); };
     });
     mountEl.querySelectorAll("[data-sc-pick]").forEach((b) => {
       b.onclick = async () => {
@@ -293,8 +293,8 @@ export function mountScanner(mountEl, store, router) {
           const risk = direction === "LONG" ? entry - sl : sl - entry;
           const reward = direction === "LONG" ? t1 - entry : entry - t1;
           const rr = risk > 0 && reward > 0 ? (reward / risk).toFixed(2) : "0.00";
-          if (Number(rr) < 3) {
-            showToast(s.symbol + ": recalculated reward/risk is below 1:3. Setup blocked.", "neg");
+          if (Number(rr) < 2) {
+            showToast(s.symbol + ": recalculated reward/risk is below 1:2. Setup blocked.", "neg");
             return;
           }
           openSetupDetailSheet({

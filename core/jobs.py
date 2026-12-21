@@ -713,7 +713,7 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
 
     if jtype == JobType.RL_TRAINING:
         from core.rl.trainer import run_cloud_rl_training_cycle
-        payload = json.loads(job.get("payload_json") or "{}")
+        payload = job.get("payload") or json.loads(job.get("payload_json") or "{}")
         res = run_cloud_rl_training_cycle(
             orchestrator.storage,
             trigger_mode=str(payload.get("trigger_mode") or "SCHEDULED"),
@@ -722,11 +722,22 @@ def execute_queued_job(job: Dict[str, Any], orchestrator: Any) -> str:
             min_experiences=int(payload.get("min_experiences") or 12),
             symbol=str(payload.get("symbol") or "RELIANCE"),
         )
+        # Daily-learning AI model rides the same after-close slot:
+        # ingest today's resolved paper/journal outcomes, then retrain.
+        # Failure here must not fail the RL job, so it is isolated.
+        try:
+            from core.ai_learning import AILearningStore
+
+            ai_store = AILearningStore(orchestrator.storage.conn)
+            ai_store.ingest_resolved_history()
+            res["ai_learning"] = ai_store.train_daily()
+        except Exception as exc:  # noqa: BLE001 - reported, not hidden
+            res["ai_learning_error"] = str(exc)
         return json.dumps(res, default=str, separators=(",", ":"))
 
     if jtype == JobType.DAILY_AI_REPORT:
         from core.daily_report import generate_and_store_daily_report
-        payload = json.loads(job.get("payload_json") or "{}")
+        payload = job.get("payload") or json.loads(job.get("payload_json") or "{}")
         rep = generate_and_store_daily_report(
             orchestrator.storage,
             orchestrator=orchestrator,

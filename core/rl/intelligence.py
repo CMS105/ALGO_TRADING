@@ -62,7 +62,7 @@ def _compute_bucket_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     wins = sum(1 for r in rows if float(r.get("net_pnl_inr") or 0.0) > 0.0)
     gross_win = sum(float(r.get("net_pnl_inr") or 0.0) for r in rows if float(r.get("net_pnl_inr") or 0.0) > 0.0)
     gross_loss = abs(sum(float(r.get("net_pnl_inr") or 0.0) for r in rows if float(r.get("net_pnl_inr") or 0.0) <= 0.0))
-    pf = round(gross_win / gross_loss, 2) if gross_loss > 0 else (2.0 if gross_win > 0 else 0.0)
+    pf = round(gross_win / gross_loss, 2) if gross_loss > 0 else None
     gross_sum = round(sum(float(r.get("gross_pnl_inr") or 0.0) for r in rows), 2)
     cost_sum = round(sum(float(r.get("transaction_costs_inr") or 0.0) for r in rows), 2)
     net_sum = round(sum(float(r.get("net_pnl_inr") or 0.0) for r in rows), 2)
@@ -426,7 +426,9 @@ class KnowledgeBaseManager:
 
         sh_n = int((shadow_stats or {}).get("sample_size") or 0)
         sh_exp = float((shadow_stats or {}).get("expectancy_r") or 0.0)
-        sh_pf = float((shadow_stats or {}).get("profit_factor") or 0.0)
+        # profit_factor is None when there are no losses yet: that is strong, not zero
+        _sh_pf_raw = (shadow_stats or {}).get("profit_factor")
+        sh_pf = float(_sh_pf_raw) if _sh_pf_raw is not None else float("inf")
 
         # Reject hypothesis if broader out-of-sample / shadow evidence contradicts the initial claim
         if sh_n >= self.min_review:
@@ -486,7 +488,7 @@ class KnowledgeBaseManager:
             strat = row["strategy_id"]
             reg = row["market_regime"]
             exp_r = float(row["expectancy_r"])
-            pf = float(row["profit_factor"])
+            pf = float(row["profit_factor"] or 0.0)
             wr = float(row["win_rate_pct"])
 
             is_adverse = (exp_r <= -0.10 or wr < 42.0 or pf < 0.90)

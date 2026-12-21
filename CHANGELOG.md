@@ -1,4 +1,4 @@
-# DHANVIX BY CMS — UX & Brand Architecture Changelog
+# DHANVIX — UX & Brand Architecture Changelog
 
 All changes below are strictly front-end and UX refactors inside `web/`. Zero backend endpoints, FastAPI routes, SQLite schemas, quantitative agent pipelines, or Telegram/ntfy alert senders were altered (`web_server.py`, `engine/`, `agents/`, and `adapters/` remain untouched).
 
@@ -8,7 +8,7 @@ All changes below are strictly front-end and UX refactors inside `web/`. Zero ba
 
 | Legacy Section / DOM Surface | New Destination & Behavior |
 |---|---|
-| Monolithic header + 15+ dense simultaneously rendered panels | Slim sticky header (`hamburger`, bull emblem + **DHANVIX BY CMS**, market status chip + IST clock) + slide-in navigation drawer + hash router |
+| Monolithic header + 15+ dense simultaneously rendered panels | Slim sticky header (`hamburger`, bull emblem + **DHANVIX**, market status chip + IST clock) + slide-in navigation drawer + hash router |
 | `CUSTOM WORKSPACE SLOT EMPTY · RESERVED` placeholder | Removed; replaced by focused route-based views |
 | Confluence Queue / Market Signals (`#confl-table`) + Execution Ticket (`#exec-symbol`, `#exec-qty`, `#exec-submit`) + KPI Summary | `#/home` (default Top-3 actionable setups with plain-English "Why" summary, Market Status Strip, and tap-to-open Setup Detail Sheet) & `#/signals` |
 | Interactive Pro Chart (`#pro-chart-panel`, `#pro-canvas`, indicator toggles) | `#/pro-chart` (expandable canvas with draggable/accessible Indicator Dock — bottom sheet on mobile — plus horizontal/slanting EMA 20/200 & Fibonacci controls) |

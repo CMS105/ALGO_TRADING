@@ -18,7 +18,10 @@ def _rsi_series(close: pd.Series, period: int = 14) -> pd.Series:
     gain = delta.clip(lower=0.0).rolling(period, min_periods=1).mean()
     loss = (-delta.clip(upper=0.0)).rolling(period, min_periods=1).mean()
     rs = gain / loss.replace(0.0, np.nan)
-    return (100.0 - (100.0 / (1.0 + rs))).fillna(50.0)
+    rsi = 100.0 - (100.0 / (1.0 + rs))
+    rsi = rsi.where(~((loss == 0.0) & (gain > 0.0)), 100.0)
+    rsi = rsi.where(~((gain == 0.0) & (loss > 0.0)), 0.0)
+    return rsi.fillna(50.0)
 
 
 def _atr_series(df: pd.DataFrame, period: int = 14) -> pd.Series:

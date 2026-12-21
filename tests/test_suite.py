@@ -188,7 +188,7 @@ def test_agent2_planner_ranks_max_5_and_enforces_rr(tmp_storage):
     wl = res.data["items"]
     assert 1 <= len(wl) <= 5
     for item in wl:
-        assert item["risk_reward"] >= 3.0
+        assert item["risk_reward"] >= 2.0
         assert item["position_size_shares"] >= 1
         assert "invalidation" in item
 
@@ -351,7 +351,7 @@ def test_fastapi_endpoints(tmp_storage):
 
         r_home = client.get("/")
         assert r_home.status_code == 200
-        assert "DHANVIX BY CMS" in r_home.text
+        assert "DHANVIX" in r_home.text
 
         r_dash = client.get("/api/dashboard")
         assert r_dash.status_code == 200
@@ -518,7 +518,9 @@ def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):
     orch.scanner_stocks = sample_stocks
     trending = orch._build_trending_picks_snapshot(max_picks=6)
     assert len(trending) == 4  # excludes SUZLON (₹35.6)
-    assert all(p["ltp"] >= 90.0 and p["entry"] > 0 and p["sl"] > 0 and p["t1"] > 0 and p["rr"] >= 3.0 for p in trending)
+    assert all(p["ltp"] >= 90.0 for p in trending)
+    # WAIT/watchlist picks carry no trade levels (20-Dec rectification)
+    assert all(p["entry"] is None for p in trending if not p["signal_active"])
 
     # Arbitrary NSE ticker parsing & open-ended multi-intent answering
     p_ext = parse_natural_query("should I buy IRCTC with 25k?")
@@ -776,7 +778,7 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
     assert orch._dispatch_ma_phase_alerts([sig], max_per_cycle=2) == 1
     assert orch._dispatch_ma_phase_alerts([sig], max_per_cycle=2) == 0  # Cooldown deduplicates
     assert sent_alerts[0][1] == ["NTFY", "TELEGRAM"]
-    assert "BUY BHEL" in sent_alerts[0][2] and "• Target 1:" in sent_alerts[0][2] and "• Stop Loss:" in sent_alerts[0][2] and "• Exit Guard:" in sent_alerts[0][2]
+    assert "BUY BHEL" in sent_alerts[0][2] and "Watch only" in sent_alerts[0][2] and "• Target 1:" not in sent_alerts[0][2]
     assert "GOLDEN_CROSS_20_200" in sent_alerts[0][2] and "LIVE NOW (11:20 IST)" in sent_alerts[0][2]
 
     # A transition ending in UPTREND must not be mislabeled SELL because
@@ -799,8 +801,8 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
             "confidence": 81,
             "decision": {
                 "signal_active": True, "risk_approved": True, "trade_decision": "SHORT",
-                "direction": "SHORT", "entry": 112.5, "sl": 114.5, "t1": 106.5,
-                "t2": 104.5, "rr": 3.0, "agreeing_factors": 5,
+                "direction": "SHORT", "entry": 112.5, "sl": 114.5, "t1": 108.5,
+                "t2": 106.5, "rr": 2.0, "agreeing_factors": 5,
             },
         },
         "PNB": {
@@ -828,8 +830,8 @@ def test_fibonacci_ma20_200_posture_and_market_phase_alerts(tmp_storage, monkeyp
     assert len(unified) == 1
     assert unified[0]["symbol"] == "BHEL"
     assert unified[0]["direction"] == "SELL"  # overrides the daily scanner's bullish bias
-    assert (unified[0]["entry"], unified[0]["sl"], unified[0]["t1"], unified[0]["t2"]) == (112.5, 114.5, 106.5, 104.5)
-    assert unified[0]["rr"] == 3.0
+    assert (unified[0]["entry"], unified[0]["sl"], unified[0]["t1"], unified[0]["t2"]) == (112.5, 114.5, 108.5, 106.5)
+    assert unified[0]["rr"] == 2.0
 
     # 5. Telegram 'I bought <STOCK>' tracking + continuous all-agent SELL ASAP alert
     urgent_calls = []
@@ -909,13 +911,10 @@ def test_risk_evaluate_aligns_user_capital_and_configured_risk_pct(tmp_storage, 
         assert daily_80k["risk_budget_per_trade_inr"] == 800.0
 
         p80 = picks_80k[0]
-        assert p80["rr"] == 3.0
-        # Mirror frontend computeSafeSetupQty(state, entry, sl)
-        risk_per_sh = max(0.05, abs(float(p80["entry"]) - float(p80["sl"])))
-        ui_qty_80k = max(1, min(math.floor(80_000.0 / max(1.0, p80["entry"])), math.floor(800.0 / risk_per_sh)))
-        assert p80["qty_shares"] == ui_qty_80k
+        # Unvalidated WAIT pick: no levels, no qty (20-Dec rectification)
+        assert p80["direction"] == "WAIT" and p80["entry"] is None and p80["qty_shares"] == 0
 
-        # Default target calculation on /api/risk/evaluate enforces 1:3 R:R (t1 = entry + 3*dist, t2 = entry + 4*dist)
+        # Default targets on /api/risk/evaluate use original geometry (t1 = entry + 2.15*dist, t2 = entry + 3.2*dist)
         default_t = client.post("/api/risk/evaluate", json={
             "symbol": "TEST800",
             "side": "LONG",
@@ -925,9 +924,9 @@ def test_risk_evaluate_aligns_user_capital_and_configured_risk_pct(tmp_storage, 
             "qty": 40,
         }).json()
         assert default_t["ok"] is True
-        assert default_t["evaluation"]["rr"] == 3.0
-        assert default_t["t1"] == 206.38
-        assert default_t["t2"] == 226.32
+        assert default_t["evaluation"]["rr"] == 2.15
+        assert default_t["t1"] == 189.43
+        assert default_t["t2"] == 210.37
 
         ok_80k = client.post("/api/risk/evaluate", json={
             "symbol": "TEST800",
@@ -1030,27 +1029,16 @@ def test_top3_snapshot_uses_5m_cache_and_never_inverts_wait_targets(tmp_storage)
     picks = orch._build_trending_picks_snapshot(max_picks=3)
     by_sym = {p["symbol"]: p for p in picks}
 
-    # 1. Bullish WAIT fallback must keep LONG geometry (SL < Entry < T1 < T2), 3R, realistic <= 4% T1
-    smt = by_sym["SMT"]
-    assert smt["direction"] == "WAIT"
-    assert smt["candidate_direction"] == "LONG"
-    assert 0 < smt["sl"] < smt["entry"] < smt["t1"] < smt["t2"]
-    assert smt["rr"] == 3.0
-    assert ((smt["t1"] - smt["entry"]) / smt["entry"]) <= 0.04
-
-    # 2. NSE:SYMBOL 5m analysis cache must be hit and preserve exact 5m SL/T1/T2
-    vgb = by_sym["VAIBHAVGBL"]
-    assert vgb["analyzed"] is True
-    assert vgb["candidate_direction"] == "LONG"
-    assert (vgb["entry"], vgb["sl"], vgb["t1"], vgb["t2"]) == (168.73, 166.98, 173.98, 175.73)
-    assert vgb["rr"] == 3.0
-
-    # 3. Bearish WAIT must orient SHORT (T2 < T1 < Entry < SL)
-    wk = by_sym["WEAK1"]
-    assert wk["direction"] == "WAIT"
-    assert wk["candidate_direction"] == "SHORT"
-    assert 0 < wk["t2"] < wk["t1"] < wk["entry"] < wk["sl"]
-    assert wk["rr"] == 3.0
+    # WAIT/watchlist picks carry NO trade levels (20-Dec rectification):
+    # levels for unvalidated picks made them look tradeable.
+    for sym, cand in (("SMT", "LONG"), ("VAIBHAVGBL", "LONG"), ("WEAK1", "SHORT")):
+        pick = by_sym[sym]
+        assert pick["direction"] == "WAIT"
+        assert pick["candidate_direction"] == cand
+        assert pick["entry"] is None and pick["sl"] is None
+        assert pick["t1"] is None and pick["t2"] is None and pick["rr"] is None
+        assert pick["confidence"] is None
+    assert by_sym["VAIBHAVGBL"]["analyzed"] is True
 
 
 def test_top3_individual_reject_replacement_and_live_entry_sync(tmp_storage, monkeypatch):
@@ -1114,27 +1102,22 @@ def test_top3_individual_reject_replacement_and_live_entry_sync(tmp_storage, mon
         client = TestClient(fastapi_app.app)
         orch.refresh_trending_picks(max_picks=12, deep_analyze_count=0)
 
-        # 1. Live trending endpoint continuously updates Entry/SL/T1/T2 to match current LTP
+        # 1. Live endpoint updates LTP only; WAIT picks have no levels and
+        # entry never re-anchors to LTP (15-Dec regression fix).
         live_resp = client.get("/api/trending?live=1").json()
         assert live_resp["ok"] is True
         by_sym = {p["symbol"]: p for p in live_resp["trending_picks"]}
-        assert by_sym["TOP1"]["entry"] == 153.40
         assert by_sym["TOP1"]["ltp"] == 153.40
-        assert by_sym["TOP1"]["entry_live_synced"] is True
-        assert 0 < by_sym["TOP1"]["sl"] < 153.40 < by_sym["TOP1"]["t1"] < by_sym["TOP1"]["t2"]
-        assert by_sym["TOP1"]["rr"] == 3.0
+        assert by_sym["TOP1"]["entry"] is None
+        assert by_sym["TOP1"]["entry_live_synced"] is False
+        assert by_sym["SHORT1"]["entry"] is None
 
-        assert by_sym["SHORT1"]["entry"] == 216.20
-        assert 0 < by_sym["SHORT1"]["t2"] < by_sym["SHORT1"]["t1"] < 216.20 < by_sym["SHORT1"]["sl"]
-        assert by_sym["SHORT1"]["rr"] == 3.0
-
-        # Subsequent live price tick immediately shifts Entry again
         live_prices["TOP1"] = 155.15
         orch._last_top_live_quote_ts = 0.0
         live_resp2 = client.get("/api/trending?live=1").json()
         top1_v2 = next(p for p in live_resp2["trending_picks"] if p["symbol"] == "TOP1")
-        assert top1_v2["entry"] == 155.15
-        assert top1_v2["sl"] < 155.15 < top1_v2["t1"] < top1_v2["t2"]
+        assert top1_v2["ltp"] == 155.15
+        assert top1_v2["entry"] is None
 
         # 2. Protected POST /api/trending/reject rejects individual stock & promotes next stock
         unauth = client.post("/api/trending/reject", json={"symbol": "SHORT1", "exchange": "NSE"})

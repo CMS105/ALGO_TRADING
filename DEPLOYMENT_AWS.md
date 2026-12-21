@@ -1,4 +1,4 @@
-# DHANVIX BY CMS — AWS EC2 Ubuntu + Docker Compose Deployment Guide
+# DHANVIX — AWS EC2 Ubuntu + Docker Compose Deployment Guide
 
 Target architecture for initial staging & production cutover:
 - **Host OS:** Ubuntu 22.04 LTS / 24.04 LTS on AWS EC2 (**minimum 2 GB RAM**, e.g. `t3.small`, `t2.small`, or `t4g.small`; configure 2 GB swap).

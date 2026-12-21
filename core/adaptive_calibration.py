@@ -106,14 +106,14 @@ def compute_live_calibration_profile(storage: Optional[AssistantStorage]) -> Dic
         wins = sum(1 for x in recs if x["win"] > 0.5)
         pos_pnl = sum(x["net"] for x in recs if x["net"] > 0.0)
         neg_pnl = abs(sum(x["net"] for x in recs if x["net"] <= 0.0))
-        pf = round(pos_pnl / neg_pnl, 2) if neg_pnl > 0 else (2.0 if pos_pnl > 0 else 0.0)
+        pf = round(pos_pnl / neg_pnl, 2) if neg_pnl > 0 else None
         exp_r = round(sum(x["r"] for x in recs) / max(1, n), 4)
         cal_wr = _shrunk_win_rate(wins, n)
         # Auto-disable remains OFF by default; >=100 trades emits recommendation only unless explicitly enabled
-        disable_recommended = bool(n >= min_sample and (pf < 0.85 or exp_r < -0.15))
+        disable_recommended = bool(n >= min_sample and ((pf is not None and pf < 0.85) or exp_r < -0.15))
         if auto_disable_enabled and disable_recommended and len(disabled) < max(1, len(strat_buckets) - 1):
             disabled.add(sid)
-        elif sid in disabled and n >= min_sample and pf >= 1.15 and exp_r > 0.05:
+        elif sid in disabled and n >= min_sample and (pf is None or pf >= 1.15) and exp_r > 0.05:
             disabled.discard(sid)
         strategies_out[sid] = {
             "trades": n,
@@ -150,7 +150,7 @@ def compute_live_calibration_profile(storage: Optional[AssistantStorage]) -> Dic
         wins = sum(1 for x in recs if x["win"] > 0.5)
         pos_pnl = sum(x["net"] for x in recs if x["net"] > 0.0)
         neg_pnl = abs(sum(x["net"] for x in recs if x["net"] <= 0.0))
-        pf = round(pos_pnl / neg_pnl, 2) if neg_pnl > 0 else (2.0 if pos_pnl > 0 else 0.0)
+        pf = round(pos_pnl / neg_pnl, 2) if neg_pnl > 0 else None
         exp_r = round(sum(x["r"] for x in recs) / max(1, n), 4)
         regimes_out[reg_key] = {
             "trades": n,
@@ -168,9 +168,9 @@ def compute_live_calibration_profile(storage: Optional[AssistantStorage]) -> Dic
     alerts_out: List[Dict[str, Any]] = []
     for sid, st in strategies_out.items():
         n_s = int(st.get("trades") or 0)
-        pf_s = float(st.get("profit_factor") or 0.0)
+        pf_s = st.get("profit_factor")
         exp_s = float(st.get("expectancy_r") or 0.0)
-        if n_s >= min_sample and (pf_s < 0.85 or exp_s < -0.15):
+        if n_s >= min_sample and ((pf_s is not None and pf_s < 0.85) or exp_s < -0.15):
             alerts_out.append({
                 "kind": "STRATEGY_DETERIORATION",
                 "target": sid,

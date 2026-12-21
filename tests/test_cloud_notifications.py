@@ -625,9 +625,9 @@ def test_whatsapp_top3_stocks_only_routing_and_api(tmp_path, monkeypatch):
     orch.alerts = disp
     orch.trending_picks = [
         {"symbol": "PENNY1", "ltp": 35.0, "entry": 35.0, "sl": 33.0, "t1": 41.0, "t2": 43.0, "rr": 3.0, "direction": "LONG", "confidence": 92},
-        {"symbol": "VAIBHAVGBL", "ltp": 168.73, "entry": 168.73, "sl": 163.0, "t1": 185.92, "t2": 191.65, "rr": 3.0, "direction": "WAIT", "confidence": 88, "vol_surge": 10.9},
-        {"symbol": "APEX", "ltp": 375.60, "entry": 375.60, "sl": 360.0, "t1": 422.40, "t2": 438.00, "rr": 3.0, "direction": "WAIT", "confidence": 88, "vol_surge": 4.5},
-        {"symbol": "HLEGLAS", "ltp": 474.95, "entry": 474.95, "sl": 457.65, "t1": 526.85, "t2": 544.15, "rr": 3.0, "direction": "WAIT", "confidence": 88, "vol_surge": 4.2},
+        {"symbol": "VAIBHAVGBL", "ltp": 168.73, "entry": 168.73, "sl": 163.0, "t1": 185.92, "t2": 191.65, "rr": 3.0, "direction": "LONG", "signal_active": True, "confidence": 88, "vol_surge": 10.9},
+        {"symbol": "APEX", "ltp": 375.60, "entry": 375.60, "sl": 360.0, "t1": 422.40, "t2": 438.00, "rr": 3.0, "direction": "LONG", "signal_active": True, "confidence": 88, "vol_surge": 4.5},
+        {"symbol": "HLEGLAS", "ltp": 474.95, "entry": 474.95, "sl": 457.65, "t1": 526.85, "t2": 544.15, "rr": 3.0, "direction": "LONG", "signal_active": True, "confidence": 88, "vol_surge": 4.2},
         {"symbol": "EXTRA4", "ltp": 550.0, "entry": 550.0, "sl": 530.0, "t1": 610.0, "t2": 630.0, "rr": 3.0, "direction": "LONG", "confidence": 80},
     ]
     web_server.ORCH = orch
@@ -639,7 +639,7 @@ def test_whatsapp_top3_stocks_only_routing_and_api(tmp_path, monkeypatch):
         assert [p["symbol"] for p in res1["picks"]] == ["VAIBHAVGBL", "APEX", "HLEGLAS"]
         assert "PENNY1" not in sent_texts[-1] and "EXTRA4" not in sent_texts[-1]
         assert "TOP 3 STOCKS ONLY" in sent_texts[-1] and "VAIBHAVGBL" in sent_texts[-1] and "APEX" in sent_texts[-1] and "HLEGLAS" in sent_texts[-1]
-        assert "1:3" in sent_texts[-1]
+        assert "R:R" in sent_texts[-1]
 
         # Identical Top 3 within day is suppressed automatically
         res2 = orch.send_top3_to_whatsapp(force=False, now_ist=live_dt)

@@ -1,6 +1,6 @@
 /**
  * web/neural_shell.js
- * DHANVIX BY CMS — Three.js WebGL 3D Watchlist Telemetry Topology:
+ * DHANVIX — Three.js WebGL 3D Watchlist Telemetry Topology:
  * Plots Relative Volume x % Change x ATR across the NSE Cash Watchlist
  * in Metallic Gold (#E38B18), Champagne (#FCE38E), Dark Bronze (#301807),
  * and Semantic Green/Red (#16A36A / #E05252), with full WebGL lifecycle disposal.

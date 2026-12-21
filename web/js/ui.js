@@ -116,13 +116,13 @@ export function openSetupDetailSheet(pick, store, router) {
     </div>
 
     <div class="dx-stat-grid">
-      <div class="dx-stat"><span class="dx-k">Entry Point (Live)</span><strong class="dx-v" data-sheet-field="entry">${fmtINR(entry)}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Entry Point (frozen)</span><strong class="dx-v" data-sheet-field="entry">${fmtINR(entry)}</strong></div>
       <div class="dx-stat"><span class="dx-k">Stop Loss</span><strong class="dx-v neg" data-sheet-field="sl">${fmtINR(sl)}</strong></div>
       <div class="dx-stat"><span class="dx-k">Target 1</span><strong class="dx-v pos" data-sheet-field="t1">${fmtINR(t1)}</strong></div>
       <div class="dx-stat"><span class="dx-k">Target 2</span><strong class="dx-v pos" data-sheet-field="t2">${fmtINR(t2)}</strong></div>
       <div class="dx-stat"><span class="dx-k">${maxRiskPct}% Risk Qty (1X Cash)</span><strong class="dx-v gold" data-sheet-field="qty">${qtySafe} shares</strong></div>
-      <div class="dx-stat"><span class="dx-k">Risk : Reward</span><strong class="dx-v" data-sheet-field="rr">1:${pick.rr || "3.0"}</strong></div>
-      <div class="dx-stat"><span class="dx-k">Agreement Confidence</span><strong class="dx-v">${pick.confidence || 65}%</strong></div>
+      <div class="dx-stat"><span class="dx-k">Risk : Reward</span><strong class="dx-v" data-sheet-field="rr">${pick.rr ? `1:${pick.rr}` : "—"}</strong></div>
+      <div class="dx-stat"><span class="dx-k">Agreement Confidence</span><strong class="dx-v">${pick.confidence ? `${pick.confidence}%` : "—"}</strong></div>
       <div class="dx-stat"><span class="dx-k">Est. Charges (STT/Brok)</span><strong class="dx-v" data-sheet-field="charges">${fmtCompactINR(chargesEst)}</strong></div>
     </div>
 
@@ -201,7 +201,7 @@ export function syncSetupDetailSheetLive(pick, store) {
   setTxt("t1", fmtINR(t1));
   setTxt("t2", fmtINR(t2));
   setTxt("qty", `${qtySafe} shares`);
-  setTxt("rr", `1:${pick.rr || "3.0"}`);
+  setTxt("rr", pick.rr ? `1:${pick.rr}` : "—");
   setTxt("charges", fmtCompactINR(chargesEst));
 }
 
@@ -228,7 +228,7 @@ export function maybeShowOnboarding(store) {
           </div>
         </div>
         <p class="dx-ob-copy">
-          DHANVIX BY CMS analyzes live NSE Cash Equities (no F&amp;O) across news, chart structure, moving averages, and risk rules.
+          DHANVIX analyzes live NSE Cash Equities (no F&amp;O) across news, chart structure, moving averages, and risk rules.
         </p>
         <ul class="dx-ob-list">
           <li><strong>No automatic order execution:</strong> You remain in 100% control of every trade in your broker.</li>
@@ -275,7 +275,7 @@ export function maybeShowOnboarding(store) {
         </div>
         <label class="dx-check-row">
           <input type="checkbox" id="ob-ack-chk" ${draftAck ? "checked" : ""}/>
-          <span>I understand DHANVIX BY CMS is an educational decision-support tool, not registered investment advice, and intraday trading involves risk of capital loss.</span>
+          <span>I understand DHANVIX is an educational decision-support tool, not registered investment advice, and intraday trading involves risk of capital loss.</span>
         </label>
         <div class="dx-ob-actions">
           <button type="button" class="dx-btn-ghost" id="ob-back">Back</button>
@@ -295,7 +295,7 @@ export function maybeShowOnboarding(store) {
         store.setPref({ mode: draftMode, onboarded: true, leverageOptIn: false });
         await store.updateCapital(draftCap, 1.0).catch(() => null);
         overlay.classList.add("hidden");
-        showToast("Welcome to DHANVIX BY CMS", "gold");
+        showToast("Welcome to DHANVIX", "gold");
       };
     }
   };

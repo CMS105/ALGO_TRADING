@@ -55,7 +55,7 @@ class StrategyCatalogueEntry:
     requires_index_benchmark: bool = False
     requires_market_profile: bool = False
     requires_order_book_l2: bool = False
-    min_rr: float = 3.0
+    min_rr: float = 2.0
     notes: str = ""
     entry_rules_summary: str = ""
     invalidation_summary: str = ""
@@ -114,8 +114,8 @@ STRATEGY_RESEARCH_CATALOGUE: List[StrategyCatalogueEntry] = [
         allowed_sessions=("OPENING", "MORNING", "MIDDAY"),
         initial_lifecycle_status=StrategyLifecycleStatus.BACKTESTING.value,
         implemented=True,
-        min_rr=3.0,
-        notes="Community-derived rule (1:3 research target); evaluate 5m and 15m separately; carry forward alert candle safely.",
+        min_rr=2.0,
+        notes="Community-derived rule; original research mentions a 1:3 target, DHANVIX applies its standard 2.15R target. Evaluate 5m and 15m separately; carry forward alert candle safely.",
         entry_rules_summary="Candle strictly above EMA5 waits for low break (SHORT); candle strictly below EMA5 waits for high break (LONG).",
         invalidation_summary="Trigger opposite extreme breached before entry or stop-loss at alert candle opposite extreme hit.",
     ),
