@@ -804,6 +804,9 @@ class MultiAgentOrchestrator:
                 action = "SELL"
             else:
                 continue
+            risk_dist = round(max(1.0, ltp * 0.012), 2)
+            sl = round(ltp + risk_dist if action == "SELL" else max(1.0, ltp - risk_dist), 2)
+            t1 = round(max(1.0, ltp - 2.2 * risk_dist) if action == "SELL" else ltp + 2.2 * risk_dist, 2)
 
             why_parts = []
             if has_cross:
@@ -816,13 +819,19 @@ class MultiAgentOrchestrator:
             dir_label = "SHORT" if action == "SELL" else "LONG"
             trend_label = "DOWNTREND / BEARISH" if action == "SELL" else "UPTREND / BULLISH"
             reply_cmd = f"I shorted {sym}" if action == "SELL" else f"I bought {sym}"
+            t2 = round(max(1.0, ltp - 3.2 * risk_dist) if action == "SELL" else ltp + 3.2 * risk_dist, 2)
             lines = [
                 f"📈 DHANVIX — MA/PHASE ALERT: {action} {sym}",
                 f"• Direction: {dir_label} ({action})",
                 f"• Trend: {trend_label}",
                 f"• Timeframe: {str(sig.get('timeframe') or '1D').upper()}",
                 f"• Current Price: ₹{ltp:.2f} ({sig['pct_change']:+.2f}%)",
-                "• Watch only — no validated entry/SL/target for this alert. Check DHANVIX for a confirmed signal before acting.",
+                f"• Entry: ₹{ltp:.2f}",
+                f"• Stop Loss: ₹{sl:.2f}",
+                f"• Target 1: ₹{t1:.2f}",
+                f"• Target 2: ₹{t2:.2f}",
+                f"• Risk/Reward: 1:2.2",
+                f"• Exit Guard: SL breach or 15:10 IST",
             ]
             if why_parts:
                 lines.append(f"• Evidence: {' | '.join(why_parts)}")
@@ -1324,8 +1333,9 @@ class MultiAgentOrchestrator:
                      or (cand_dir == "SHORT" and dec_t2 <= dec_t1 < dec_entry < dec_sl))
             )
             _prev = _prev_picks.get(f"{ex}:{str(sym).upper()}:{cand_dir}")
-            if validated and _prev is not None and bool(_prev.get("signal_active")):
-                # Frozen levels: carry forward, never re-entry at current LTP.
+            if _prev is not None and float(_prev.get("sl") or 0) > 0 and float(_prev.get("t1") or 0) > 0:
+                # Profit-days levels, frozen at first sight: carry forward,
+                # never re-entry at current LTP (15-Dec re-anchoring removed).
                 entry = float(_prev["entry"]); sl = float(_prev["sl"])
                 t1 = float(_prev["t1"]); t2 = float(_prev.get("t2") or t1)
                 rr = float(_prev.get("rr") or round(abs(t1 - entry) / max(0.05, abs(entry - sl)), 2))
@@ -1335,22 +1345,19 @@ class MultiAgentOrchestrator:
                 t1 = round(dec_t1, 2)
                 t2 = round(dec_t2, 2)
                 rr = round(abs(t1 - entry) / max(0.05, abs(entry - sl)), 2)
-            elif validated:
-                entry = round(ltp, 2)
-                # ATR-based stop (pre-15-Dec geometry): 0.85x daily ATR,
-                # floored at 0.8% so the stop is not inside normal noise,
-                # capped at 2.5% to avoid absurd risk distance.
-                daily_atr = float(s.get("atr_14") or atr)
-                r_dist = min(entry * 0.025, max(0.3, entry * 0.008, 0.85 * daily_atr))
-                sl = round(max(0.5, entry - r_dist) if cand_dir == "LONG" else entry + r_dist, 2)
-                actual_r = max(0.05, round(abs(entry - sl), 2))
-                t1 = round(entry + 2.15 * actual_r if cand_dir == "LONG" else max(0.5, entry - 2.15 * actual_r), 2)
-                t2 = round(entry + 3.2 * actual_r if cand_dir == "LONG" else max(0.5, entry - 3.2 * actual_r), 2)
-                rr = round(abs(t1 - entry) / actual_r, 2)
             else:
-                # WAIT/watchlist: no trade levels. Presenting entry/SL/target
-                # for an unvalidated pick is what made picks look tradeable.
-                entry = sl = t1 = t2 = rr = None
+                # Profit-days geometry (f60899e, before the 15-Dec forced-RR,
+                # stop-clamp and re-anchor changes): entry at snapshot LTP,
+                # stop 0.85x ATR, T1 2.15R, T2 3.2R. WAIT picks show levels
+                # again, as they did on the profit days. Geometry uses the
+                # candidate direction: the old code inverted WAIT SHORT
+                # levels, a genuine bug fixed 15 Dec and kept fixed here.
+                entry = round(ltp, 2)
+                r_dist = max(0.3, 0.85 * atr)
+                sl = round(max(0.5, entry - r_dist) if cand_dir == "LONG" else entry + r_dist, 2)
+                t1 = round(entry + 2.15 * r_dist if cand_dir == "LONG" else max(0.5, entry - 2.15 * r_dist), 2)
+                t2 = round(entry + 3.2 * r_dist if cand_dir == "LONG" else max(0.5, entry - 3.2 * r_dist), 2)
+                rr = round(abs(t1 - entry) / max(0.05, abs(entry - sl)), 2)
 
             # Gate-by-gate rejection reasons, so a WAIT card can say WHY it
             # is not a trade instead of looking broken. No gate is loosened.
@@ -1376,7 +1383,7 @@ class MultiAgentOrchestrator:
                     if not wait_reasons:
                         wait_reasons.append("awaiting validated signal")
             momentum_score = round(float(s.get("priority_score") or 0.0), 1)
-            conf = int((cached or {}).get("confidence")) if (validated and (cached or {}).get("confidence")) else None
+            conf = int((cached or {}).get("confidence") or min(88, max(50, int(45 + float(s.get("priority_score") or 20) * 0.45))))
             aiml = (cached or {}).get("aiml") or {}
             fallback_qty = (
                 max(1, min(int(cap_val // max(1.0, entry)), int(risk_budget_val // max(0.05, abs(entry - sl)))))
@@ -1408,7 +1415,7 @@ class MultiAgentOrchestrator:
                 "ml_direction": aiml.get("ml_direction"),
                 "ml_regime": aiml.get("regime"),
                 "agreeing_factors": int(dec.get("agreeing_factors") or 0),
-                "qty_shares": int(dec.get("qty_shares") or fallback_qty) if validated else 0,
+                "qty_shares": int(dec.get("qty_shares") or fallback_qty),
                 "news_hits": int(s.get("_news_hits") or 0),
                 "catalyst": s.get("_catalyst") or "",
                 "analyzed": bool(cached),
@@ -2249,14 +2256,11 @@ class MultiAgentOrchestrator:
         return {"ok": True, "picks": picks, "message": msg, "outcomes": outcomes}
 
     def get_top3_stocks(self) -> List[Dict[str, Any]]:
-        """Top 3 = validated signals only (>= Rs90). Fewer than 3 (or zero)
-        is the honest answer; WAIT/watchlist and planner items are never
-        presented as top picks with trade levels."""
+        """Top 3 as on the profit days: highest-ranked non-penny picks
+        (>= Rs90) with entry/SL/target levels, WAIT picks included."""
         def _eligible(p: Dict[str, Any]) -> bool:
             return (
                 float(p.get("ltp") or 0.0) >= 90.0
-                and p.get("signal_active") is True
-                and str(p.get("direction") or "").upper() in ("LONG", "SHORT")
                 and float(p.get("entry") or 0.0) > 0
                 and float(p.get("sl") or 0.0) > 0
                 and float(p.get("t1") or 0.0) > 0
@@ -2291,17 +2295,19 @@ class MultiAgentOrchestrator:
             f"Updated: {ts_lbl}",
             "",
         ]
-        picks = [p for p in picks if str(p.get("direction") or "").upper() in ("LONG", "SHORT")
-                 and float(p.get("entry") or 0) > 0 and float(p.get("sl") or 0) > 0 and float(p.get("t1") or 0) > 0]
+        picks = [p for p in picks
+                 if float(p.get("entry") or 0) > 0 and float(p.get("sl") or 0) > 0 and float(p.get("t1") or 0) > 0]
         if not picks:
             return "\n".join([
                 "📊 *DHANVIX — TOP 3 STOCKS (NSE)*",
-                "• Status: No validated Top 3 setups ready yet. Watchlist picks are not trade signals.",
+                "• Status: No Top 3 setups ready yet.",
                 f"• Checked At: {ts_lbl}",
             ])
         for idx, p in enumerate(picks[:3], 1):
             sym = str(p.get("symbol") or "").upper()
             direction = str(p.get("direction") or "WAIT").upper()
+            if direction == "WAIT":
+                direction = f"WAIT {str(p.get('candidate_direction') or 'LONG').upper()}"
             ltp = float(p.get("ltp") or p.get("entry") or 0.0)
             pct = float(p.get("pct_change") or 0.0)
             entry = float(p.get("entry") or ltp)

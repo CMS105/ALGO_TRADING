@@ -298,10 +298,10 @@ class TechnicalAgent(BaseAgent):
             trend_score -= 20
             reasons.append("5m EMA bearish stack (9 < 21 < 50)")
 
-        if t5["supertrend_dir"] == 1 and t15.get("supertrend_dir") == 1:
+        if t5["supertrend_dir"] == 1 and t15.get("supertrend_dir", 1) == 1:
             trend_score += 18
             reasons.append("Dual-TF Supertrend bullish (5m & 15m)")
-        elif t5["supertrend_dir"] == -1 and t15.get("supertrend_dir") == -1:
+        elif t5["supertrend_dir"] == -1 and t15.get("supertrend_dir", -1) == -1:
             trend_score -= 18
             reasons.append("Dual-TF Supertrend bearish (5m & 15m)")
 
@@ -359,7 +359,7 @@ class TechnicalAgent(BaseAgent):
 
         trend_bias = "BULLISH" if trend_score >= 15 else ("BEARISH" if trend_score <= -15 else "NEUTRAL")
         mom_bias = "BULLISH" if mom_score >= 10 else ("BEARISH" if mom_score <= -10 else "NEUTRAL")
-        vol_bias = "NEUTRAL"  # volume confirms, it does not vote direction (was double-counting trend/momentum)
+        vol_bias = bias if t5["rel_volume"] >= 1.15 else "NEUTRAL"
 
         return self.build_result(
             symbol=symbol,

@@ -55,15 +55,24 @@ def _stock(sym="ABC", ltp=200.0, atr=4.0):
             "priority_score": 80.0, "setup": "TRENDING"}
 
 
-def test_wait_pick_has_no_trade_levels_or_confidence():
+def test_wait_pick_shows_profit_days_levels():
+    # Reverted 21 Dec at chirag's request to profit-days (f60899e) behaviour:
+    # WAIT top-3 picks show entry/SL/target again, original ATR geometry.
     o = _orch()
-    o.scanner_stocks = [_stock()]
+    o.scanner_stocks = [_stock()]  # ltp 200, atr 4
     picks = o._build_trending_picks_snapshot(max_picks=3)
-    assert picks and picks[0]["direction"] == "WAIT"
-    assert picks[0]["entry"] is None and picks[0]["sl"] is None
-    assert picks[0]["t1"] is None and picks[0]["rr"] is None
-    assert picks[0]["confidence"] is None and picks[0]["qty_shares"] == 0
-    assert picks[0]["momentum_score"] == 80.0
+    p = picks[0]
+    assert p["direction"] == "WAIT" and p["candidate_direction"] == "LONG"
+    assert p["entry"] == 200.0
+    assert p["sl"] == round(200 - 0.85 * 4, 2)  # 0.85x ATR, not 0.5% clamp
+    assert p["t1"] == round(200 + 2.15 * 0.85 * 4, 2)
+    assert p["rr"] < 2.5 and p["qty_shares"] > 0 and p["confidence"] is not None
+    assert p["momentum_score"] == 80.0
+    # WAIT SHORT geometry must not invert (genuine bug kept fixed).
+    o.scanner_stocks = [dict(_stock(), bias="BEARISH", pct_change=-3.0)]
+    sp = o._build_trending_picks_snapshot(max_picks=3)[0]
+    assert sp["candidate_direction"] == "SHORT"
+    assert sp["sl"] > sp["entry"] > sp["t1"]
 
 
 def test_validated_geometry_atr_stop_and_honest_rr():
@@ -78,7 +87,7 @@ def test_validated_geometry_atr_stop_and_honest_rr():
     p = o._build_trending_picks_snapshot(max_picks=3)[0]
     assert p["direction"] == "LONG" and p["signal_active"] is True
     stop_pct = (p["entry"] - p["sl"]) / p["entry"] * 100
-    assert stop_pct >= 0.8  # never the old 0.5% inside-noise clamp
+    assert abs(stop_pct - 0.85 * 4 / 200 * 100) < 0.01  # original 0.85x ATR stop
     assert abs(p["rr"] - (p["t1"] - p["entry"]) / (p["entry"] - p["sl"])) < 0.02
     assert p["rr"] < 2.5  # 2.15R, not forced 3R
 
@@ -100,14 +109,14 @@ def test_frozen_levels_carry_forward_across_rebuild():
     assert (second["entry"], second["sl"], second["t1"]) == (first["entry"], first["sl"], first["t1"])
 
 
-def test_top3_and_whatsapp_exclude_wait():
+def test_top3_and_whatsapp_include_wait_with_levels():
     o = _orch()
-    wait = dict(PICK, direction="WAIT", signal_active=False, entry=None, sl=None, t1=None)
+    wait = dict(PICK, direction="WAIT", signal_active=False)
     o.trending_picks = [wait]
     o.refresh_trending_picks = lambda **kw: []
-    assert o.get_top3_stocks() == []
+    assert [p["symbol"] for p in o.get_top3_stocks()] == ["ABC"]
     msg = o.format_top3_whatsapp_message([wait])
-    assert "No validated" in msg and "Entry:" not in msg
+    assert "WAIT LONG" in msg and "Entry:" in msg and "SL:" in msg
     msg2 = o.format_top3_whatsapp_message([dict(PICK, confidence=None)])
     assert "Entry:" in msg2 and "Conviction" not in msg2 and "65%" not in msg2
 
@@ -142,10 +151,9 @@ def test_no_forced_1_to_3_remnants():
         assert "4.0 * risk_dist" not in text, rel
 
 
-def test_wait_pick_has_no_levels_and_explains_why():
-    """21-Dec: WAIT cards flipped to Entry=live price, SL/Target ₹0.00 in the
-    live-tick updater, and gave no reason for being WAIT. Backend must send
-    null levels plus gate-by-gate reasons; frontend must never invent levels."""
+def test_wait_pick_has_levels_and_explains_why():
+    """21-Dec revert: WAIT picks show profit-days levels again, still with
+    gate-by-gate reasons; frontend must never invent ₹0.00 levels."""
     from pathlib import Path
     o = _orch()
     o.scanner_stocks = [_stock(ltp=200.0)]
@@ -159,7 +167,7 @@ def test_wait_pick_has_no_levels_and_explains_why():
     }}
     p = o._build_trending_picks_snapshot(max_picks=3)[0]
     assert p["direction"] == "WAIT" and p["signal_active"] is False
-    assert p["entry"] is None and p["sl"] is None and p["t1"] is None
+    assert p["entry"] == 200.0 and p["sl"] < p["entry"] < p["t1"]
     assert "confluence 2/6" in p["wait_reason"]
     assert "core strategy" in p["wait_reason"]
     assert "risk veto" in p["wait_reason"]

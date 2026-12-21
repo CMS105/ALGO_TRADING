@@ -216,7 +216,7 @@ class BacktestAgent(BaseAgent):
             qty = max(1, min(max_cash_shares, risk_shares))
 
             sl = raw_entry - risk_dist if signal_dir == "LONG" else raw_entry + risk_dist
-            t1 = raw_entry + 2.15 * risk_dist if signal_dir == "LONG" else raw_entry - 2.15 * risk_dist
+            t1 = raw_entry + 2.0 * risk_dist if signal_dir == "LONG" else raw_entry - 2.0 * risk_dist
             planned_rr = round(abs(t1 - raw_entry) / risk_dist, 2)
             breakeven_triggered = False
 

@@ -84,7 +84,7 @@ export function openSetupDetailSheet(pick, store, router) {
   if (!overlay || !body || !pick) return;
 
   const { cap, maxRiskPct, riskBudget } = getRiskSizingProfile(store.state);
-  const hasLevels = pick.signal_active && Number(pick.entry) > 0;
+  const hasLevels = Number(pick.entry) > 0;
   const entry = hasLevels ? Number(pick.entry) : null;
   const sl = hasLevels && Number(pick.sl || pick.stop_loss) > 0 ? Number(pick.sl || pick.stop_loss) : null;
   const t1 = hasLevels && Number(pick.t1 || pick.target_1) > 0 ? Number(pick.t1 || pick.target_1) : null;
@@ -186,7 +186,7 @@ export function syncSetupDetailSheetLive(pick, store) {
   const sym = String(pick.symbol || "").toUpperCase();
   if (!sym || overlay.dataset.liveSheetSym !== sym) return;
   overlay._livePick = { ...pick };
-  const hasLevels = pick.signal_active && Number(pick.entry) > 0;
+  const hasLevels = Number(pick.entry) > 0;
   const entry = hasLevels ? Number(pick.entry) : null;
   const sl = hasLevels && Number(pick.sl || pick.stop_loss) > 0 ? Number(pick.sl || pick.stop_loss) : null;
   const t1 = hasLevels && Number(pick.t1 || pick.target_1) > 0 ? Number(pick.t1 || pick.target_1) : null;
