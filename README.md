@@ -135,7 +135,7 @@ Plain-language explanation: [`docs/AI_MODEL_LEARNING.md`](./docs/AI_MODEL_LEARNI
 - **Telegram Monitoring (`core/telegram_monitor.py`, `/webhooks/telegram`):**
   - Allowlisted chat enforcement (`TELEGRAM_ALLOWED_CHAT_IDS`) and structured bullet-point alerts for Top 3 Picks, 09:15 Best Pick, EMA 20/200 Crossovers, and SL/Target alerts.
   - Natural-language `LONG`, `SHORT`, and `EXIT` intent classification (`"I bought RELIANCE"`, `"I shorted ADANIPOWER"`, `"Close my short position"`) stored in `user_positions` with direction-correct P&L and SL/Target tracking (plus clarification prompts on ambiguous `"I sold..."` messages).
-- **Web Authentication (`web_server.py`, `web/app.js`):** First-time email/password registration with 4-digit PIN quick-unlock sessions and optional `X-API-Key` (`DHANVIX_API_TOKEN`) protection on mutating endpoints.
+- **Web Authentication (`web_server.py`, `web/app.js`):** Sign Up and Sign In tabs on the opening gate. Multiple email/password accounts are supported (duplicate email is rejected); each account has its own 4-digit PIN quick-unlock on trusted devices, and optional `X-API-Key` (`DHANVIX_API_TOKEN`) protection covers mutating endpoints. **Accounts are not data-isolated yet:** cockpit data (scanner, paper trading, journal, settings) is shared between accounts, so anyone who can sign up can see the shared cockpit. Keep sign-up private (HTTPS + restricted access) until per-user isolation is built.
 
 ---
 

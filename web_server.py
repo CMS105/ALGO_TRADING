@@ -335,7 +335,7 @@ def auth_register(payload: RegisterRequest):
     try:
         user = ORCH.storage.create_auth_user(payload.email, payload.password, payload.pin)
     except ValueError as exc:
-        status = 409 if "already registered" in str(exc).lower() else 400
+        status = 409 if "already exists" in str(exc).lower() else 400
         raise HTTPException(status_code=status, detail=str(exc))
     tok = ORCH.storage.create_auth_session(int(user["id"]), str(user["email"]))
     dev_tok = ORCH.storage.issue_trusted_device_token(int(user["id"]))

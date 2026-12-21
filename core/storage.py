@@ -3939,9 +3939,13 @@ class AssistantStorage:
         pw_hash = self._hash_secret(password)
         pin_hash = self._hash_secret(clean_pin)
         with self.lock:
-            existing = self.conn.execute("SELECT id FROM auth_users LIMIT 1").fetchone()
+            # Multiple accounts are allowed; only the same email twice is a
+            # conflict, because sign-in looks users up by email.
+            existing = self.conn.execute(
+                "SELECT id FROM auth_users WHERE email = ?", (clean_email,)
+            ).fetchone()
             if existing:
-                raise ValueError("Account already registered. Please log in with your 4-digit PIN.")
+                raise ValueError("Account already exists. Please sign in.")
             self.conn.execute(
                 """
                 INSERT INTO auth_users (email, password_hash, pin_hash, created_ist, last_login_ist)
