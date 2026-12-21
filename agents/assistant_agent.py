@@ -240,8 +240,8 @@ class AssistantAdvisorAgent(BaseAgent):
                 else:
                     direction = "BUY" if bias != "BEARISH" else "SELL"
 
-            # Alert path reuses exact validated Confluence prices; research callers scale daily ATR to intraday bounds.
-            risk_dist = round(min(ltp * 0.0125, max(0.2, ltp * 0.005, 0.28 * atr)), 2)
+            # Alert path reuses exact validated Confluence prices; research callers retain ATR scenarios.
+            risk_dist = round(max(0.2, 0.85 * atr), 2)
             if validated:
                 entry = round(float(validated["entry"]), 2)
                 sl = round(float(validated["sl"]), 2)
@@ -251,15 +251,15 @@ class AssistantAdvisorAgent(BaseAgent):
             elif direction == "BUY":
                 entry = round(ltp, 2)
                 sl = round(max(0.5, entry - risk_dist), 2)
-                actual_risk = max(0.15, round(entry - sl, 2))
-                t1 = round(entry + 2.15 * actual_risk, 2)
-                t2 = round(entry + 3.2 * actual_risk, 2)
+                actual_risk = max(0.15, entry - sl)
+                t1 = round(entry + max(1.85 * atr, 2.15 * actual_risk), 2)
+                t2 = round(entry + max(2.85 * atr, 3.20 * actual_risk), 2)
             elif direction == "SELL":
                 entry = round(ltp, 2)
                 sl = round(entry + risk_dist, 2)
-                actual_risk = max(0.15, round(sl - entry, 2))
-                t1 = round(max(0.5, entry - 2.15 * actual_risk), 2)
-                t2 = round(max(0.5, entry - 3.2 * actual_risk), 2)
+                actual_risk = max(0.15, sl - entry)
+                t1 = round(max(0.5, entry - max(1.85 * atr, 2.15 * actual_risk)), 2)
+                t2 = round(max(0.5, entry - max(2.85 * atr, 3.20 * actual_risk)), 2)
 
             rr = round(abs(t1 - entry) / max(0.05, actual_risk), 2)
             if rr + 1e-6 < settings.trading.MIN_PLANNER_RR:

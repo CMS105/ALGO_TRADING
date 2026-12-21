@@ -57,7 +57,7 @@ simulation state, not live market data.
 | Area | Status |
 |---|---|
 | Multi-agent analysis (11 agents), scanner, charts, planner | Implemented, tested |
-| Top Picks with frozen entry/SL/target, validated-only display | Implemented, tested (Dec 2026 rectification) |
+| Top Picks with frozen entry/SL/target (WAIT picks included) | Implemented, tested (profit-days geometry restored 21 Dec 2026) |
 | Paper trading + shadow validation, charges modelled | Implemented, tested; simulation only |
 | Daily-learning AI model, points, accuracy ledger, AI Model tab | Implemented, tested, **shadow/experimental** |
 | Double DQN reinforcement learning | Implemented, **shadow-only, previously rejected by its own gates** |
@@ -73,9 +73,11 @@ A live audit found the Top Picks geometry had regressed on 15 Dec 2026
 
 - Entry/SL/target **freeze** at first display; quote refresh updates
   only last price and distance.
-- WAIT picks are a **watchlist with no trade levels**; Top 3 shows
-  validated setups only. Momentum score is labelled uncalibrated,
-  not presented as conviction probability.
+- WAIT picks show entry/SL/target levels again, as they did before
+  15 Dec (owner decision 21 Dec 2026, reverting to the profit-days
+  behaviour). WAIT still means the validation gates did not confirm
+  the setup, and the card shows the gate-by-gate "Why WAIT" reasons.
+  Levels on a WAIT pick are therefore **not** a validated signal.
 - ATR-based stops, original ~2.15R target, minimum R:R back to 1:2
   everywhere (planner, assistant, UI gates included).
 - False-live displays removed: no LIVE badge while market closed,
@@ -325,7 +327,7 @@ Key test modules in `tests/` cover:
 
 ## Roadmap
 
-1. **Now:** validated-only Top Picks, frozen-level accuracy ledger,
+1. **Now:** profit-days Top Picks geometry, frozen-level accuracy ledger,
    daily-learning AI in shadow, paper-trading evidence building.
 2. **Next:** relative-strength ranking, market-regime filter
    (index/breadth/VIX), strategy validation gates (≥30 frozen

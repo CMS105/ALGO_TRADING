@@ -111,6 +111,16 @@ function filterHomeTopPicks(st) {
   let picks = (st?.trending_picks || [])
     .filter((p) => Number(p.ltp || p.entry || 0) >= 90 && !rejectedSet.has(String(p.symbol || "").toUpperCase()))
     .slice(0, 3);
+  // Profit-days fallback: planner watchlist fills Top 3 when trending is empty.
+  if (!picks.length && st?.watchlist?.items?.length) {
+    picks = st.watchlist.items.filter((w) => Number(w.entry_zone_high || 0) >= 90).slice(0, 3).map((w) => ({
+      symbol: w.symbol, sector: w.sector, ltp: w.entry_zone_high,
+      direction: w.bias, candidate_direction: w.bias,
+      entry: w.entry_zone_high, sl: w.stop_loss,
+      t1: w.target_1, t2: w.target_2, rr: w.risk_reward,
+      confidence: w.confidence, setup: w.gap_status || "PLANNER",
+    }));
+  }
   return picks;
 }
 
@@ -155,7 +165,7 @@ export function mountHome(mountEl, store, router) {
       <div class="dx-page-head">
         <div>
           <h1 class="dx-h1">Today's Top Picks</h1>
-          <p class="dx-sub">Non-penny NSE setups (&ge; ₹90). Entry/SL/Target are frozen when a signal is generated — they do not chase the live price. WAIT cards are watchlist only, not trade signals.</p>
+          <p class="dx-sub">Non-penny NSE setups (&ge; ₹90). Entry/SL/Target are frozen when a pick is generated — they do not chase the live price.</p>
         </div>
         <div class="dx-head-meta">
           <button type="button" class="dx-btn-gold dx-btn-sm" id="home-send-tg-pick">Send Best Pick to Telegram</button>
@@ -468,13 +478,13 @@ export function mountHome(mountEl, store, router) {
       }
       nextPicks.forEach((p, idx) => {
         const prev = currentPicks[idx] || {};
-        // WAIT picks have no levels: entry must not fall back to the live
-        // price and SL/target must not become 0 (the ₹0.00 flip-flop bug).
-        const isWait = String(p.direction || "WAIT").toUpperCase() === "WAIT" || !p.signal_active;
+        // Levels come from the backend pick (WAIT picks included, as on
+        // the profit days). Never fall back entry->live price or levels->0:
+        // that was the ₹0.00 flip-flop bug, and fmtLevel shows — if absent.
         const prevEntry = Number(prev.entry) > 0 ? Number(prev.entry) : null;
-        const entry = !isWait && Number(p.entry) > 0 ? Number(p.entry) : null;
-        const sl = !isWait && Number(p.sl) > 0 ? Number(p.sl) : null;
-        const t1 = !isWait && Number(p.t1) > 0 ? Number(p.t1) : null;
+        const entry = Number(p.entry) > 0 ? Number(p.entry) : null;
+        const sl = Number(p.sl) > 0 ? Number(p.sl) : null;
+        const t1 = Number(p.t1) > 0 ? Number(p.t1) : null;
         const safeQty = computeSafeSetupQty(store.state, entry, sl);
         currentPicks[idx] = p;
 

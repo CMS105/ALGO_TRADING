@@ -160,19 +160,19 @@ class PlannerAgent(BaseAgent):
                 entry_high = round(ltp + 0.20 * atr, 2)
                 entry_mid = round((entry_low + entry_high) / 2.0, 2)
                 stop_loss = round(max(0.5, entry_mid - 0.85 * atr), 2)
-                risk_per_share = max(0.25, round(entry_mid - stop_loss, 2))
-                # Targets use the original geometry: T1 at 2.15R, T2 at 3.2R.
-                target_1 = round(entry_mid + 2.15 * risk_per_share, 2)
-                target_2 = round(entry_mid + 3.2 * risk_per_share, 2)
+                risk_per_share = max(0.25, entry_mid - stop_loss)
+                # Original planner targets (ATR or R multiple, whichever is larger)
+                target_1 = round(entry_mid + max(1.75 * atr, 2.1 * risk_per_share), 2)
+                target_2 = round(entry_mid + max(2.75 * atr, 3.2 * risk_per_share), 2)
                 invalidation = f"15m close below ₹{stop_loss:.2f} or sector {q['sector']} turns < -1.0%."
             else:
                 entry_high = round(ltp + 0.15 * atr, 2)
                 entry_low = round(ltp - 0.20 * atr, 2)
                 entry_mid = round((entry_low + entry_high) / 2.0, 2)
                 stop_loss = round(entry_mid + 0.85 * atr, 2)
-                risk_per_share = max(0.25, round(stop_loss - entry_mid, 2))
-                target_1 = round(max(0.5, entry_mid - 2.15 * risk_per_share), 2)
-                target_2 = round(max(0.5, entry_mid - 3.2 * risk_per_share), 2)
+                risk_per_share = max(0.25, stop_loss - entry_mid)
+                target_1 = round(max(0.5, entry_mid - max(1.75 * atr, 2.1 * risk_per_share)), 2)
+                target_2 = round(max(0.5, entry_mid - max(2.75 * atr, 3.2 * risk_per_share)), 2)
                 invalidation = f"15m close above ₹{stop_loss:.2f} or GIFT Nifty surges > +0.8%."
 
             rr = round(abs(target_1 - entry_mid) / max(0.05, risk_per_share), 2)

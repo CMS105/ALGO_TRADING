@@ -519,8 +519,8 @@ def test_assistant_under500_ascending_and_termination_monitor(tmp_storage):
     trending = orch._build_trending_picks_snapshot(max_picks=6)
     assert len(trending) == 4  # excludes SUZLON (₹35.6)
     assert all(p["ltp"] >= 90.0 for p in trending)
-    # WAIT/watchlist picks carry no trade levels (20-Dec rectification)
-    assert all(p["entry"] is None for p in trending if not p["signal_active"])
+    # WAIT picks show profit-days levels again (21-Dec revert)
+    assert all(p["entry"] and p["sl"] and p["t1"] for p in trending)
 
     # Arbitrary NSE ticker parsing & open-ended multi-intent answering
     p_ext = parse_natural_query("should I buy IRCTC with 25k?")
@@ -911,8 +911,8 @@ def test_risk_evaluate_aligns_user_capital_and_configured_risk_pct(tmp_storage, 
         assert daily_80k["risk_budget_per_trade_inr"] == 800.0
 
         p80 = picks_80k[0]
-        # Unvalidated WAIT pick: no levels, no qty (20-Dec rectification)
-        assert p80["direction"] == "WAIT" and p80["entry"] is None and p80["qty_shares"] == 0
+        # WAIT pick shows profit-days levels + qty (21-Dec revert)
+        assert p80["direction"] == "WAIT" and p80["entry"] and p80["sl"] and p80["t1"] and p80["qty_shares"] > 0
 
         # Default targets on /api/risk/evaluate use original geometry (t1 = entry + 2.15*dist, t2 = entry + 3.2*dist)
         default_t = client.post("/api/risk/evaluate", json={
@@ -1029,15 +1029,17 @@ def test_top3_snapshot_uses_5m_cache_and_never_inverts_wait_targets(tmp_storage)
     picks = orch._build_trending_picks_snapshot(max_picks=3)
     by_sym = {p["symbol"]: p for p in picks}
 
-    # WAIT/watchlist picks carry NO trade levels (20-Dec rectification):
-    # levels for unvalidated picks made them look tradeable.
+    # WAIT picks carry profit-days levels, correctly oriented (21-Dec revert;
+    # WAIT SHORT inversion bug stays fixed).
     for sym, cand in (("SMT", "LONG"), ("VAIBHAVGBL", "LONG"), ("WEAK1", "SHORT")):
         pick = by_sym[sym]
         assert pick["direction"] == "WAIT"
         assert pick["candidate_direction"] == cand
-        assert pick["entry"] is None and pick["sl"] is None
-        assert pick["t1"] is None and pick["t2"] is None and pick["rr"] is None
-        assert pick["confidence"] is None
+        assert pick["entry"] and pick["sl"] and pick["t1"] and pick["rr"]
+        if cand == "LONG":
+            assert pick["sl"] < pick["entry"] < pick["t1"]
+        else:
+            assert pick["t1"] < pick["entry"] < pick["sl"]
     assert by_sym["VAIBHAVGBL"]["analyzed"] is True
 
 
@@ -1102,22 +1104,23 @@ def test_top3_individual_reject_replacement_and_live_entry_sync(tmp_storage, mon
         client = TestClient(fastapi_app.app)
         orch.refresh_trending_picks(max_picks=12, deep_analyze_count=0)
 
-        # 1. Live endpoint updates LTP only; WAIT picks have no levels and
-        # entry never re-anchors to LTP (15-Dec regression fix).
+        # 1. Live endpoint updates LTP only; WAIT picks keep frozen
+        # profit-days levels, entry never re-anchors to LTP.
         live_resp = client.get("/api/trending?live=1").json()
         assert live_resp["ok"] is True
         by_sym = {p["symbol"]: p for p in live_resp["trending_picks"]}
         assert by_sym["TOP1"]["ltp"] == 153.40
-        assert by_sym["TOP1"]["entry"] is None
+        top1_entry = by_sym["TOP1"]["entry"]
+        assert top1_entry and by_sym["TOP1"]["sl"] and by_sym["TOP1"]["t1"]
         assert by_sym["TOP1"]["entry_live_synced"] is False
-        assert by_sym["SHORT1"]["entry"] is None
+        assert by_sym["SHORT1"]["entry"]
 
         live_prices["TOP1"] = 155.15
         orch._last_top_live_quote_ts = 0.0
         live_resp2 = client.get("/api/trending?live=1").json()
         top1_v2 = next(p for p in live_resp2["trending_picks"] if p["symbol"] == "TOP1")
         assert top1_v2["ltp"] == 155.15
-        assert top1_v2["entry"] is None
+        assert top1_v2["entry"] == top1_entry  # frozen, not re-anchored
 
         # 2. Protected POST /api/trending/reject rejects individual stock & promotes next stock
         unauth = client.post("/api/trending/reject", json={"symbol": "SHORT1", "exchange": "NSE"})
