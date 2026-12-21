@@ -62,6 +62,7 @@ export const NAV_GROUPS = [
   {
     group: "Intelligence",
     items: [
+      { id: "ai-model", path: "#/ai-model", label: "AI Model (Shadow)", short: "AI Model", icon: ROUTE_ICONS.assistant },
       { id: "predictive-analytics", path: "#/predictive-analytics", label: "Predictive Analytics", short: "Predict", icon: ROUTE_ICONS["predictive-analytics"] },
       { id: "news", path: "#/news", label: "News Agent", short: "News", icon: ROUTE_ICONS.news },
       { id: "assistant", path: "#/assistant", label: "AI Assistant", short: "AI", icon: ROUTE_ICONS.assistant },

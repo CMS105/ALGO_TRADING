@@ -759,7 +759,7 @@ class MarketCalendarService:
         Preserves verified local calendar on failure (never fabricates open status).
         """
         try:
-            fetched = fetch_nse_holidays_live(timeout_sec=timeout_sec)
+            fetched = fetch_nse_live_holidays(timeout=timeout_sec)
         except Exception as exc:
             return {"ok": False, "updated": 0, "error": str(exc)}
 

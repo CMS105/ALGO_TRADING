@@ -481,7 +481,7 @@ export function mountJournal(mountEl, store) {
                     <td>${esc(j.strategy)}</td>
                     <td><span class="dx-badge ${j.direction === "LONG" ? "pos" : "neg"}">${esc(j.direction)}</span></td>
                     <td>${fmtINR(j.entry)} / ${fmtINR(j.sl)} / ${fmtINR(j.t1)}</td>
-                    <td class="num">1:${j.rr} · ${j.confidence}%</td>
+                    <td class="num">${j.rr ? `1:${j.rr}` : "—"} · ${j.confidence ? `${j.confidence}%` : "—"}</td>
                     <td>${esc(j.status)} (${j.realized_r}R)</td>
                   </tr>`).join("")}
               </tbody>
@@ -532,7 +532,7 @@ export function mountAgents(mountEl, store) {
           <h1 class="dx-h1">Agents Pipeline Directory</h1>
           <p class="dx-sub">${count} active agents synchronized dynamically with live runtime telemetry.</p>
         </div>
-        <span class="dx-badge gold">${count} AGENTS ACTIVE</span>
+        <span class="dx-badge gold">${count} AGENTS</span>
       </div>
 
       ${renderRlHealthPanel(store.state?.rl_research || {})}
@@ -839,7 +839,7 @@ export function mountAbout(mountEl, store) {
   mountEl.innerHTML = `
     <div class="dx-page-head">
       <div>
-        <h1 class="dx-h1">About DHANVIX BY CMS &amp; Risk Disclosure</h1>
+        <h1 class="dx-h1">About DHANVIX &amp; Risk Disclosure</h1>
         <p class="dx-sub">Cash-equity intraday decision-support architecture, glossary, and compliance boundaries.</p>
       </div>
     </div>
@@ -848,7 +848,7 @@ export function mountAbout(mountEl, store) {
       <section class="dx-card">
         <div class="dx-card-head"><h2>Regulatory &amp; Safety Principles</h2></div>
         <ul class="dx-bullets">
-          <li><strong>Educational Decision-Support Only:</strong> DHANVIX BY CMS does not provide SEBI-registered investment advice or execute orders automatically.</li>
+          <li><strong>Educational Decision-Support Only:</strong> DHANVIX does not provide SEBI-registered investment advice or execute orders automatically.</li>
           <li><strong>NSE Cash Equities Only:</strong> Strictly equity cash setups (NO F&amp;O options or futures).</li>
           <li><strong>Capital Protection Guardrails:</strong> Default 1X cash position sizing, maximum ${maxRiskPct}% risk per trade, daily loss cap lock (-3%), 15:10 IST hard exit reminder, and backtest auto-disable if historical expectancy turns negative.</li>
           <li><strong>No Performance Guarantees:</strong> Historical backtests are simulations over past data and never guarantee future profits.</li>

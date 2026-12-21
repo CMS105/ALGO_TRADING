@@ -111,21 +111,6 @@ function filterHomeTopPicks(st) {
   let picks = (st?.trending_picks || [])
     .filter((p) => Number(p.ltp || p.entry || 0) >= 90 && !rejectedSet.has(String(p.symbol || "").toUpperCase()))
     .slice(0, 3);
-  if (!picks.length && st?.watchlist?.items?.length && !rejectedSet.size) {
-    picks = st.watchlist.items.filter((w) => Number(w.entry_zone_high || 0) >= 90).slice(0, 3).map((w) => ({
-      symbol: w.symbol,
-      sector: w.sector,
-      ltp: w.entry_zone_high,
-      direction: w.bias,
-      entry: w.entry_zone_high,
-      sl: w.stop_loss,
-      t1: w.target_1,
-      t2: w.target_2,
-      rr: w.risk_reward,
-      confidence: w.confidence,
-      setup: w.gap_status || "PLANNER",
-    }));
-  }
   return picks;
 }
 
@@ -170,10 +155,10 @@ export function mountHome(mountEl, store, router) {
       <div class="dx-page-head">
         <div>
           <h1 class="dx-h1">Today's Top Picks</h1>
-          <p class="dx-sub">Curated non-penny NSE setups (&ge; ₹90) — live market Entry syncing, individual reject &amp; multi-agent R:R 1:3.</p>
+          <p class="dx-sub">Non-penny NSE setups (&ge; ₹90). Entry/SL/Target are frozen when a signal is generated — they do not chase the live price. WAIT cards are watchlist only, not trade signals.</p>
         </div>
         <div class="dx-head-meta">
-          <button type="button" class="dx-btn-gold dx-btn-sm" id="home-send-tg-pick">Send 09:15 Best Pick to Telegram</button>
+          <button type="button" class="dx-btn-gold dx-btn-sm" id="home-send-tg-pick">Send Best Pick to Telegram</button>
           <button type="button" class="dx-btn-outline dx-btn-sm" id="home-send-wa-top3">Send Top 3 to WhatsApp</button>
           ${rejectedSyms.length > 0 ? `<button type="button" class="dx-btn-ghost dx-btn-sm" id="home-restore-rejected" title="Restore skipped Top 3 stocks">Restore Rejected (${rejectedSyms.length})</button>` : ""}
           <span class="dx-muted-sm" id="home-fresh-lbl">${esc(fresh.shortText)}</span>
@@ -212,13 +197,13 @@ export function mountHome(mountEl, store, router) {
       <section class="dx-top3-grid" aria-label="Top 3 Setups">
         ${loading ? skelCards(3) : picks.length ? picks.map((p, i) => {
           const dir = String(p.direction || "WAIT").toUpperCase();
-          const entry = Number(p.entry || p.ltp || 0);
-          const sl = Number(p.sl || 0);
-          const t1 = Number(p.t1 || 0);
+          const entry = p.entry ? Number(p.entry) : null;
+          const sl = p.sl ? Number(p.sl) : null;
+          const t1 = p.t1 ? Number(p.t1) : null;
           const biasDir = String(p.candidate_direction || (t1 > 0 && entry > 0 && t1 < entry ? "SHORT" : "LONG")).toUpperCase();
           const dirCls = (dir === "SHORT" || dir === "SELL" || (dir === "WAIT" && biasDir === "SHORT")) ? "neg" : "pos";
           const dirLabel = dir === "WAIT" ? `Wait · ${biasDir === "SHORT" ? "Short" : "Long"}` : humanizeTag(dir);
-          const conf = Math.max(0, Math.min(100, Math.round(Number(p.confidence || 65))));
+          const conf = p.confidence ? Math.max(0, Math.min(100, Math.round(Number(p.confidence)))) : null;
           const safeQty = computeSafeSetupQty(st, entry, sl);
           const why = buildPlainEnglishWhy(p);
           return `
@@ -229,23 +214,21 @@ export function mountHome(mountEl, store, router) {
                     <span class="dx-rank-chip">#${i + 1}</span>
                     <strong class="dx-sc-sym">${esc(p.symbol)}</strong>
                   </div>
-                  <div class="dx-sc-ltp" data-live-field="ltp">${fmtINR(p.ltp || entry)}</div>
+                  <div class="dx-sc-ltp" data-live-field="ltp">${fmtINR(p.ltp)} ${liveMarketActive ? '<span class="dx-live-pill">LIVE</span>' : ""}</div>
                 </div>
                 <span class="dx-badge ${dirCls}">${esc(dirLabel)}</span>
               </div>
               <div class="dx-sc-nums">
-                <div><span class="dx-k">Entry ${(liveMarketActive || p.entry_live_synced) ? '<span class="dx-live-pill" title="Continuously synced to market price">LIVE</span>' : ""}</span><strong data-live-field="entry">${fmtINR(entry)}</strong></div>
+                <div><span class="dx-k">Entry (frozen)</span><strong data-live-field="entry">${fmtINR(entry)}</strong></div>
                 <div><span class="dx-k">Stop Loss</span><strong class="neg" data-live-field="sl">${fmtINR(sl)}</strong></div>
                 <div><span class="dx-k">Target 1</span><strong class="pos" data-live-field="t1">${fmtINR(t1)}</strong></div>
               </div>
               <div class="dx-conviction">
                 <div class="dx-conv-top">
-                  <span><strong>${conf}% Conviction</strong> ${infoTip("R:R")}</span>
-                  <span>R:R <strong>1:${p.rr || 3}</strong> · 1X <strong class="gold" data-live-field="qty">${safeQty} sh</strong></span>
+                  <span><strong>${conf !== null ? `${conf}% Confidence` : `Momentum score ${p.momentum_score ?? "—"} (uncalibrated)`}</strong> ${infoTip("R:R")}</span>
+                  <span>R:R <strong>${p.rr ? `1:${p.rr}` : "—"}</strong>${entry && sl ? ` · 1X <strong class="gold" data-live-field="qty">${safeQty} sh</strong>` : " · watch only"}</span>
                 </div>
-                <div class="dx-conv-track" role="progressbar" aria-valuenow="${conf}" aria-valuemin="0" aria-valuemax="100" aria-label="AI conviction ${conf} percent">
-                  <span class="dx-conv-fill" style="width:${conf}%"></span>
-                </div>
+                ${conf !== null ? `<div class="dx-conv-track" role="progressbar" aria-valuenow="${conf}" aria-valuemin="0" aria-valuemax="100" aria-label="Confidence ${conf} percent"><span class="dx-conv-fill" style="width:${conf}%"></span></div>` : ""}
               </div>
               ${isPro && p.ml_prob ? `<div class="dx-muted-sm">AI Model: ${esc(humanizeTag(p.ml_direction || "NEUTRAL"))} ${p.ml_prob}%${p.ml_regime ? ` · ${esc(humanizeTag(p.ml_regime))}` : ""}</div>` : ""}
               <p class="dx-sc-why">${esc(why)}</p>
@@ -257,7 +240,7 @@ export function mountHome(mountEl, store, router) {
             </article>`;
         }).join("") : `
           <div class="dx-card dx-empty-wide">
-            <h3>${scannerLoading ? "Loading NSE stocks..." : scannerCount === 0 ? "Market data unavailable" : rejectedSyms.length > 0 ? "All matching Top Picks rejected for today" : "No setups meet R:R &ge; 1:3 right now"}</h3>
+            <h3>${scannerLoading ? "Loading NSE stocks..." : scannerCount === 0 ? "Market data unavailable" : rejectedSyms.length > 0 ? "All matching Top Picks rejected for today" : "No validated setups right now"}</h3>
             <p class="dx-muted-sm">${scannerLoading
               ? "DHANVIX is fetching the NSE/BSE cash-equity universe. Stock cards will appear automatically when the first scan completes."
               : scannerCount === 0
@@ -353,7 +336,7 @@ export function mountHome(mountEl, store, router) {
         showToast(`Telegram pick error: ${err.message}`, "neg");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Send 09:15 Best Pick to Telegram";
+        btn.textContent = "Send Best Pick to Telegram";
       }
     });
 
@@ -433,8 +416,8 @@ export function mountHome(mountEl, store, router) {
       b.addEventListener("click", async () => {
         const p = currentPicks[Number(b.dataset.chartIdx)];
         if (!p) return;
-        await store.analyzeSymbol(p.symbol);
         router.navigate("pro-chart");
+        store.analyzeSymbol(p.symbol).catch(() => {});
       });
     });
     mountEl.querySelectorAll("[data-reject-idx]").forEach((b) => {

@@ -175,16 +175,16 @@ class ConfluenceAgent(BaseAgent):
             sl = min(round(entry - 0.5 * atr, 2), max(0.5, sl))
             sl = max(round(max(0.5, entry - max_sl_dist), 2), sl)
             risk_sh = max(0.2, round(entry - sl, 2))
-            t1 = round(entry + 3.0 * risk_sh, 2)
-            t2 = round(entry + 4.0 * risk_sh, 2)
+            t1 = round(entry + 2.15 * risk_sh, 2)
+            t2 = round(entry + 3.2 * risk_sh, 2)
         else:
             entry = round(ltp, 2)
             sl = round(max(entry + 0.9 * atr, t5["supertrend"] if t5["supertrend_dir"] == -1 else entry + 1.0 * atr), 2)
             sl = max(round(entry + 0.5 * atr, 2), sl)
             sl = min(round(entry + max_sl_dist, 2), sl)
             risk_sh = max(0.2, round(sl - entry, 2))
-            t1 = round(max(0.5, entry - 3.0 * risk_sh), 2)
-            t2 = round(max(0.5, entry - 4.0 * risk_sh), 2)
+            t1 = round(max(0.5, entry - 2.15 * risk_sh), 2)
+            t2 = round(max(0.5, entry - 3.2 * risk_sh), 2)
 
         rr = round(abs(t1 - entry) / max(0.05, risk_sh), 2)
 
@@ -226,7 +226,8 @@ class ConfluenceAgent(BaseAgent):
         strategy_disabled = bool(eff_disabled and strategy_name in eff_disabled)
         factors_ok = agreeing >= settings.trading.MIN_AGREEING_FACTORS
         risk_ok = bool(risk_res.data.get("approved", False))
-        signal_active = factors_ok and risk_ok and not strategy_disabled
+        core_agrees = str(getattr(sel_setup, "direction", "") or "").upper() == direction
+        signal_active = factors_ok and risk_ok and not strategy_disabled and core_agrees
 
         reasons: List[str] = []
         reasons.append(f"Confluence {agreeing}/6 factors ({', '.join(agree_names) or 'none'}) -> weighted score {weighted_score}/100.")
@@ -242,7 +243,7 @@ class ConfluenceAgent(BaseAgent):
 
         conf = (
             int(round(sel_setup.calibrated_probability))
-            if sel_setup.calibrated_probability is not None
+            if (sel_setup.calibrated_probability is not None and core_agrees)
             else min(92, max(15, int(weighted_score * 0.65 + (tech_res.confidence + smc_res.confidence + pat_res.confidence) / 3 * 0.35)))
         )
         if not factors_ok:

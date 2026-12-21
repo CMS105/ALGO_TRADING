@@ -84,7 +84,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="DHANVIX BY CMS // Cash-Equity Multi-Agent Cockpit",
+    title="DHANVIX // Cash-Equity Multi-Agent Cockpit",
     description="NSE/BSE Cash-Segment Intraday Assistant (NO F&O in main flow, Paper Mode default)",
     lifespan=lifespan,
 )
@@ -527,7 +527,7 @@ def get_trending_picks(live: int = Query(0)):
     return {
         "ok": True,
         "updated_ist": ORCH.scanner_updated_ist,
-        "live_updated_ist": (picks[0].get("entry_updated_ist") if picks else ORCH.scanner_updated_ist),
+        "live_updated_ist": ORCH.scanner_updated_ist,
         "rejected_symbols": ORCH.get_rejected_top_symbols(),
         "trending_picks": picks,
         "market_status": mkt,
@@ -640,16 +640,19 @@ def evaluate_risk_setup(req: RiskEvaluateRequest):
 
     t1 = float(req.target_1 or req.target or 0.0)
     sl = float(req.stop_loss or 0.0)
-    side_norm = "LONG" if req.side.strip().upper() in ("BUY", "LONG") else "SHORT"
+    _side_raw = req.side.strip().upper()
+    if _side_raw not in ("BUY", "LONG", "SELL", "SHORT"):
+        return {"ok": False, "error": f"Invalid side '{req.side}': use BUY/LONG or SELL/SHORT."}
+    side_norm = "LONG" if _side_raw in ("BUY", "LONG") else "SHORT"
     if sl <= 0:
         sl = round(entry - atr if side_norm == "LONG" else entry + atr, 2)
     if t1 <= 0:
         dist = max(0.5, abs(entry - sl))
-        t1 = round(entry + 3.0 * dist if side_norm == "LONG" else max(0.5, entry - 3.0 * dist), 2)
+        t1 = round(entry + 2.15 * dist if side_norm == "LONG" else max(0.5, entry - 2.15 * dist), 2)
     t2 = float(req.target_2 or 0.0)
     if t2 <= 0:
         dist = max(0.5, abs(entry - sl))
-        t2 = round(entry + 4.0 * dist if side_norm == "LONG" else max(0.5, entry - 4.0 * dist), 2)
+        t2 = round(entry + 3.2 * dist if side_norm == "LONG" else max(0.5, entry - 3.2 * dist), 2)
 
     daily = ORCH._compute_real_daily_risk()
     req_qty = req.requested_qty if req.requested_qty is not None else req.qty
@@ -708,7 +711,7 @@ def send_alert(req: AlertTestRequest):
         req.message,
         symbol=req.symbol,
         channels=ch,
-        title=f"DHANVIX BY CMS {req.symbol}",
+        title=f"DHANVIX {req.symbol}",
         priority=req.priority,
     )
     ORCH.broadcast_state()
@@ -759,18 +762,22 @@ def assistant_send_best_pick_telegram():
     if not picks:
         raise HTTPException(status_code=404, detail="No eligible NSE stock picks available right now.")
     best = picks[0]
-    sym = str(best.get("symbol") or "RELIANCE")
-    raw_dir = str(best.get("direction") or "BUY").upper()
+    sym = str(best.get("symbol") or "")
+    raw_dir = str(best.get("direction") or "").upper()
+    if not sym or raw_dir not in ("BUY", "LONG", "SELL", "SHORT"):
+        raise HTTPException(status_code=409, detail="Best pick is not a validated LONG/SHORT signal; nothing sent.")
     side = "LONG (BUY)" if raw_dir in ("BUY", "LONG") else "SHORT (SELL)"
     entry = float(best.get("entry") or best.get("ltp") or 0.0)
     sl = float(best.get("sl") or best.get("stop_loss") or 0.0)
     t1 = float(best.get("t1") or best.get("target_1") or 0.0)
     t2 = float(best.get("t2") or best.get("target_2") or 0.0)
+    if entry <= 0 or sl <= 0 or t1 <= 0:
+        raise HTTPException(status_code=409, detail="Best pick has no valid entry/SL/target; nothing sent.")
     rr = best.get("rr") or best.get("risk_reward") or "-"
     conf = best.get("confidence") or "-"
     setup = best.get("setup") or "MULTI_AGENT"
     msg = (
-        f"DHANVIX 09:15 BEST PICK (1 STOCK)\n"
+        f"DHANVIX BEST PICK (1 STOCK)\n"
         f"Symbol: {sym} (NSE)\n"
         f"Action: {side}\n"
         f"Entry: ₹{entry:.2f} | SL: ₹{sl:.2f}\n"
@@ -783,7 +790,7 @@ def assistant_send_best_pick_telegram():
         msg,
         symbol=sym,
         channels=["TELEGRAM"],
-        title=f"DHANVIX 09:15 Best Pick: {sym}",
+        title=f"DHANVIX Best Pick: {sym}",
         category="DAILY_PICK",
         allow_duplicate=True,
     )
@@ -1461,6 +1468,30 @@ def get_paper_trades_endpoint(
 @app.get("/api/rl/models")
 def get_rl_models_endpoint():
     return {"ok": True, **ORCH.get_rl_governance_payload()}
+
+
+@app.get("/api/ai-model")
+def get_ai_model_endpoint():
+    """AI Model tab data: shadow learner status, points, daily
+    accuracy ledger, and the AI's own top-3 (separate from the main
+    top-3). Paper/shadow only; never live orders."""
+    from core.ai_learning import AILearningStore
+
+    store = AILearningStore(ORCH.storage.conn)
+    candidates = ORCH.trending_picks or []
+    return {"ok": True, **store.status(candidates=candidates)}
+
+
+@app.post("/api/ai-model/train")
+def train_ai_model_endpoint():
+    """Manual trigger for the same daily training the scheduler runs
+    after market close. Ingests resolved paper/journal history first."""
+    from core.ai_learning import AILearningStore
+
+    store = AILearningStore(ORCH.storage.conn)
+    ingested = store.ingest_resolved_history()
+    result = store.train_daily()
+    return {"ok": True, "ingested": ingested, **result}
 
 
 @app.get("/api/rl/training-history")

@@ -1,6 +1,6 @@
 /**
  * web/charts.js
- * High-DPI 2D HTML5 Canvas charts aligned strictly to the DHANVIX BY CMS Brand & Financial Palette:
+ * High-DPI 2D HTML5 Canvas charts aligned strictly to the DHANVIX Brand & Financial Palette:
  *   Positive: #16A36A | Negative: #E05252 | Primary Analytical: #E38B18 | Secondary: #FCE38E | Neutral: #A69B8D
  */
 

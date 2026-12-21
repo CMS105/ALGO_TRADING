@@ -476,7 +476,7 @@ class DhanvixStore {
 
   async askAssistant(question, capital, maxPrice = 500, detailed = false) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 18000);
+    const timer = setTimeout(() => ctrl.abort(), 45000);
     try {
       const res = await fetch("/api/assistant/chat", {
         method: "POST",
@@ -484,7 +484,11 @@ class DhanvixStore {
         body: JSON.stringify({ question, capital_inr: capital, max_price: maxPrice, detailed }),
         signal: ctrl.signal,
       });
+      if (!res.ok) throw new Error(`Assistant request failed (${res.status}). Please retry.`);
       return await res.json();
+    } catch (err) {
+      if (err && err.name === "AbortError") throw new Error("Assistant timed out after 45s. Please retry — market data may be refreshing in the background.");
+      throw err;
     } finally {
       clearTimeout(timer);
     }

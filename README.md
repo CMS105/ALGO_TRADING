@@ -1,6 +1,12 @@
-# DHANVIX BY CMS
+# DHANVIX
 
-**Institutional-Style AI & Reinforcement Learning Decision-Support Platform for Indian Cash Equities (NSE / BSE)**
+**AI & Reinforcement Learning Decision-Support Platform for Indian Cash Equities (NSE / BSE)**
+
+> Honest status, December 2026: the rule-based analysis, paper trading and
+> validation systems are implemented and tested. The AI/RL layer is
+> **experimental and shadow-only** — it is learning from paper trades and
+> has not yet earned influence over the main picks. Trading is manual.
+> DHANVIX is not SEBI-registered and makes no return guarantees.
 
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](#requirements)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)](#api-endpoints)
@@ -16,7 +22,7 @@
 
 ## Live Deployments & Documentation
 
-- **Primary AWS EC2 Stack:** `http://32.237.91.56/` (5-container Docker Compose deployment: `postgres`, `api`, `worker`, `scheduler`, `rl-worker`)
+- **Primary AWS EC2 Stack:** private deployment (URL not published; serve behind HTTPS + domain)
 - **Render Blueprint:** [`render.yaml`](./render.yaml)
 - **Additional Docs:** [`DEPLOYMENT_AWS.md`](./DEPLOYMENT_AWS.md) · [`CHANGELOG.md`](./CHANGELOG.md)
 
@@ -24,13 +30,58 @@
 
 ## Interface Preview
 
-| Technical & SMC Pro Chart | Paper Trading Analytics |
+Screenshots captured 20 December 2026 from the local build, market
+closed (Sunday). Values shown are the last session's / paper-trading
+simulation state, not live market data.
+
+| Home / Top Picks | AI Model (Shadow) |
 |---|---|
-| ![Technical and SMC Pro Chart](./docs/screenshots/pro-chart.png) | ![Paper Trading Command Center](./docs/screenshots/paper-trading.png) |
+| ![Home top picks, market closed](./docs/screenshots/home-top-picks.png) | ![AI Model shadow tab](./docs/screenshots/ai-model.png) |
+
+| All-NSE Scanner | Paper Trading Analytics |
+|---|---|
+| ![All-NSE scanner](./docs/screenshots/scanner.png) | ![Paper Trading Command Center](./docs/screenshots/paper-trading.png) |
+
+| Settings / Health | Technical & SMC Pro Chart |
+|---|---|
+| ![Settings and health](./docs/screenshots/health.png) | ![Technical and SMC Pro Chart](./docs/screenshots/pro-chart.png) |
 
 | RL Runtime & Training Governance |
 |---|
 | ![RL Runtime and Training Governance](./docs/screenshots/rl-governance.png) |
+
+---
+
+## Status: implemented / tested / deployed / experimental
+
+| Area | Status |
+|---|---|
+| Multi-agent analysis (11 agents), scanner, charts, planner | Implemented, tested |
+| Top Picks with frozen entry/SL/target, validated-only display | Implemented, tested (Dec 2026 rectification) |
+| Paper trading + shadow validation, charges modelled | Implemented, tested; simulation only |
+| Daily-learning AI model, points, accuracy ledger, AI Model tab | Implemented, tested, **shadow/experimental** |
+| Double DQN reinforcement learning | Implemented, **shadow-only, previously rejected by its own gates** |
+| Groww integration | Read-only sync implemented; live data API planned |
+| Live order execution | **Disabled by design** (`ALLOW_LIVE_ORDERS=false`, `AUTO_EXECUTE=false`) |
+| AWS deployment | Running (private URL); rectification branch deployment in progress |
+
+## December 2026 rectification
+
+A live audit found the Top Picks geometry had regressed on 15 Dec 2026
+(entry re-anchoring to live price, ~0.5% stops inside noise, forced
+1:3 risk-reward). Fixes, each with regression tests:
+
+- Entry/SL/target **freeze** at first display; quote refresh updates
+  only last price and distance.
+- WAIT picks are a **watchlist with no trade levels**; Top 3 shows
+  validated setups only. Momentum score is labelled uncalibrated,
+  not presented as conviction probability.
+- ATR-based stops, original ~2.15R target, minimum R:R back to 1:2
+  everywhere (planner, assistant, UI gates included).
+- False-live displays removed: no LIVE badge while market closed,
+  missing values show "—", no invented defaults.
+- Daily P&L / daily-loss-lock status bug fixed; AI Assistant abort,
+  backtest isolation, chart navigation and journal zero-level fixes.
 
 ---
 
@@ -53,19 +104,34 @@
 - **12-Setup Strategy Research Catalogue (`core/strategy_catalogue.py`, `core/strategy_catalogue_rules.py`):** Structured hypothesis catalogue (`STRAT_01_RS_NIFTY` through `STRAT_12_ORDERBOOK_TAPE`), keeping unavailable-data setups (Market Profile / L2 Tape) strictly marked `Data Unavailable`.
 - **Unified Paper Trading Ledger (`core/paper_trading.py`, `core/signal_pipeline.py`):** DB-level partial unique active position protection, NSE/BSE brokerage & slippage deduction, `VARIANT_C_ATR_TRAIL` +1R breakeven activation, 10 analytical Canvas charts, and full strategy/symbol performance attribution.
 
-### 3. Reinforcement Learning & Empirical Calibration
+### 3. Daily-Learning AI Model (Shadow)
+
+Every paper/shadow trade becomes an **experience**: all 11 agents'
+scores at decision time, the action (long/short/wait), frozen
+entry/SL/target, and the outcome net of charges. Profit earns
+**points** (+100 per +1R, capped ±350), loss loses points. After
+market close the model retrains daily; agents whose view preceded
+profit gain weight, agents linked to losses lose weight. Its own
+**AI Top 3** appears in the separate **AI Model (Shadow)** tab
+(`#/ai-model`) with a day-by-day accuracy ledger (accuracy,
+expectancy in R, points, calibration error). It stays shadow-only —
+no influence on main Top Picks, never live orders — until promotion
+gates pass (≥100 resolved, expectancy > 0 after charges, calibrated).
+Plain-language explanation: [`docs/AI_MODEL_LEARNING.md`](./docs/AI_MODEL_LEARNING.md).
+
+### 4. Reinforcement Learning & Empirical Calibration
 - **Isolated PyTorch CPU Worker (`rl_worker.py`, `Dockerfile.rl-worker`):** Runs Masked Double DQN off-line training inside its own container so the web API stays lightweight.
 - **Canonical 26-D State Space (`core/rl/observation.py`, `core/rl/experience_adapter.py`):** Captures finalized `PAPER` and `SHADOW` outcomes (`status="FINALIZED"` only — open positions never enter replay) under `schema_version="2.0.0"` with cost- and MAE-aware reward calculation (`core/rl/reward.py`).
 - **Strict Promotion Gates (`core/rl/trainer.py`, `core/rl/artifacts.py`):** Chronological 70% Train / 15% Validation / 15% Test splits, SHA-256 verified binary checkpoints persisted in PostgreSQL (`rl_model_artifacts`), baseline comparisons (`NoTradeBaselinePolicy`, `RuleStrategyBaselinePolicy` at 2x friction), `100`-trade OOS sample gate, and explicit human approval required via `/api/rl/promote` (`auto_promotion=false`).
 - **Empirical Calibration & Pattern Research (`core/adaptive_calibration.py`, `core/rl/pattern_research.py`):** Beta-Binomial win-rate smoothing, bounded symbol affinity adjustments, and chronological OOS pattern evaluation.
 
-### 4. Automated Daily AI & RL Intelligence PDFs
+### 5. Automated Daily AI & RL Intelligence PDFs
 - **Scheduled Daily Generator (`core/daily_report.py`, `scheduler.py`):** Runs daily at **17:00 IST** (and on demand via `#/ai-daily-reports`) to generate persistent multi-page PDF reports covering daily Paper Trading P&L, RL Training status/steps (never conflating paper profits with RL rewards), regime observations, tracked `ai_learnings` implementation status, OOS model comparisons, Top 3 picks, dead-letter issues, and tomorrow's research plan.
 
-### 5. Read-Only Groww Broker Integration
+### 6. Read-Only Groww Broker Integration
 - **Official Groww SDK Adapter (`adapters/groww_adapter.py`, `#/broker-integration`):** Connects personal Groww API Key & Secret in strictly **READ-ONLY** mode (`ALLOW_LIVE_ORDERS=false`), encrypts credentials at rest using server-side Fernet encryption (`DHANVIX_CREDENTIAL_KEY`), masks secrets in all UI/API responses, logs connection/sync audits (`broker_audit_logs`), and synchronizes account funds, holdings, and positions completely separately from paper/shadow positions.
 
-### 6. Direction-Aware Telegram Bot & Web Auth
+### 7. Direction-Aware Telegram Bot & Web Auth
 - **Telegram Monitoring (`core/telegram_monitor.py`, `/webhooks/telegram`):**
   - Allowlisted chat enforcement (`TELEGRAM_ALLOWED_CHAT_IDS`) and structured bullet-point alerts for Top 3 Picks, 09:15 Best Pick, EMA 20/200 Crossovers, and SL/Target alerts.
   - Natural-language `LONG`, `SHORT`, and `EXIT` intent classification (`"I bought RELIANCE"`, `"I shorted ADANIPOWER"`, `"Close my short position"`) stored in `user_positions` with direction-correct P&L and SL/Target tracking (plus clarification prompts on ambiguous `"I sold..."` messages).
@@ -122,6 +188,7 @@
 │   └── alert_adapter.py          # Telegram / ntfy / optional WhatsApp Cloud dispatch
 ├── agents/                       # Specialist analysis, EMA crossover, risk gatekeeper & assistant agents
 ├── core/
+│   ├── ai_learning.py            # Daily-learning shadow AI: experiences, points, accuracy ledger
 │   ├── storage.py                # Unified SQLite / PostgreSQL persistence & migrations
 │   ├── db_compat.py              # PostgreSQL/SQLite query compatibility layer
 │   ├── paper_trading.py          # Simulated order ledger, charges, stops & resolution
@@ -256,6 +323,19 @@ Key test modules in `tests/` cover:
 
 ---
 
+## Roadmap
+
+1. **Now:** validated-only Top Picks, frozen-level accuracy ledger,
+   daily-learning AI in shadow, paper-trading evidence building.
+2. **Next:** relative-strength ranking, market-regime filter
+   (index/breadth/VIX), strategy validation gates (≥30 frozen
+   signals, expectancy > 0 after charges) before any strategy
+   influences picks.
+3. **Later:** Groww Pro live data (quotes, depth, circuit limits,
+   1-minute candles), gradient-boosting model on archived data with
+   triple-barrier labels, HTTPS + domain for the deployment.
+4. **Not planned:** automated live execution. Trading stays manual.
+
 ## Data Accuracy, Limitations & Research Integrity
 
 - **Market Data Scope:** Free/public feeds (`yfinance` + public NSE/BSE sources) are suitable for research and prototyping but can experience latency, rate limits, missing bars, or corporate-action discrepancies. DHANVIX labels delayed/stale feeds explicitly and suppresses signals on invalid data. Read-only Groww sync uses the user's own Groww API permissions and does not simulate paid tick feeds.
@@ -273,4 +353,4 @@ DHANVIX is built strictly for **education, quantitative market research, and dec
 
 ---
 
-**Built by CMS105 — [DHANVIX BY CMS Repository](https://github.com/CMS105/ALGO_TRADING)**
+**Built by CMS105 — [DHANVIX Repository](https://github.com/CMS105/ALGO_TRADING)**

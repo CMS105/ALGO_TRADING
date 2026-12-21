@@ -30,8 +30,8 @@ WHATSAPP_TOP3_CATEGORIES = frozenset({"TOP3_STOCKS", "TOP3_PICKS", "TOP3_TEST"})
 
 def _ascii_header(value: str, limit: int = 120) -> str:
     """Sanitize HTTP header values to pure ASCII (prevents latin-1 UnicodeEncodeError on ₹)."""
-    cleaned = " ".join((value or "DHANVIX BY CMS Alert").replace("₹", "Rs.").split())
-    ascii_only = cleaned.encode("ascii", "ignore").decode("ascii").strip() or "DHANVIX BY CMS Alert"
+    cleaned = " ".join((value or "DHANVIX Alert").replace("₹", "Rs.").split())
+    ascii_only = cleaned.encode("ascii", "ignore").decode("ascii").strip() or "DHANVIX Alert"
     return ascii_only[:limit]
 
 
@@ -130,7 +130,7 @@ class NtfyPushAdapter(AlertAdapter):
         self,
         text: str,
         symbol: str = "",
-        title: str = "DHANVIX BY CMS Alert",
+        title: str = "DHANVIX Alert",
         priority: str = "default",
         category: str = "GENERAL",
         dedup_key: str = "",
@@ -720,7 +720,7 @@ class AlertDispatcher:
         text: str,
         symbol: str = "",
         channels: Optional[list[str]] = None,
-        title: str = "DHANVIX BY CMS Signal",
+        title: str = "DHANVIX Signal",
         priority: str = "default",
         category: str = "GENERAL",
         dedup_key: str = "",

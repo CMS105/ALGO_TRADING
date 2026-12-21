@@ -65,7 +65,7 @@ def collect_daily_report_snapshot(
     daily_charges = round(sum(float(p.get("charges_inr") or 0.0) + float(p.get("slippage_inr") or 0.0) for p in closed_day), 2)
     gross_win = sum(float(p.get("net_pnl_inr") or 0.0) for p in wins_day)
     gross_loss = abs(sum(float(p.get("net_pnl_inr") or 0.0) for p in losses_day))
-    pf = round(gross_win / gross_loss, 2) if gross_loss > 0 else (2.0 if gross_win > 0 else 0.0)
+    pf = round(gross_win / gross_loss, 2) if gross_loss > 0 else None
     win_rate = round((len(wins_day) / len(closed_day)) * 100.0, 2) if closed_day else 0.0
     avg_win = round(gross_win / len(wins_day), 2) if wins_day else 0.0
     avg_loss = round(-(gross_loss / len(losses_day)), 2) if losses_day else 0.0
@@ -316,7 +316,7 @@ class _DhanvixPDF(FPDF):
     def header(self):
         self.set_font("Helvetica", "B", 10)
         self.set_text_color(40, 48, 64)
-        self.cell(0, 6, _safe_ascii(f"DHANVIX BY CMS | DAILY AI & RL INTELLIGENCE REPORT ({self.report_date})"), ln=True)
+        self.cell(0, 6, _safe_ascii(f"DHANVIX | DAILY AI & RL INTELLIGENCE REPORT ({self.report_date})"), ln=True)
         self.set_draw_color(212, 175, 55)
         self.line(10, 17, 200, 17)
         self.ln(3)
@@ -353,7 +353,7 @@ def render_daily_report_pdf(snapshot: Dict[str, Any], out_path: Path) -> bytes:
     # PAGE 1: Executive Summary & Paper Trading
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 8, "DHANVIX BY CMS - DAILY AI & RL INTELLIGENCE REPORT", ln=True)
+    pdf.cell(0, 8, "DHANVIX - DAILY AI & RL INTELLIGENCE REPORT", ln=True)
     pdf.set_font("Helvetica", "", 9)
     pdf.cell(0, 5, _safe_ascii(f"Date: {snapshot['report_date']} | Generated: {snapshot['generated_ist']} | Trigger: {snapshot['trigger_mode']}"), ln=True)
 

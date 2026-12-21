@@ -1,13 +1,13 @@
 /**
  * web/js/branding.js
- * Official DHANVIX BY CMS identity assets, Indian numeric formatting,
+ * Official DHANVIX identity assets, Indian numeric formatting,
  * plain-English jargon glossary, and dynamic pipeline helpers.
  */
 
 export const APP_VERSION = "2.5.0-dhanvix";
 
-/** Official DHANVIX BY CMS Golden Bull Logo assets (cropped header/drawer emblem + full brand mark) */
-export const DHANVIX_BULL_SVG = `<img src="/assets/dhanvix-emblem.png?v=dhanvix28" alt="DHANVIX BY CMS Bull Logo" class="dx-bull-logo" width="36" height="36" decoding="async" />`;
+/** Official DHANVIX Golden Bull Logo assets (cropped header/drawer emblem + full brand mark) */
+export const DHANVIX_BULL_SVG = `<img src="/assets/dhanvix-emblem.png?v=dhanvix28" alt="DHANVIX Bull Logo" class="dx-bull-logo" width="36" height="36" decoding="async" />`;
 
 export const DHANVIX_FULL_LOGO = `<img src="/assets/dhanvix-logo.png?v=dhanvix28" alt="DHANVIX by CMS Official Logo" class="dx-full-logo" width="96" height="96" decoding="async" />`;
 
@@ -21,8 +21,9 @@ export function esc(str) {
 
 /** Format Indian Rupee numbers consistently (₹1,00,000 or ₹1,234.50) */
 export function fmtINR(v, signed = false, decimals = 2) {
-  const num = Number(v || 0);
-  if (Number.isNaN(num)) return "₹0";
+  if (v === null || v === undefined || v === "") return "—";
+  const num = Number(v);
+  if (!Number.isFinite(num)) return "—";
   const prefix = signed && num > 0 ? "+" : num < 0 ? "-" : "";
   const formatted = Math.abs(num).toLocaleString("en-IN", {
     minimumFractionDigits: decimals,
@@ -36,8 +37,9 @@ export function fmtCompactINR(v) {
 }
 
 export function fmtPct(v) {
-  const num = Number(v || 0);
-  if (Number.isNaN(num)) return "0.00%";
+  if (v === null || v === undefined || v === "") return "—";
+  const num = Number(v);
+  if (!Number.isFinite(num)) return "—";
   return `${num >= 0 ? "+" : ""}${num.toFixed(2)}%`;
 }
 
@@ -50,7 +52,7 @@ export const JARGON_GLOSSARY = {
   ORB: "Opening Range Breakout — high/low established during the first 15 minutes (09:15–09:30 IST).",
   "POC/VA": "Point of Control & Value Area — the price level with highest traded volume and the 70% value zone.",
   CPR: "Central Pivot Range — key intraday support/resistance band computed from yesterday's high, low, and close.",
-  "R:R": "Risk-to-Reward Ratio — potential profit to Target 1 vs risk to Stop Loss. Setups enforce at least 1:3.",
+  "R:R": "Risk-to-Reward Ratio — potential profit to Target 1 vs risk to Stop Loss. Setups enforce at least 1:2.",
   Confluence: "Signal Agreement — count of independent analytical agents (Technical, SMC, Pattern, News, Risk, AI/ML) aligned in one direction.",
   MIS: "Margin Intraday Square-off — broker intraday leverage (up to 5X). Amplifies both profits and losses; positions auto-close before market close.",
   "MA 20/200": "20-bar vs 200-bar Moving Average. Validated ONLY when moving in a smooth slanting or horizontal posture (steep spikes excluded).",

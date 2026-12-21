@@ -19,3 +19,8 @@ AGENTS.md
 CLAUDE.md
 reports/
 DHANVIX_*.pdf
+.env.*
+!.env.example
+*.pem
+*.key
+*.ppk

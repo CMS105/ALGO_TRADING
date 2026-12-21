@@ -5,7 +5,7 @@ Ranks top 5 NSE cash-segment stocks for tomorrow based on:
   - Daily OHLCV trend & Volume vs 20-day avg
   - Sector relative performance
   - Global cues (GIFT/SGX Nifty, S&P 500, Nasdaq, Crude, USD/INR)
-Enforces strict R:R >= 1:3 (rejects any setup with R:R < 3.0) and computes exact cash share sizing.
+Enforces strict R:R >= 1:2 (rejects any setup with R:R < 2.0) and computes exact cash share sizing.
 """
 
 import datetime
@@ -161,9 +161,9 @@ class PlannerAgent(BaseAgent):
                 entry_mid = round((entry_low + entry_high) / 2.0, 2)
                 stop_loss = round(max(0.5, entry_mid - 0.85 * atr), 2)
                 risk_per_share = max(0.25, round(entry_mid - stop_loss, 2))
-                # Ensure T1 >= 1:3 R:R and T2 >= 1:4 R:R
-                target_1 = round(entry_mid + 3.0 * risk_per_share, 2)
-                target_2 = round(entry_mid + 4.0 * risk_per_share, 2)
+                # Targets use the original geometry: T1 at 2.15R, T2 at 3.2R.
+                target_1 = round(entry_mid + 2.15 * risk_per_share, 2)
+                target_2 = round(entry_mid + 3.2 * risk_per_share, 2)
                 invalidation = f"15m close below ₹{stop_loss:.2f} or sector {q['sector']} turns < -1.0%."
             else:
                 entry_high = round(ltp + 0.15 * atr, 2)
@@ -171,8 +171,8 @@ class PlannerAgent(BaseAgent):
                 entry_mid = round((entry_low + entry_high) / 2.0, 2)
                 stop_loss = round(entry_mid + 0.85 * atr, 2)
                 risk_per_share = max(0.25, round(stop_loss - entry_mid, 2))
-                target_1 = round(max(0.5, entry_mid - 3.0 * risk_per_share), 2)
-                target_2 = round(max(0.5, entry_mid - 4.0 * risk_per_share), 2)
+                target_1 = round(max(0.5, entry_mid - 2.15 * risk_per_share), 2)
+                target_2 = round(max(0.5, entry_mid - 3.2 * risk_per_share), 2)
                 invalidation = f"15m close above ₹{stop_loss:.2f} or GIFT Nifty surges > +0.8%."
 
             rr = round(abs(target_1 - entry_mid) / max(0.05, risk_per_share), 2)
@@ -225,7 +225,7 @@ class PlannerAgent(BaseAgent):
             symbol="WATCHLIST",
             confidence=avg_conf,
             bias="BULLISH" if macro_score >= 0 else "BEARISH",
-            summary=f"{session_label}: Ranked {len(top5)} cash-segment stocks for tomorrow (rejected {rejected_count} < 1:3 R:R).",
+            summary=f"{session_label}: Ranked {len(top5)} cash-segment stocks for tomorrow (rejected {rejected_count} < 1:{settings.trading.MIN_PLANNER_RR:g} R:R).",
             reasons=[
                 f"Macro: {macro_note}",
                 *[

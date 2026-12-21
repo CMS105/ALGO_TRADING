@@ -1,6 +1,6 @@
 /**
  * web/app.js
- * DHANVIX BY CMS — Institutional Frontend Entry Shell
+ * DHANVIX — Institutional Frontend Entry Shell
  * Connects shared Store, Hash Router (lazy route code-splitting + WebGL disposal),
  * Hamburger Slide Drawer with Focus Trap, Onboarding, Floating AI Sheet, and Global Error Boundary.
  */
@@ -369,6 +369,10 @@ async function loadRouteView(routeId, mountEl, storeRef, routerRef) {
       if (routeId === "ema-crossovers") return mod.mountEmaCrossovers(mountEl, storeRef, routerRef);
       if (routeId === "ai-daily-reports") return mod.mountDailyReports(mountEl, storeRef, routerRef);
       return mod.mountBrokerIntegration(mountEl, storeRef, routerRef);
+    }
+    case "ai-model": {
+      const mod = await import("/js/views_ai_model.js");
+      return mod.mountAiModel(mountEl, storeRef, routerRef);
     }
     case "predictive-analytics":
     case "prediction-performance": {

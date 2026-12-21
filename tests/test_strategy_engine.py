@@ -202,7 +202,7 @@ def test_01_valid_long_signal_and_fields():
     assert selected.entry_price > selected.stop_loss
     assert len(selected.targets) >= 2
     assert selected.targets[0] > selected.entry_price
-    assert selected.risk_reward >= 3.0
+    assert selected.risk_reward >= 2.0  # 2.15R target since 20-Dec rectification
     assert selected.risk_checks["approved"] is True
     assert selected.risk_checks["position_size_shares"] >= 1
     assert selected.data_timestamp is not None
@@ -229,7 +229,7 @@ def test_02_valid_short_signal_and_bse_exchange():
     assert selected.exchange == "BSE"
     assert selected.entry_price < selected.stop_loss
     assert selected.targets[0] < selected.entry_price
-    assert selected.risk_reward >= 3.0
+    assert selected.risk_reward >= 2.0  # 2.15R target since 20-Dec rectification
     assert selected.risk_checks["approved"] is True
     assert SHORT_CASH_CONSTRAINT in selected.short_constraint_note
     assert "overnight" in selected.short_constraint_note.lower()

@@ -426,11 +426,11 @@ def evaluate_raw_strategy_at_bar(
         }
 
     if direction == StrategyDirection.LONG.value:
-        t1 = round(cls + 3.0 * risk_dist, 2)
-        t2 = round(cls + 4.0 * risk_dist, 2)
+        t1 = round(cls + 2.15 * risk_dist, 2)
+        t2 = round(cls + 3.2 * risk_dist, 2)
     else:
-        t1 = round(max(0.05, cls - 3.0 * risk_dist), 2)
-        t2 = round(max(0.05, cls - 4.0 * risk_dist), 2)
+        t1 = round(max(0.05, cls - 2.15 * risk_dist), 2)
+        t2 = round(max(0.05, cls - 3.2 * risk_dist), 2)
 
     return {
         "direction": direction,
@@ -741,7 +741,7 @@ def evaluate_strategy_setup(
             sl_dist = max(entry * (min_stop_pct / 100.0), 1.35 * eff_atr_sl)
             sl = round(entry - sl_dist, 2) if direction == StrategyDirection.LONG.value else round(entry + sl_dist, 2)
             if targets:
-                orig_rr = max(float(getattr(settings.trading, "DEFAULT_TARGET_RR", 3.0)), abs(targets[0] - entry) / max(1e-6, cur_sl_dist))
+                orig_rr = max(float(getattr(settings.trading, "DEFAULT_TARGET_RR", 2.15)), abs(targets[0] - entry) / max(1e-6, cur_sl_dist))
                 targets[0] = round(entry + sl_dist * orig_rr, 2) if direction == StrategyDirection.LONG.value else round(entry - sl_dist * orig_rr, 2)
                 if len(targets) > 1:
                     orig_rr2 = max(orig_rr + 1.0, abs(targets[1] - entry) / max(1e-6, cur_sl_dist))

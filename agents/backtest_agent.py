@@ -216,7 +216,7 @@ class BacktestAgent(BaseAgent):
             qty = max(1, min(max_cash_shares, risk_shares))
 
             sl = raw_entry - risk_dist if signal_dir == "LONG" else raw_entry + risk_dist
-            t1 = raw_entry + 3.0 * risk_dist if signal_dir == "LONG" else raw_entry - 3.0 * risk_dist
+            t1 = raw_entry + 2.15 * risk_dist if signal_dir == "LONG" else raw_entry - 2.15 * risk_dist
             planned_rr = round(abs(t1 - raw_entry) / risk_dist, 2)
             breakeven_triggered = False
 
@@ -405,7 +405,12 @@ class BacktestAgent(BaseAgent):
         tf_descs: List[str] = []
 
         for sym in target_syms:
-            df_hist, desc = self._fetch_history_single_timeframe(sym, days=240, interval=interval)
+            try:
+                df_hist, desc = self._fetch_history_single_timeframe(sym, days=240, interval=interval)
+            except Exception as exc:
+                tf_descs.append(f"{sym}: fetch failed ({exc})")
+                invalid_runs_base.append({"sym": sym, "df": None, "val": None, "error": str(exc)})
+                continue
             val = validate_ohlcv_sequence(df_hist, expected_timeframe=interval, min_bars=min_req)
             if desc:
                 tf_descs.append(f"{sym}: {desc}")

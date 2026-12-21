@@ -1,4 +1,4 @@
-# DHANVIX BY CMS — Staging Multi-Service Stack (API + Worker + Scheduler + RL Worker + Persistent PostgreSQL)
+# DHANVIX — Staging Multi-Service Stack (API + Worker + Scheduler + RL Worker + Persistent PostgreSQL)
 # Launch:
 #   docker compose -f docker-compose.staging.yml up -d --build
 # Acceptance check:

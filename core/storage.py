@@ -1200,7 +1200,7 @@ class AssistantStorage:
                 """
                 UPDATE signals_journal
                 SET status = ?, exit_price = ?, realized_r = ?, net_pnl_inr = ?, closed_ist = ?, meta_json = ?
-                WHERE id = ?
+                WHERE id = ? AND status = 'OPEN'
                 """,
                 (status, exit_price, realized_r, net_pnl, now_ist_str(), json.dumps(meta), signal_id),
             )
@@ -3534,10 +3534,10 @@ class AssistantStorage:
     def get_paper_equity_curve(self, account_id: str = "default_paper", limit: int = 120) -> List[Dict[str, Any]]:
         with self.lock:
             rows = self.conn.execute(
-                "SELECT * FROM paper_equity_curve WHERE account_id = ? ORDER BY timestamp_ist ASC LIMIT ?",
+                "SELECT * FROM paper_equity_curve WHERE account_id = ? ORDER BY timestamp_ist DESC LIMIT ?",
                 (account_id, int(limit)),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [dict(r) for r in reversed(rows)]  # latest N, chronological
     def purge_legacy_strategy_stats(self) -> int:
         """Remove pre-Work-02 mixed-timeframe ('Hybrid 1h+5m') rows from strategy_stats."""
         with self.lock:

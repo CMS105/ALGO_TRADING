@@ -1334,7 +1334,7 @@ class PaperTradingEngine:
             r_vals = [float(x.get("realized_r") or 0.0) for x in items]
             gw = sum(float(x.get("net_pnl_inr") or 0.0) for x in items if float(x.get("net_pnl_inr") or 0.0) > 0.0)
             gl = abs(sum(float(x.get("net_pnl_inr") or 0.0) for x in items if float(x.get("net_pnl_inr") or 0.0) <= 0.0))
-            pf = round(gw / gl, 2) if gl > 0 else (round(gw, 2) if gw > 0 else 0.0)
+            pf = round(gw / gl, 2) if gl > 0 else None  # undefined with no losses; never fabricate
             sample_ok = n >= min_smpl
             return {
                 "trades": n,

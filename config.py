@@ -126,8 +126,8 @@ class TradingConfig:
     PAPER_MAX_PENDING_BARS: int = int(os.getenv("PAPER_MAX_PENDING_BARS", "3"))
     LIVE_VALIDATION_INTERVAL_MINUTES: int = int(os.getenv("LIVE_VALIDATION_INTERVAL_MINUTES", "5"))
     PAPER_MULTI_TIMEFRAME: bool = os.getenv("PAPER_MULTI_TIMEFRAME", "false").strip().lower() in ("1", "true", "yes")
-    MIN_PLANNER_RR: float = float(os.getenv("MIN_PLANNER_RR", "3.0"))
-    DEFAULT_TARGET_RR: float = float(os.getenv("DEFAULT_TARGET_RR", "3.0"))
+    MIN_PLANNER_RR: float = float(os.getenv("MIN_PLANNER_RR", "2.0"))
+    DEFAULT_TARGET_RR: float = float(os.getenv("DEFAULT_TARGET_RR", "2.15"))
     MAX_CHASE_ATR: float = 2.5
     MAX_COST_PCT_OF_PROFIT: float = 10.0
 

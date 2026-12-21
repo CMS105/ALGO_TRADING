@@ -252,14 +252,14 @@ class AssistantAdvisorAgent(BaseAgent):
                 entry = round(ltp, 2)
                 sl = round(max(0.5, entry - risk_dist), 2)
                 actual_risk = max(0.15, round(entry - sl, 2))
-                t1 = round(entry + 3.0 * actual_risk, 2)
-                t2 = round(entry + 4.0 * actual_risk, 2)
+                t1 = round(entry + 2.15 * actual_risk, 2)
+                t2 = round(entry + 3.2 * actual_risk, 2)
             elif direction == "SELL":
                 entry = round(ltp, 2)
                 sl = round(entry + risk_dist, 2)
                 actual_risk = max(0.15, round(sl - entry, 2))
-                t1 = round(max(0.5, entry - 3.0 * actual_risk), 2)
-                t2 = round(max(0.5, entry - 4.0 * actual_risk), 2)
+                t1 = round(max(0.5, entry - 2.15 * actual_risk), 2)
+                t2 = round(max(0.5, entry - 3.2 * actual_risk), 2)
 
             rr = round(abs(t1 - entry) / max(0.05, actual_risk), 2)
             if rr + 1e-6 < settings.trading.MIN_PLANNER_RR:
@@ -465,7 +465,7 @@ class AssistantAdvisorAgent(BaseAgent):
             else "Keep the response MINIMAL, clean, and scannable in bullet points: Symbol, Price (ascending order), BUY/SELL, Entry, SL, T1/T2, R:R, Qty for user's capital, and Exit time. End with one line: 'Ask MORE INFO <SYMBOL> for full technical/SMC breakdown.'"
         )
         system_inst = (
-            "You are DHANVIX BY CMS AI, an intraday NSE cash-equity decision-support assistant (NO F&O, decision-support only). "
+            "You are DHANVIX AI, an intraday NSE cash-equity decision-support assistant (NO F&O, decision-support only). "
             "Use ONLY the exact live prices, indicators, picks, and RiskAgent calculations provided in the JSON context. Never invent prices or tickers. "
             f"{style}"
         )
@@ -657,7 +657,7 @@ class AssistantAdvisorAgent(BaseAgent):
                 header,
                 f"NSE-QUANT Intraday Guide (Capital ₹{cap:,.0f}):",
                 f"- Position Sizing Formula: Qty = min(floor({settings.trading.MAX_RISK_PER_TRADE_PCT:g}% Risk ₹{risk_1pct:,.0f} / |Entry - SL|), floor(Capital ₹{cap:,.0f} / Entry)).",
-                "- Key Indicators: VWAP = intraday institutional fair price; SMC Order Block / FVG = institutional supply/demand imbalances; R:R >= 1:3 enforces reward >= 3x risk.",
+                f"- Key Indicators: VWAP = intraday institutional fair price; SMC Order Block / FVG = institutional supply/demand imbalances; R:R >= 1:{settings.trading.MIN_PLANNER_RR:g} enforces reward >= {settings.trading.MIN_PLANNER_RR:g}x risk.",
                 "- Hard Timing Rules: Skip 09:15–09:20 opening noise, verify 09:15 gap, allow entries 09:20–14:45 IST, force square-off before 15:10 IST.",
                 "- iPhone Live Alerts: Set NTFY_TOPIC + GEMINI_API_KEY + TELEGRAM_BOT_TOKEN on Render for live push & unrestricted Gemini 4 chat.",
             ])
@@ -700,7 +700,7 @@ class AssistantAdvisorAgent(BaseAgent):
                         f"Charges ₹{p['charges_inr']:.2f} ({p['cost_pct_of_profit']}%) · {p['invalidation']}"
                     )
         else:
-            lines.append(f"No live non-penny stocks (₹{min_px:.0f}–₹{max_px:.0f}) currently meet R:R >= 1:3 criteria.")
+            lines.append(f"No live non-penny stocks (₹{min_px:.0f}–₹{max_px:.0f}) currently meet R:R >= 1:{settings.trading.MIN_PLANNER_RR:g} criteria.")
 
         if more_info and compact_ctx.get("detailed_symbol"):
             ds = compact_ctx["detailed_symbol"]
